@@ -108,6 +108,7 @@ function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchTrip)
     return
 end
 
+# `ybus` holds the transpose of the admittance matrix. See `transform_ybus_to_rectangular`.
 function _record_change!(
     ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
     bus_from_no::Int,
@@ -125,26 +126,26 @@ function _record_change!(
 
     # First Quadrant Real Part Changes
     ybus[bus_from_no, bus_from_no] += Y11_real
-    ybus[bus_from_no, bus_to_no] += Y12_real
-    ybus[bus_to_no, bus_from_no] += Y21_real
+    ybus[bus_from_no, bus_to_no] += Y21_real
+    ybus[bus_to_no, bus_from_no] += Y12_real
     ybus[bus_to_no, bus_to_no] += Y22_real
 
     # Second Quadrant Imag Part changes
     ybus[bus_from_no, bus_from_no + n_buses] += Y11_imag
-    ybus[bus_from_no, bus_to_no + n_buses] += Y12_imag
-    ybus[bus_to_no, bus_from_no + n_buses] += Y21_imag
+    ybus[bus_from_no, bus_to_no + n_buses] += Y21_imag
+    ybus[bus_to_no, bus_from_no + n_buses] += Y12_imag
     ybus[bus_to_no, bus_to_no + n_buses] += Y22_imag
 
     # Third Quadrant -1*Imag Part changes
     ybus[bus_from_no + n_buses, bus_from_no] -= Y11_imag
-    ybus[bus_from_no + n_buses, bus_to_no] -= Y12_imag
-    ybus[bus_to_no + n_buses, bus_from_no] -= Y21_imag
+    ybus[bus_from_no + n_buses, bus_to_no] -= Y21_imag
+    ybus[bus_to_no + n_buses, bus_from_no] -= Y12_imag
     ybus[bus_to_no + n_buses, bus_to_no] -= Y22_imag
 
     # Fourth Quadrant Real Part Changes
     ybus[bus_from_no + n_buses, bus_from_no + n_buses] += Y11_real
-    ybus[bus_from_no + n_buses, bus_to_no + n_buses] += Y12_real
-    ybus[bus_to_no + n_buses, bus_from_no + n_buses] += Y21_real
+    ybus[bus_from_no + n_buses, bus_to_no + n_buses] += Y21_real
+    ybus[bus_to_no + n_buses, bus_from_no + n_buses] += Y12_real
     ybus[bus_to_no + n_buses, bus_to_no + n_buses] += Y22_real
     return
 end

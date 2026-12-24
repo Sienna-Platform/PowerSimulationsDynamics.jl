@@ -41,11 +41,14 @@ function _transform_all_lines!(sys::PSY.System)
     end
 end
 
+# Real form `[G B; -B G]` of the transpose of `ybus`. `network_model` reads it by columns, and
+# column `i` then holds row `i` of `ybus`. The two differ only with phase shifters.
 function transform_ybus_to_rectangular(
     ybus::SparseArrays.SparseMatrixCSC{Complex{Float32}, Int},
 )
     # TODO: Improve performance here
-    return hcat(vcat(real(ybus), -imag(ybus)), vcat(imag(ybus), real(ybus)))
+    y = SparseArrays.sparse(transpose(ybus))
+    return hcat(vcat(real(y), -imag(y)), vcat(imag(y), real(y)))
 end
 
 function transform_branches_to_dynamic(sys::PSY.System, ::Type{T}) where {T <: PSY.ACBranch}

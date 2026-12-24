@@ -166,3 +166,28 @@ end
     @test abs(I) > 0.01
     @test add_device_current(wrapper, states, 0.7 - 0.2im) ≈ I + 0.7 - 0.2im
 end
+
+@testset "Phase shifting transformer" begin
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
+    remove_component!(sys, line)
+    transformer = PhaseShiftingTransformer(;
+        name = "transformer",
+        available = true,
+        active_power_flow = 0.0,
+        reactive_power_flow = 0.0,
+        arc = get_arc(line),
+        r = 0.01,
+        x = 0.12,
+        primary_shunt = 0.0,
+        tap = 0.95,
+        α = 0.2,
+        rating = 2.0,
+        base_power = 100.0,
+    )
+    add_component!(sys, transformer)
+    # A switch to the same network changes nothing
+    ybus = PNM.Ybus(sys; include_constant_impedance_loads = false)
+    test_power_flow_voltages(run_equation_case(sys, NetworkSwitch(0.5, ybus)), sys)
+end
