@@ -444,6 +444,10 @@ end
     end
 end
 
+# The order of the devices follows the storage of the System, which is not fixed.
+injector_by_name(inputs, name) =
+    only(filter(x -> PSY.get_name(x) == name, inputs.dynamic_injectors))
+
 @testset "Test Generation perturbations callback affects" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
     threebus_sys = System(three_bus_file_dir; runchecks = false)
@@ -477,8 +481,8 @@ end
     cref_affect_f(integrator_for_test)
     ωref_affect_f(integrator_for_test)
 
-    @test PSID.get_P_ref(inputs.dynamic_injectors[1]) == 10.0
-    @test PSID.get_ω_ref(inputs.dynamic_injectors[2]) == 0.9
+    @test PSID.get_P_ref(injector_by_name(inputs, "generator-102-1")) == 10.0
+    @test PSID.get_ω_ref(injector_by_name(inputs, "generator-103-1")) == 0.9
 
     inputs = PSID.SimulationInputs(ResidualModel, threebus_sys, ConstantFrequency())
     integrator_for_test = MockIntegrator(inputs)
@@ -492,8 +496,8 @@ end
     mtrip_affect_f(integrator_for_test)
     itrip_affect_f(integrator_for_test)
 
-    @test PSID.get_connection_status(inputs.dynamic_injectors[1]) == 0.0
-    @test PSID.get_connection_status(inputs.dynamic_injectors[2]) == 0.0
+    @test PSID.get_connection_status(injector_by_name(inputs, "generator-102-1")) == 0.0
+    @test PSID.get_connection_status(injector_by_name(inputs, "generator-103-1")) == 0.0
 end
 
 @testset "Test Load perturbations callback affects" begin
@@ -574,8 +578,10 @@ end
     @test_throws ErrorException PSID.get_state_from_ix(global_index, 40)
     @test ("V_2", :R) == PSID.get_state_from_ix(global_index, 2)
     @test ("BUS 2-BUS 3-i_1", :Il_I) == PSID.get_state_from_ix(global_index, 10)
-    @test ("generator-102-1", :Vr1) == PSID.get_state_from_ix(global_index, 16)
-    @test ("generator-103-1", :ε_pll) == PSID.get_state_from_ix(global_index, 30)
+    for state in (("generator-102-1", :Vr1), ("generator-103-1", :ε_pll))
+        ix = global_index[state[1]][state[2]]
+        @test state == PSID.get_state_from_ix(global_index, ix)
+    end
 end
 
 @testset "Frequency Reference" begin
