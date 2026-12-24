@@ -7,7 +7,7 @@ abstract type Perturbation end
         branch_name::String
     end
 
-A BranchTrip completely disconnects a branch from the system. A second trip of the same line changes nothing, and a [`BranchImpedanceChange`](@ref) with multiplier 1.0 connects the line again. Currently there is only support for static branches disconnection, [`PowerSystems.Line`](@extref) and [`PowerSystems.Transformer2W`](@extref).
+A BranchTrip completely disconnects a branch from the system. A second trip of the same line changes nothing, and a [`BranchImpedanceChange`](@ref) with multiplier 1.0 connects the line again. Currently there is only support for static lines, [`PowerSystems.Line`](@extref).
 Future releases will provide support for a Dynamic Line disconnection.
 **Note:** Islanding is currently not supported in `PowerSimulationsDynamics.jl`. If a [`BranchTrip`](@ref) isolates a generation unit, the system may diverge due to the isolated generator.
 
@@ -84,6 +84,13 @@ function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchImpedanceCh
         )
     end
     branch = _get_branch_for_perturbation(sys, pert)
+    if !isa(branch, PSY.Line)
+        throw(
+            IS.ConflictingInputsError(
+                "BranchImpedanceChange supports only static lines, and $(PSY.get_name(branch)) is a $(typeof(branch)).",
+            ),
+        )
+    end
     return _line_affect(branch, _line_entries(branch, pert.multiplier))
 end
 
