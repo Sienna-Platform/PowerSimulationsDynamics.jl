@@ -54,6 +54,65 @@ end
     end
 end
 
+@testset "Series of $machine_type with saturation" for machine_type in (
+    RoundRotorQuadratic,
+    RoundRotorExponential,
+    SalientPoleQuadratic,
+    SalientPoleExponential,
+)
+    q_axis = machine_type <: Union{RoundRotorQuadratic, RoundRotorExponential} ?
+        (Tq0_p = 0.4, Xq_p = 0.55) : (;)
+    machine = machine_type(;
+        R = 0.01,
+        Td0_p = 8.0,
+        Td0_pp = 0.03,
+        Tq0_pp = 0.05,
+        Xd = 1.8,
+        Xq = 1.7,
+        Xd_p = 0.3,
+        Xd_pp = 0.25,
+        Xl = 0.2,
+        Se = (0.1, 0.4),
+        q_axis...,
+    )
+    sys = build_equation_case(machine)
+    sim = run_equation_case(sys, BranchTrip(0.1, Line, "BUS 1-BUS 3-i_1"))
+    results, inputs = read_results(sim), PSID.get_simulation_inputs(sim)
+    for generator in get_components(ThermalStandard, sys)
+        name = get_name(generator)
+        wrapper = PSID.get_dynamic_wrapper(inputs, name)
+        times, P = get_activepower_series(results, name)
+        Q = get_reactivepower_series(results, name)[2]
+        I_fd = get_field_current_series(results, name)[2]
+        # A steady field has a current equal to its voltage
+        @test I_fd[1] ≈ get_field_voltage_series(results, name)[2][1] atol = 1e-6
+        # In the transient, the series follow the equations of the model
+        for time in (0.0, 0.15, 0.5, 1.0)
+            ix = findlast(t -> isapprox(t, time; atol = 1e-9), times)
+            x = results.solution.u[findlast(==(times[ix]), results.solution.t)]
+            bus = PSID.get_bus_ix(wrapper)
+            V = complex(x[bus], x[bus + PSID.get_bus_count(inputs)])
+            I_r, I_i, inner_vars = [0.0], [0.0], zeros(PSID.GEN_INNER_VARS_SIZE)
+            states = x[PSID.get_ix_range(wrapper)]
+            PSID.device!(
+                states,
+                similar(states),
+                real(V),
+                imag(V),
+                I_r,
+                I_i,
+                [1.0],
+                inner_vars,
+                wrapper,
+                nothing,
+                time,
+            )
+            @test complex(P[ix], Q[ix]) ≈ V * complex(I_r[1], -I_i[1]) atol = 1e-8
+            @test I_fd[ix] ≈ inner_vars[PSID.Xad_Ifd_var] atol = 1e-8
+        end
+    end
+end
+
 # The machine at the reference bus becomes an infinite source, which can cover a lost current
 function replace_reference_machine!(sys)
     generator = get_component(ThermalStandard, sys, "generator-101-1")

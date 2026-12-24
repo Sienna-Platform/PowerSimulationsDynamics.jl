@@ -493,6 +493,10 @@ function _machine_current(
     return ts, I_R, I_I
 end
 
+# Sign of the state ψq_pp in the equations of the model
+_get_q_flux_sign(::PSY.SalientPoleQuadratic) = 1.0
+_get_q_flux_sign(::PSY.SalientPoleExponential) = -1.0
+
 """
 Function to obtain the output current time series of a GENSAL/GENSAE model out of the DAE Solution. It is dispatched via the machine type.
 """
@@ -510,6 +514,7 @@ function _machine_current(
     _, eq_p = post_proc_state_series(res, (name, :eq_p), dt, unique_timestamps)
     _, ψ_kd = post_proc_state_series(res, (name, :ψ_kd), dt, unique_timestamps)
     _, ψq_pp = post_proc_state_series(res, (name, :ψq_pp), dt, unique_timestamps)
+    ψq_pp *= _get_q_flux_sign(machine)
 
     #Get parameters
     R = PSY.get_R(machine)
@@ -575,7 +580,7 @@ function _field_current(
     _, eq_p = post_proc_state_series(res, (name, :eq_p), dt, unique_timestamps)
     _, ed_p = post_proc_state_series(res, (name, :ed_p), dt, unique_timestamps)
     _, ψ_kd = post_proc_state_series(res, (name, :ψ_kd), dt, unique_timestamps)
-    _, ψ_kq = post_proc_state_series(res, (name, :ψ_kd), dt, unique_timestamps)
+    _, ψ_kq = post_proc_state_series(res, (name, :ψ_kq), dt, unique_timestamps)
 
     #Get parameters
     R = PSY.get_R(machine)
