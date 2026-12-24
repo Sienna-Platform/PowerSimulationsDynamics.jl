@@ -1,13 +1,18 @@
 """
-    Saturation function for quadratic saturation models for machines
-        Se(x) = B * (x - A)^2 / x
+    Saturation function for quadratic saturation models for machines and AC exciters
+        Se(x) = B * (x - A)^2 / x for x > A, and zero below
 """
 function saturation_function(
-    machine::Union{PSY.RoundRotorQuadratic, PSY.SalientPoleQuadratic},
+    device::Union{
+        PSY.RoundRotorQuadratic,
+        PSY.SalientPoleQuadratic,
+        PSY.ESAC1A,
+        PSY.EXAC1,
+    },
     x::ACCEPTED_REAL_TYPES,
 )
-    Sat_A, Sat_B = PSY.get_saturation_coeffs(machine)
-    return Sat_B * (x - Sat_A)^2 / x
+    Sat_A, Sat_B = PSY.get_saturation_coeffs(device)
+    return x > Sat_A ? Sat_B * (x - Sat_A)^2 / x : zero(x)
 end
 
 """
@@ -34,11 +39,6 @@ function rectifier_function(I::Float64)
     else
         return 0.0
     end
-end
-
-function saturation_function(avr::Union{PSY.ESAC1A, PSY.EXAC1}, x::ACCEPTED_REAL_TYPES)
-    Sat_A, Sat_B = PSY.get_saturation_coeffs(avr)
-    return Sat_B * (x - Sat_A)^2 / x
 end
 
 function rectifier_function(I::T) where {T <: ACCEPTED_REAL_TYPES}

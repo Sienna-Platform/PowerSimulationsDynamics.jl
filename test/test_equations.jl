@@ -113,6 +113,122 @@ end
     end
 end
 
+# A shunt of resistance and reactance `z` (pu) at a bus from `t_on` to `t_off`
+function shunt_fault(sys, bus, z, t_on, t_off)
+    ybus = PNM.Ybus(sys; include_constant_impedance_loads = false)
+    faulted = copy(ybus.data)
+    ix = PNM.get_bus_lookup(ybus)[bus]
+    faulted[ix, ix] += 1 / z
+    return NetworkSwitch(t_on, faulted), NetworkSwitch(t_off, ybus)
+end
+
+@testset "No saturation below the threshold: $(nameof(typeof(device)))" for device in (
+    RoundRotorQuadratic(;
+        R = 0.0,
+        Td0_p = 7.4,
+        Td0_pp = 0.03,
+        Tq0_p = 0.06,
+        Tq0_pp = 0.033,
+        Xd = 0.8979,
+        Xq = 0.646,
+        Xd_p = 0.2995,
+        Xq_p = 0.646,
+        Xd_pp = 0.23,
+        Xl = 0.1,
+        Se = (0.1, 0.8),
+    ),
+    SalientPoleQuadratic(;
+        R = 0.0,
+        Td0_p = 7.4,
+        Td0_pp = 0.03,
+        Tq0_pp = 0.033,
+        Xd = 0.8979,
+        Xq = 0.646,
+        Xd_p = 0.2995,
+        Xd_pp = 0.23,
+        Xl = 0.1,
+        Se = (0.1, 0.8),
+    ),
+    EXAC1(;
+        Tr = 0.0,
+        Tb = 0.0,
+        Tc = 0.0,
+        Ka = 400.0,
+        Ta = 0.02,
+        Vr_lim = (-8.0, 8.0),
+        Te = 0.8,
+        Kf = 0.03,
+        Tf = 1.0,
+        Kc = 0.2,
+        Kd = 0.38,
+        Ke = 1.0,
+        E_sat = (3.0, 4.0),
+        Se = (0.03, 0.1),
+    ),
+    ESAC1A(;
+        Tr = 0.0,
+        Tb = 0.0,
+        Tc = 0.0,
+        Ka = 400.0,
+        Ta = 0.02,
+        Va_lim = (-14.5, 14.5),
+        Te = 0.8,
+        Kf = 0.03,
+        Tf = 1.0,
+        Kc = 0.2,
+        Kd = 0.38,
+        Ke = 1.0,
+        E_sat = (3.0, 4.0),
+        Se = (0.03, 0.1),
+        Vr_lim = (-5.43, 6.03),
+    ),
+)
+    A, B = PSY.get_saturation_coeffs(device)
+    @test A > 0 && B > 0
+    for x in (0.2 * A, 0.5 * A, A)
+        @test PSID.saturation_function(device, x) == 0
+    end
+    @test PSID.saturation_function(device, 1.2 * A) ≈ B * (0.2 * A)^2 / (1.2 * A)
+end
+
+@testset "Fault near a machine with saturation" begin
+    machine = RoundRotorQuadratic(;
+        R = 0.0,
+        Td0_p = 8.0,
+        Td0_pp = 0.03,
+        Tq0_p = 0.4,
+        Tq0_pp = 0.05,
+        Xd = 1.8,
+        Xq = 1.7,
+        Xd_p = 0.3,
+        Xq_p = 0.55,
+        Xd_pp = 0.25,
+        Xl = 0.2,
+        Se = (0.1, 0.8),
+    )
+    sys = build_equation_case(machine)
+    sim = run_equation_case(sys, shunt_fault(sys, 102, 0.01im, 0.1, 0.25)...)
+    results, name = read_results(sim), "generator-102-1"
+    times, I_fd = get_field_current_series(results, name)
+    P = get_activepower_series(results, name)[2]
+    Q = get_reactivepower_series(results, name)[2]
+    V = get_voltage_magnitude_series(results, 102)[2]
+    eq_p, ψ_kd = (get_state_series(results, (name, state))[2] for state in (:eq_p, :ψ_kd))
+    δ = get_state_series(results, (name, :δ))[2]
+    θ = get_voltage_angle_series(results, 102)[2]
+    ix = findall(t -> 0.15 <= t <= 0.24, times)
+    # The current of the d axis from the results, and the field current of the linear machine
+    base_ratio = PSY.get_base_power(sys) /
+        PSY.get_base_power(get_component(ThermalStandard, sys, name))
+    current = base_ratio .* complex.(P, -Q) ./ V .* cis.(θ .- δ .+ pi / 2)
+    Xd, Xd_p, Xd_pp, Xl = 1.8, 0.3, 0.25, 0.2
+    γ_d2 = (Xd_p - Xd_pp) / (Xd_p - Xl)^2
+    I_d = real.(current)
+    linear = @. eq_p + (Xd - Xd_p) * (I_d + γ_d2 * (eq_p - ψ_kd - (Xd_p - Xl) * I_d))
+    @test length(ix) > 5
+    @test maximum(abs, I_fd[ix] - linear[ix]) < 1e-6
+end
+
 # The machine at the reference bus becomes an infinite source, which can cover a lost current
 function replace_reference_machine!(sys)
     generator = get_component(ThermalStandard, sys, "generator-101-1")
