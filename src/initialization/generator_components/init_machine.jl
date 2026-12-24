@@ -522,7 +522,7 @@ function initialize_mach_shaft!(
         out[3] = Q0 - (V_dq[2] * i_d - V_dq[1] * i_q) #Output Reactive Power
         out[4] = R * i_q - ω0 * ψd + V_dq[2]                                    #15.9 ψq
         out[5] = R * i_d + ω0 * ψq + V_dq[1]                                    #15.9 ψd
-        out[6] = -eq_p + (Xd - Xd_p) * i_d + Vf0           #15.19 eq_p
+        out[6] = -eq_p - (Xd - Xd_p) * i_d + Vf0           #15.19 eq_p
         out[7] = -ed_p + (Xq - Xq_p) * i_q                 #15.19 ed_p
         out[8] = -eq_pp + eq_p - (Xd_p - Xd_pp) * i_d      #15.19 eq_pp
         out[9] = -ed_pp + ed_p + (Xq_p - Xq_pp) * i_q      #15.19 ed_pp
@@ -622,7 +622,7 @@ function initialize_mach_shaft!(
         out[1] = τm - Pe #Mechanical Torque
         out[2] = P0 - (V_dq[1] * i_d + V_dq[2] * i_q) #Output Power
         out[3] = Q0 - (V_dq[2] * i_d - V_dq[1] * i_q) #Output Reactive Power
-        out[4] = -eq_p + (Xd - Xd_p) * i_d + Vf0           #15.19 eq_p
+        out[4] = -eq_p - (Xd - Xd_p) * i_d + Vf0           #15.19 eq_p
         out[5] = -ed_p + (Xq - Xq_p) * i_q                 #15.19 ed_p
         out[6] = -eq_pp + eq_p - (Xd_p - Xd_pp) * i_d      #15.19 eq_pp
         out[7] = -ed_pp + ed_p + (Xq_p - Xq_pp) * i_q      #15.19 ed_pp
