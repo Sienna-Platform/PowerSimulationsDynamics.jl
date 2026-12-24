@@ -346,3 +346,81 @@ end
     set_units_base_system!(sys, units)
     test_power_flow_voltages(run_equation_case(sys), sys)
 end
+
+const LINE_12 = "BUS 1-BUS 2-i_1"
+
+const LINE_23 = "BUS 2-BUS 3-i_1"
+
+function build_impedance_case(; factor = 1.0)
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    line = get_component(Line, sys, LINE_12)
+    set_r!(line, factor * get_r(line))
+    set_x!(line, factor * get_x(line))
+    set_b!(line, (from = 0.05, to = 0.1))
+    return sys
+end
+
+@testset "Line impedance times $factor, dynamic line: $dynamic_line" for factor in
+                                                                         (2.0, 0.5),
+    dynamic_line in (false, true)
+
+    # The reference switches to the network of a system that has the changed impedance.
+    # A dynamic line is not in that network.
+    changed_sys = build_impedance_case(; factor = factor)
+    dynamic_line &&
+        remove_component!(changed_sys, get_component(Line, changed_sys, LINE_23))
+    ybus = PNM.Ybus(changed_sys; include_constant_impedance_loads = false)
+    voltages = map((
+        BranchImpedanceChange(0.1, Line, LINE_12, factor),
+        NetworkSwitch(0.1, ybus),
+    )) do perturbation
+        sys = build_impedance_case()
+        dynamic_line &&
+            add_component!(sys, DynamicBranch(get_component(Line, sys, LINE_23)))
+        results = read_results(run_equation_case(sys, perturbation))
+        get_voltage_magnitude_series(results, 102)[2]
+    end
+    @test maximum(abs, voltages[1] .- voltages[2]) < 1e-6
+    @test maximum(abs, voltages[1] .- voltages[1][1]) > 1e-3
+end
+
+@testset "Impedance changes that give an error" begin
+    # A dynamic line has no static impedance to change, and zero has no admittance
+    for (dynamic_line, multiplier) in ((true, 2.0), (false, 0.0), (false, -1.0))
+        sys = build_impedance_case()
+        dynamic_line &&
+            add_component!(sys, DynamicBranch(get_component(Line, sys, LINE_12)))
+        change = BranchImpedanceChange(0.1, Line, LINE_12, multiplier)
+        sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), change)
+        @test sim.status == PSID.BUILD_FAILED
+    end
+
+    # The change supports only lines
+    transformers =
+        ((TapTransformer, (;)), (PhaseShiftingTransformer, (α = 0.1,)))
+    for (T, data) in transformers
+        sys = build_impedance_case()
+        line = get_component(Line, sys, LINE_12)
+        remove_component!(sys, line)
+        transformer = T(;
+            name = "transformer",
+            available = true,
+            active_power_flow = 0.0,
+            reactive_power_flow = 0.0,
+            arc = get_arc(line),
+            r = 0.01,
+            x = 0.12,
+            primary_shunt = 0.0,
+            tap = 0.95,
+            rating = 2.0,
+            base_power = 100.0,
+            data...,
+        )
+        add_component!(sys, transformer)
+        change = BranchImpedanceChange(0.1, T, "transformer", 2.0)
+        sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), change)
+        @test sim.status == PSID.BUILT
+        @test execute!(sim, Rodas5P()) == PSID.SIMULATION_FAILED
+    end
+end

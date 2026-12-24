@@ -31,15 +31,15 @@ end
         multiplier::Float64
     end
 
-A BranchImpedanceChange change the impedance of a branch by a user defined multiplier. Currently there is only support for static branches disconnection, [`PowerSystems.Line`](@extref) and [`PowerSystems.Transformer2W`](@extref).
-Future releases will provide support for a Dynamic Line disconnection.
+A BranchImpedanceChange multiplies the series impedance of a line, `r` and `x`, by a user defined multiplier. The line charging does not change. Currently there is only support for static lines, [`PowerSystems.Line`](@extref).
+Future releases will provide support for a Dynamic Line.
 
 # Arguments:
 
 - `time::Float64` : Defines when the Branch Impedance Change will happen. This time should be inside the time span considered in the Simulation
 - `branch_tipe::Type{<:PowerSystems.ACBranch}` : Branch type (subtype of [`PowerSystems.ACBranch`](@extref))
 - `branch_name::String` : User defined name for identifying the branch
-- `multiplier::Float64` : User defined value for impedance multiplier.
+- `multiplier::Float64` : Factor on the series impedance of the line. It must be larger than zero. For example, 2.0 doubles the impedance, and 0.5 represents two equal circuits in parallel.
 """
 mutable struct BranchImpedanceChange <: Perturbation
     time::Float64
@@ -75,28 +75,18 @@ function _get_branch_for_perturbation(
 end
 
 function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchImpedanceChange)
-    branch = _get_branch_for_perturbation(sys, pert)
-    mult = 0.0
-    if pert.multiplier < 0.0
+    if !(pert.multiplier > 0.0)
         throw(
             IS.ConflictingInputsError(
-                "Negative multipliers are not allowed for BranchImpedanceChange perturbations",
+                "The multiplier of a BranchImpedanceChange must be larger than zero, and it is $(pert.multiplier). Use a BranchTrip to disconnect the branch.",
             ),
         )
-    elseif pert.multiplier < 1.0
-        mult = 1.0 - pert.multiplier
-    elseif pert.multiplier > 1.0
-        mult = pert.multiplier - 1.0
-    else
-        @assert pert.multiplier == 1.0
     end
-
+    branch = _get_branch_for_perturbation(sys, pert)
     return (integrator) -> begin
         @debug "Changing impedance line $(PSY.get_name(branch)) by a factor of $(pert.multiplier)"
-        ybus_update!(integrator.p, branch, mult)
+        _change_series_impedance!(integrator.p, branch, pert.multiplier)
     end
-
-    return
 end
 
 function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchTrip)
@@ -326,6 +316,29 @@ end
 
 function ybus_update!(integrator_params, branch::PSY.ACBranch, mult::Float64)
     ybus_update!(integrator_params.ybus_rectangular, branch, integrator_params.lookup, mult)
+    return
+end
+
+# The series admittance goes from y to y / multiplier. The line charging does not change.
+function _change_series_impedance!(integrator_params, b::PSY.Line, multiplier::Float64)
+    num_bus = integrator_params.lookup
+    arc = PSY.get_arc(b)
+    Δy = (1.0 / multiplier - 1.0) / (PSY.get_r(b) + PSY.get_x(b) * 1im)
+    ΔG, ΔB = real(Δy), imag(Δy)
+    _record_change!(
+        integrator_params.ybus_rectangular,
+        num_bus[PSY.get_number(PSY.get_from(arc))],
+        num_bus[PSY.get_number(PSY.get_to(arc))],
+        length(num_bus),
+        ΔG,
+        ΔB,
+        ΔG,
+        ΔB,
+        -ΔG,
+        -ΔG,
+        -ΔB,
+        -ΔB,
+    )
     return
 end
 
