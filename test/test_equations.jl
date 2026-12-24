@@ -293,9 +293,9 @@ end
     @test maximum(abs, voltages[1] .- voltages[1][1]) > 1e-3
 end
 
-# The motor or converter takes the power of its load, which has another base than the system
-@testset "$(nameof(dynamic_load)) on a $load_type, $units" for dynamic_load in
-                                                               (
+# The motor or converter takes the power of its load. The two and the system have other bases
+@testset "$(nameof(dynamic_load)) of $base_power MVA on a $load_type, $units" for dynamic_load in
+                                                                                  (
         Ind_Motor,
         Ind_Motor3rd,
         ActiveLoad,
@@ -317,7 +317,8 @@ end
             (; LOAD_POWER..., max_reactive_power = 0.2, LOAD_COST..., SHIFTABLE_DATA...),
         ),
     ),
-    units in ("SYSTEM_BASE", "DEVICE_BASE", "NATURAL_UNITS")
+    (units, base_power) in
+    (("SYSTEM_BASE", 50.0), ("DEVICE_BASE", 80.0), ("NATURAL_UNITS", 30.0))
 
     sys = build_equation_case()
     replace_reference_machine!(sys)
@@ -329,20 +330,21 @@ end
         data...,
     )
     add_component!(sys, load)
-    add_component!(sys, dynamic_load(load), load)
+    dynamic_injector = dynamic_load(load)
+    add_component!(sys, dynamic_injector, load)
+    set_base_power!(dynamic_injector, base_power)
     set_units_base_system!(sys, units)
     test_power_flow_voltages(run_equation_case(sys), sys)
 end
 
-@testset "CSVGN1 on a source of 50 MVA, $units" for units in
-                                                    (
-    "SYSTEM_BASE",
-    "DEVICE_BASE",
-    "NATURAL_UNITS",
+@testset "CSVGN1 on a source of $base_power MVA, $units" for (units, base_power) in (
+    ("SYSTEM_BASE", 50.0),
+    ("DEVICE_BASE", 80.0),
+    ("NATURAL_UNITS", 200.0),
 )
     sys = build_equation_case()
     replace_reference_machine!(sys)
-    add_svc!(sys, "svc"; base_power = 50.0)
+    add_svc!(sys, "svc"; base_power = base_power)
     set_units_base_system!(sys, units)
     test_power_flow_voltages(run_equation_case(sys), sys)
 end
