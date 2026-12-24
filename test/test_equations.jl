@@ -424,3 +424,28 @@ end
         @test execute!(sim, Rodas5P()) == PSID.SIMULATION_FAILED
     end
 end
+
+@testset "Transformer with a winding group" begin
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
+    remove_component!(sys, line)
+    # Without a loop, the 30 degrees need no circulating current
+    remove_component!(sys, get_component(Line, sys, LINE_12))
+    transformer = TapTransformer(;
+        name = "transformer",
+        available = true,
+        active_power_flow = 0.0,
+        reactive_power_flow = 0.0,
+        arc = get_arc(line),
+        r = 0.01,
+        x = 0.12,
+        primary_shunt = 0.0,
+        tap = 1.0,
+        rating = 2.0,
+        base_power = 100.0,
+        winding_group_number = PSY.WindingGroupNumber(1),
+    )
+    add_component!(sys, transformer)
+    test_power_flow_voltages(run_equation_case(sys), sys)
+end
