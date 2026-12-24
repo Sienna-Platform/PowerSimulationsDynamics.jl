@@ -191,3 +191,103 @@ end
     ybus = PNM.Ybus(sys; include_constant_impedance_loads = false)
     test_power_flow_voltages(run_equation_case(sys, NetworkSwitch(0.5, ybus)), sys)
 end
+
+const LOAD_POWER = (active_power = 0.6, reactive_power = 0.2, max_active_power = 0.6)
+const LOAD_ZIP = (
+    constant_active_power = 0.1,
+    constant_reactive_power = 0.02,
+    current_active_power = 0.2,
+    current_reactive_power = 0.04,
+    impedance_active_power = 0.3,
+    impedance_reactive_power = 0.06,
+)
+const LOAD_COST = (operation_cost = LoadCost(nothing),)
+const SHIFTABLE_DATA =
+    (active_power_limits = (min = 0.0, max = 0.6), load_balance_time_horizon = 1)
+
+@testset "$load_type acts as $equivalent" for (load_type, equivalent, data, extra_data) in (
+    (
+        InterruptiblePowerLoad,
+        PowerLoad,
+        (; LOAD_POWER..., max_reactive_power = 0.2),
+        LOAD_COST,
+    ),
+    (
+        ShiftablePowerLoad,
+        PowerLoad,
+        (; LOAD_POWER..., max_reactive_power = 0.2),
+        (; LOAD_COST..., SHIFTABLE_DATA...),
+    ),
+    (MotorLoad, PowerLoad, LOAD_POWER, (rating = 1.0,)),
+    (InterruptibleStandardLoad, StandardLoad, LOAD_ZIP, LOAD_COST),
+)
+    voltages = map((load_type, equivalent)) do T
+        sys = build_equation_case()
+        replace_reference_machine!(sys)
+        extra = if T == load_type
+            extra_data
+        elseif T == PowerLoad
+            (max_reactive_power = 0.2,)
+        else
+            (;)
+        end
+        load = T(;
+            name = "test-load",
+            available = true,
+            bus = get_component(ACBus, sys, "BUS 3"),
+            base_power = 50.0,
+            data...,
+            extra...,
+        )
+        add_component!(sys, load)
+        generator = get_component(DynamicGenerator, sys, "generator-102-1")
+        sim =
+            run_equation_case(sys, ControlReferenceChange(0.1, generator, :P_ref, 0.5))
+        get_voltage_magnitude_series(read_results(sim), 103)[2]
+    end
+    @test voltages[1] ≈ voltages[2] atol = 1e-6
+    @test maximum(abs, voltages[1] .- voltages[1][1]) > 1e-3
+end
+
+# Blocks with admittance `Y` in total, at a load bus and at the bus of a generator
+function add_shunts!(sys, ::Type{SwitchedAdmittance}, Y)
+    for (name, bus) in (("shunt-2", "BUS 2"), ("shunt-3", "BUS 3"))
+        shunt = SwitchedAdmittance(;
+            name = name,
+            available = true,
+            bus = get_component(ACBus, sys, bus),
+            Y = Y / 2,
+            initial_status = [1, 0],
+            number_of_steps = [2, 1],
+            Y_increase = [Y / 2, 1.0im],
+        )
+        add_component!(sys, shunt)
+    end
+    return
+end
+
+function add_shunts!(sys, ::Type{FixedAdmittance}, Y)
+    for (name, bus) in (("shunt-2", "BUS 2"), ("shunt-3", "BUS 3"))
+        shunt = FixedAdmittance(;
+            name = name,
+            available = true,
+            bus = get_component(ACBus, sys, bus),
+            Y = Y,
+        )
+        add_component!(sys, shunt)
+    end
+    return
+end
+
+@testset "Switched shunts" begin
+    voltages = map((SwitchedAdmittance, FixedAdmittance)) do T
+        sys = build_equation_case()
+        replace_reference_machine!(sys)
+        add_shunts!(sys, T, 0.02 + 0.4im)
+        test_power_flow_voltages(run_equation_case(sys), sys)
+        sim = run_equation_case(sys, BranchTrip(0.5, Line, "BUS 1-BUS 2-i_1"))
+        get_voltage_magnitude_series(read_results(sim), 103)[2]
+    end
+    @test voltages[1] ≈ voltages[2] atol = 1e-6
+    @test maximum(abs, voltages[1] .- voltages[1][1]) > 1e-3
+end

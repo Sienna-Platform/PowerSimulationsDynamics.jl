@@ -62,6 +62,7 @@ struct SimulationInputs
             n_buses,
             PSY.get_frequency(sys),
         )
+        _add_switched_admittances!(total_shunts, sys, lookup)
 
         global_vars =
             _make_global_variable_index(wrapped_injectors, wrapped_static_injectors, T)
@@ -374,6 +375,25 @@ function _make_total_shunts(wrapped_branches, n_buses::Int)
         shunts[bus_ix_to + n_buses, bus_ix_to] -= b_to
     end
     return shunts
+end
+
+# `PNM.Ybus` leaves out the switched shunts. Added after `_adjust_states!`, they give the bus no
+# differential states, as the fixed shunts.
+function _add_switched_admittances!(
+    total_shunts::SparseArrays.SparseMatrixCSC{Float32, Int},
+    sys::PSY.System,
+    lookup::Dict{Int, Int},
+)
+    n_buses = get_n_buses(sys)
+    for shunt in PSY.get_available_components(PSY.SwitchedAdmittance, sys)
+        ix = lookup[PSY.get_number(PSY.get_bus(shunt))]
+        Y = _get_total_admittance(shunt)
+        total_shunts[ix, ix] += real(Y)
+        total_shunts[ix, ix + n_buses] += imag(Y)
+        total_shunts[ix + n_buses, ix] -= imag(Y)
+        total_shunts[ix + n_buses, ix + n_buses] += real(Y)
+    end
+    return
 end
 
 function _adjust_states!(

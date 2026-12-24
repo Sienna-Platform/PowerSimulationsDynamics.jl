@@ -16,6 +16,23 @@ function _transform_load_data_to_constant_power!(data::PF.PowerFlowData)
     return
 end
 
+_get_total_admittance(shunt::PSY.SwitchedAdmittance) =
+    PSY.get_Y(shunt) + sum(PSY.get_initial_status(shunt) .* PSY.get_Y_increase(shunt))
+
+# PowerFlows has a switched shunt as a constant impedance load, with its power at 1 per unit
+function _restore_switched_admittances!(data::PF.PowerFlowData, sys::PSY.System)
+    lookup = PF.get_bus_lookup(data)
+    for shunt in PSY.get_available_components(PSY.SwitchedAdmittance, sys)
+        ix = lookup[PSY.get_number(PSY.get_bus(shunt))]
+        Y = _get_total_admittance(shunt)
+        data.bus_active_power_withdrawals[ix, :] .-= real(Y)
+        data.bus_reactive_power_withdrawals[ix, :] .+= imag(Y)
+        data.bus_active_power_constant_impedance_withdrawals[ix, :] .+= real(Y)
+        data.bus_reactive_power_constant_impedance_withdrawals[ix, :] .-= imag(Y)
+    end
+    return
+end
+
 function solve_and_save_powerflow!(pf, system, use_constant_power_loads_in_pf)
     if !use_constant_power_loads_in_pf
         converged = PF.solve_and_store_power_flow!(pf, system)
@@ -24,6 +41,7 @@ function solve_and_save_powerflow!(pf, system, use_constant_power_loads_in_pf)
         PSY.with_units_base(system, PSY.UnitSystem.SYSTEM_BASE) do
             data = PF.PowerFlowData(pf, system)
             _transform_load_data_to_constant_power!(data)
+            _restore_switched_admittances!(data, system)
 
             converged = PF.solve_power_flow!(data)
 

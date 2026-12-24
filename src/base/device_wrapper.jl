@@ -464,7 +464,15 @@ function _zip_load_terms(::PSY.ElectricLoad, _sys)
     )
 end
 
-function _zip_load_terms(ld::PSY.PowerLoad, sys)
+function _zip_load_terms(
+    ld::Union{
+        PSY.PowerLoad,
+        PSY.InterruptiblePowerLoad,
+        PSY.ShiftablePowerLoad,
+        PSY.MotorLoad,
+    },
+    sys,
+)
     return (
         P_power = PSY.with_units_base(sys, PSY.UnitSystem.SYSTEM_BASE) do
             PSY.get_active_power(ld)
@@ -479,7 +487,10 @@ function _zip_load_terms(ld::PSY.PowerLoad, sys)
     )
 end
 
-function _zip_load_terms(ld::PSY.StandardLoad, sys)
+function _zip_load_terms(
+    ld::Union{PSY.StandardLoad, PSY.InterruptibleStandardLoad},
+    sys,
+)
     return (
         P_power = PSY.with_units_base(sys, PSY.UnitSystem.SYSTEM_BASE) do
             PSY.get_constant_active_power(ld)
