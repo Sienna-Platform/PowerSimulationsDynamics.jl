@@ -97,13 +97,14 @@ function add_dera!(sys, name; freq_flag)
     return
 end
 
-function add_svc!(sys, name)
+function add_svc!(sys, name; base_power = 100.0)
     source = Source(;
         name = name,
         available = true,
         active_power = 0.0,
-        reactive_power = 0.2,
+        reactive_power = 0.2 * 100.0 / base_power,
         bus = get_component(ACBus, sys, "BUS 3"),
+        base_power = base_power,
         R_th = 0.0,
         X_th = 0.0,
         active_power_limits = (min = -10.0, max = 10.0),
@@ -290,4 +291,58 @@ end
     end
     @test voltages[1] ≈ voltages[2] atol = 1e-6
     @test maximum(abs, voltages[1] .- voltages[1][1]) > 1e-3
+end
+
+# The motor or converter takes the power of its load, which has another base than the system
+@testset "$(nameof(dynamic_load)) on a $load_type, $units" for dynamic_load in
+                                                               (
+        Ind_Motor,
+        Ind_Motor3rd,
+        ActiveLoad,
+    ),
+    (load_type, data) in (
+        (PowerLoad, (; LOAD_POWER..., max_reactive_power = 0.2)),
+        (StandardLoad, LOAD_ZIP),
+        (
+            ExponentialLoad,
+            (; LOAD_POWER..., max_reactive_power = 0.2, α = 1.0, β = 1.0),
+        ),
+        (MotorLoad, (; LOAD_POWER..., rating = 1.0)),
+        (
+            InterruptiblePowerLoad,
+            (; LOAD_POWER..., max_reactive_power = 0.2, LOAD_COST...),
+        ),
+        (
+            ShiftablePowerLoad,
+            (; LOAD_POWER..., max_reactive_power = 0.2, LOAD_COST..., SHIFTABLE_DATA...),
+        ),
+    ),
+    units in ("SYSTEM_BASE", "DEVICE_BASE", "NATURAL_UNITS")
+
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    load = load_type(;
+        name = "test-load",
+        available = true,
+        bus = get_component(ACBus, sys, "BUS 3"),
+        base_power = 50.0,
+        data...,
+    )
+    add_component!(sys, load)
+    add_component!(sys, dynamic_load(load), load)
+    set_units_base_system!(sys, units)
+    test_power_flow_voltages(run_equation_case(sys), sys)
+end
+
+@testset "CSVGN1 on a source of 50 MVA, $units" for units in
+                                                    (
+    "SYSTEM_BASE",
+    "DEVICE_BASE",
+    "NATURAL_UNITS",
+)
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    add_svc!(sys, "svc"; base_power = 50.0)
+    set_units_base_system!(sys, units)
+    test_power_flow_voltages(run_equation_case(sys), sys)
 end

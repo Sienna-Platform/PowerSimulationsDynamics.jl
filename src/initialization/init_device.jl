@@ -191,8 +191,6 @@ function initialize_dynamic_device!(
     device::PSY.StaticInjection,
     ::AbstractVector,
 )
-    Sbase = get_system_base_power(dynamic_wrapper)
-
     #Obtain States
     device_states = zeros(PSY.get_n_states(dynamic_wrapper))
 
@@ -210,12 +208,13 @@ function initialize_dynamic_device!(
     X_aq = PSY.get_X_aq(dynamic_device)
 
     #PowerFlow Data
+    base_conversion = PSY.get_base_power(device) / base_power
     if isa(device, PSY.StandardLoad)
-        P0 = get_total_p(device) * Sbase / base_power # in pu (motor base)
-        Q0 = get_total_q(device) * Sbase / base_power # in pu (motor base)
+        P0 = get_total_p(device) * base_conversion # in pu (motor base)
+        Q0 = get_total_q(device) * base_conversion # in pu (motor base)
     else
-        P0 = PSY.get_active_power(device) * Sbase / base_power # in pu (motor base)
-        Q0 = PSY.get_reactive_power(device) * Sbase / base_power # in pu (motor base)
+        P0 = PSY.get_active_power(device) * base_conversion # in pu (motor base)
+        Q0 = PSY.get_reactive_power(device) * base_conversion # in pu (motor base)
     end
     Vm = PSY.get_magnitude(PSY.get_bus(device))
     θ = PSY.get_angle(PSY.get_bus(device))
@@ -292,8 +291,6 @@ function initialize_dynamic_device!(
     device::PSY.StaticInjection,
     ::AbstractVector,
 )
-    Sbase = get_system_base_power(dynamic_wrapper)
-
     #Obtain States
     device_states = zeros(PSY.get_n_states(dynamic_wrapper))
 
@@ -311,12 +308,13 @@ function initialize_dynamic_device!(
     X_p = PSY.get_X_p(dynamic_device)
 
     #PowerFlow Data
+    base_conversion = PSY.get_base_power(device) / base_power
     if isa(device, PSY.StandardLoad)
-        P0 = get_total_p(device) * Sbase / base_power # in pu (motor base)
-        Q0 = get_total_q(device) * Sbase / base_power # in pu (motor base)
+        P0 = get_total_p(device) * base_conversion # in pu (motor base)
+        Q0 = get_total_q(device) * base_conversion # in pu (motor base)
     else
-        P0 = PSY.get_active_power(device) * Sbase / base_power # in pu (motor base)
-        Q0 = PSY.get_reactive_power(device) * Sbase / base_power # in pu (motor base)
+        P0 = PSY.get_active_power(device) * base_conversion # in pu (motor base)
+        Q0 = PSY.get_reactive_power(device) * base_conversion # in pu (motor base)
     end
     Vm = PSY.get_magnitude(PSY.get_bus(device))
     θ = PSY.get_angle(PSY.get_bus(device))
@@ -417,7 +415,7 @@ function initialize_dynamic_device!(
     Rbase = Mbase
 
     # PowerFlow Data
-    Q0 = PSY.get_reactive_power(device) # in pu (system base)
+    Q0 = PSY.get_reactive_power(device) * PSY.get_base_power(device) / Sbase # in pu (system base)
     # TODO: V_abs is the voltage magnitude on the high side of generator step-up transformer, if present.
     V_abs = PSY.get_magnitude(PSY.get_bus(device))
     Y = Q0 / V_abs^2
@@ -450,8 +448,6 @@ function initialize_dynamic_device!(
     device::PSY.StaticInjection,
     ::AbstractVector,
 )
-    Sbase = get_system_base_power(dynamic_wrapper)
-
     #Obtain States
     device_states = zeros(PSY.get_n_states(dynamic_wrapper))
 
@@ -468,12 +464,13 @@ function initialize_dynamic_device!(
     base_power = PSY.get_base_power(dynamic_device)
 
     #PowerFlow Data
+    base_conversion = PSY.get_base_power(device) / base_power
     if isa(device, PSY.StandardLoad)
-        P0 = get_total_p(device) * Sbase / base_power # in pu (motor base)
-        Q0 = get_total_q(device) * Sbase / base_power # in pu (motor base)
+        P0 = get_total_p(device) * base_conversion # in pu (motor base)
+        Q0 = get_total_q(device) * base_conversion # in pu (motor base)
     else
-        P0 = PSY.get_active_power(device) * Sbase / base_power # in pu (motor base)
-        Q0 = PSY.get_reactive_power(device) * Sbase / base_power # in pu (motor base)
+        P0 = PSY.get_active_power(device) * base_conversion # in pu (motor base)
+        Q0 = PSY.get_reactive_power(device) * base_conversion # in pu (motor base)
     end
     Vm = PSY.get_magnitude(PSY.get_bus(device))
     θ = PSY.get_angle(PSY.get_bus(device))
