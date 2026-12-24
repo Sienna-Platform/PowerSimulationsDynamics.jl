@@ -10,6 +10,8 @@ struct SimulationInputs
     bus_count::Int
     ode_range::UnitRange{Int}
     ybus_rectangular::SparseArrays.SparseMatrixCSC{Float32, Int}
+    # Ybus entries of the lines that perturbations changed in this run
+    changed_lines::Dict{String, NTuple{4, ComplexF64}}
     dyn_lines::Bool
     total_shunts::SparseArrays.SparseMatrixCSC{Float32, Int}
     lookup::Dict{Int, Int}
@@ -91,6 +93,7 @@ struct SimulationInputs
             n_buses,
             injection_start:var_count,
             Ybus,
+            Dict{String, NTuple{4, ComplexF64}}(),
             has_dyn_lines,
             total_shunts,
             lookup,

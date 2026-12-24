@@ -358,6 +358,7 @@ function build_impedance_case(; factor = 1.0)
     set_r!(line, factor * get_r(line))
     set_x!(line, factor * get_x(line))
     set_b!(line, (from = 0.05, to = 0.1))
+    set_g!(line, (from = 0.01, to = 0.02))
     return sys
 end
 
@@ -383,6 +384,80 @@ end
     end
     @test maximum(abs, voltages[1] .- voltages[2]) < 1e-6
     @test maximum(abs, voltages[1] .- voltages[1][1]) > 1e-3
+end
+
+# Ybus of a system built with the last state: a factor on the impedance, or `nothing` for a trip
+function line_state_ybus(state)
+    sys = build_impedance_case(; factor = something(state, 1.0))
+    isnothing(state) && remove_component!(sys, get_component(Line, sys, LINE_12))
+    return PNM.Ybus(sys; include_constant_impedance_loads = false)
+end
+
+line_perturbation(time, ::Nothing) = BranchTrip(time, Line, LINE_12)
+line_perturbation(time, factor) = BranchImpedanceChange(time, Line, LINE_12, factor)
+
+@testset "Line states $(join(states, ", "))" for states in (
+    (2.0, 0.5),
+    (0.5, 2.0),
+    (2.0, 2.0),
+    (3.0, 3.0),
+    (2.0, 1.0),
+    (0.5, nothing),
+    (2.0, nothing),
+    (nothing, nothing),
+    (nothing, 1.0),
+    (nothing, 2.0),
+    (0.5, nothing, 2.0, nothing),
+)
+    times = 0.1 .* eachindex(states)
+    ybus = line_state_ybus(last(states))
+    voltage(sim) = get_voltage_magnitude_series(read_results(sim), 102)[2]
+    current_ybus(sim) = PSID.get_ybus(PSID.get_simulation_inputs(sim))
+    expected_ybus = PSID.transform_ybus_to_rectangular(ybus.data)
+
+    sim = run_equation_case(build_impedance_case(), line_perturbation.(times, states)...)
+    @test maximum(abs, current_ybus(sim) - expected_ybus) < 1e-5
+    first_voltage = voltage(sim)
+
+    # The second run starts from the original line
+    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = 0.01) ==
+          PSID.SIMULATION_FINALIZED
+    @test maximum(abs, current_ybus(sim) - expected_ybus) < 1e-5
+    @test maximum(abs, voltage(sim) - first_voltage) < 1e-6
+    PSID.reset!(sim)
+    original_ybus = PSID.transform_ybus_to_rectangular(line_state_ybus(1.0).data)
+    @test maximum(abs, current_ybus(sim) - original_ybus) < 1e-5
+
+    # The reference switches to the network of each state
+    switches = NetworkSwitch.(times, line_state_ybus.(states))
+    reference = run_equation_case(build_impedance_case(), switches...)
+    @test maximum(abs, first_voltage - voltage(reference)) < 1e-6
+end
+
+@testset "Line state $state with units set after the build" for state in (0.5, nothing)
+    # `Simulation!` does not copy the system
+    sys = build_impedance_case()
+    change = line_perturbation(0.1, state)
+    sim = Simulation!(MassMatrixModel, sys, mktempdir(), (0.0, 0.2), change)
+    set_units_base_system!(sys, "NATURAL_UNITS")
+    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
+          PSID.SIMULATION_FINALIZED
+    expected = PSID.transform_ybus_to_rectangular(line_state_ybus(state).data)
+    ybus = PSID.get_ybus(PSID.get_simulation_inputs(sim))
+    @test maximum(abs, ybus - expected) < 1e-5
+end
+
+@testset "Line trip after a network switch" begin
+    # The switch brings the original line back
+    sim = run_equation_case(
+        build_impedance_case(),
+        line_perturbation(0.1, 0.5),
+        NetworkSwitch(0.2, line_state_ybus(1.0)),
+        line_perturbation(0.3, nothing),
+    )
+    expected = PSID.transform_ybus_to_rectangular(line_state_ybus(nothing).data)
+    ybus = PSID.get_ybus(PSID.get_simulation_inputs(sim))
+    @test maximum(abs, ybus - expected) < 1e-5
 end
 
 @testset "Impedance changes that give an error" begin
@@ -420,8 +495,7 @@ end
         add_component!(sys, transformer)
         change = BranchImpedanceChange(0.1, T, "transformer", 2.0)
         sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), change)
-        @test sim.status == PSID.BUILT
-        @test execute!(sim, Rodas5P()) == PSID.SIMULATION_FAILED
+        @test sim.status == PSID.BUILD_FAILED
     end
 end
 

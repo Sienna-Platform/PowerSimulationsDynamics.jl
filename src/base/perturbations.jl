@@ -7,7 +7,7 @@ abstract type Perturbation end
         branch_name::String
     end
 
-A BranchTrip completely disconnects a branch from the system. Currently there is only support for static branches disconnection, [`PowerSystems.Line`](@extref) and [`PowerSystems.Transformer2W`](@extref).
+A BranchTrip completely disconnects a branch from the system. A second trip of the same line changes nothing, and a [`BranchImpedanceChange`](@ref) with multiplier 1.0 connects the line again. Currently there is only support for static branches disconnection, [`PowerSystems.Line`](@extref) and [`PowerSystems.Transformer2W`](@extref).
 Future releases will provide support for a Dynamic Line disconnection.
 **Note:** Islanding is currently not supported in `PowerSimulationsDynamics.jl`. If a [`BranchTrip`](@ref) isolates a generation unit, the system may diverge due to the isolated generator.
 
@@ -31,8 +31,9 @@ end
         multiplier::Float64
     end
 
-A BranchImpedanceChange multiplies the series impedance of a line, `r` and `x`, by a user defined multiplier. The line charging does not change. Currently there is only support for static lines, [`PowerSystems.Line`](@extref).
+A BranchImpedanceChange multiplies the series impedance of a line, `r` and `x`, by a user defined multiplier. The shunts of the line, such as line charging, do not change. Currently there is only support for static lines, [`PowerSystems.Line`](@extref).
 Future releases will provide support for a Dynamic Line.
+The multiplier always refers to the impedance in the `System`, also after other changes of the same line. After a [`BranchTrip`](@ref), the change connects the line again with the new impedance and its shunts.
 
 # Arguments:
 
@@ -83,19 +84,29 @@ function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchImpedanceCh
         )
     end
     branch = _get_branch_for_perturbation(sys, pert)
-    return (integrator) -> begin
-        @debug "Changing impedance line $(PSY.get_name(branch)) by a factor of $(pert.multiplier)"
-        _change_series_impedance!(integrator.p, branch, pert.multiplier)
-    end
+    return _line_affect(branch, _line_entries(branch, pert.multiplier))
 end
 
 function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchTrip)
     branch = _get_branch_for_perturbation(sys, pert)
+    return _trip_affect(branch)
+end
+
+_trip_affect(line::PSY.Line) = _line_affect(line, ntuple(_ -> zero(ComplexF64), 4))
+
+function _trip_affect(branch::PSY.ACBranch)
     return (integrator) -> begin
         @debug "Tripping line $(PSY.get_name(branch))"
         ybus_update!(integrator.p, branch, -1.0)
     end
-    return
+end
+
+function _line_affect(line::PSY.Line, entries::NTuple{4, ComplexF64})
+    original = _line_entries(line, 1.0)
+    return (integrator) -> begin
+        @debug "Changing the entries of line $(PSY.get_name(line)) in the Ybus" entries
+        _set_line_entries!(integrator.p, line, original, entries)
+    end
 end
 
 # `ybus` holds the transpose of the admittance matrix. See `transform_ybus_to_rectangular`.
@@ -319,26 +330,37 @@ function ybus_update!(integrator_params, branch::PSY.ACBranch, mult::Float64)
     return
 end
 
-# The series admittance goes from y to y / multiplier. The line charging does not change.
-function _change_series_impedance!(integrator_params, b::PSY.Line, multiplier::Float64)
-    num_bus = integrator_params.lookup
-    arc = PSY.get_arc(b)
-    Δy = (1.0 / multiplier - 1.0) / (PSY.get_r(b) + PSY.get_x(b) * 1im)
-    ΔG, ΔB = real(Δy), imag(Δy)
+# Entries `(Y11, Y12, Y21, Y22)` in the Ybus of a line with `multiplier` times its impedance
+function _line_entries(line::PSY.Line, multiplier::Float64)
+    Δy = (1.0 / multiplier - 1.0) / (PSY.get_r(line) + PSY.get_x(line) * 1im)
+    return ComplexF64.(PNM.ybus_branch_entries(line)) .+ (Δy, -Δy, -Δy, Δy)
+end
+
+# Set the entries of `line` in the Ybus, whatever earlier perturbations did to it.
+function _set_line_entries!(
+    inputs::SimulationInputs,
+    line::PSY.Line,
+    original::NTuple{4, ComplexF64},
+    entries::NTuple{4, ComplexF64},
+)
+    name = PSY.get_name(line)
+    Y11, Y12, Y21, Y22 = entries .- get(inputs.changed_lines, name, original)
+    arc = PSY.get_arc(line)
     _record_change!(
-        integrator_params.ybus_rectangular,
-        num_bus[PSY.get_number(PSY.get_from(arc))],
-        num_bus[PSY.get_number(PSY.get_to(arc))],
-        length(num_bus),
-        ΔG,
-        ΔB,
-        ΔG,
-        ΔB,
-        -ΔG,
-        -ΔG,
-        -ΔB,
-        -ΔB,
+        inputs.ybus_rectangular,
+        inputs.lookup[PSY.get_number(PSY.get_from(arc))],
+        inputs.lookup[PSY.get_number(PSY.get_to(arc))],
+        length(inputs.lookup),
+        real(Y11),
+        imag(Y11),
+        real(Y22),
+        imag(Y22),
+        real(Y12),
+        real(Y21),
+        imag(Y12),
+        imag(Y21),
     )
+    inputs.changed_lines[name] = entries
     return
 end
 
@@ -350,6 +372,7 @@ end
 
 Allows to modify directly the admittance matrix, Ybus, used in the Simulation.
 This allows the user to perform branch modifications, three phase faults (with impedance larger than zero) or branch trips, as long as the new Ybus provided captures that perturbation.
+The new Ybus replaces all earlier changes. A later [`BranchTrip`](@ref) or [`BranchImpedanceChange`](@ref) takes the line as it is in the `System`, so the new Ybus must contain that line without changes.
 
 # Arguments:
 
@@ -383,6 +406,7 @@ function get_affect(::SimulationInputs, ::PSY.System, pert::NetworkSwitch)
             @debug "Changing Ybus network"
             integrator.p.ybus_rectangular[i] = v
         end
+        empty!(integrator.p.changed_lines)
         return
     end
 end
