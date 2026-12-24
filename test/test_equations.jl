@@ -229,6 +229,62 @@ end
     @test maximum(abs, I_fd[ix] - linear[ix]) < 1e-6
 end
 
+@testset "REGCA1 current at low voltage" begin
+    converter = converter_regca()
+    points = PSY.get_Lv_pnts(converter)
+    gain(V) = PSID.get_LV_current_gain(V, points.min, points.max)
+    @test gain(0.4) == 0
+    @test gain(0.5) ≈ 0 atol = 1e-12
+    @test gain(0.7) ≈ 0.5
+    @test gain(0.9) ≈ 1
+    @test gain(1.0) == 1
+
+    # A plant that produces power does not take power from the network in a voltage dip
+    sys = System(joinpath(TEST_FILES_DIR, "data_tests/ThreeBusRenewable_RENA.raw"))
+    add_source_to_ref(sys)
+    source = only(get_components(Source, sys))
+    add_component!(
+        sys,
+        PeriodicVariableSource(;
+            name = get_name(source),
+            R_th = get_R_th(source),
+            X_th = get_X_th(source),
+            internal_voltage_bias = 1.0,
+            internal_voltage_frequencies = [pi],
+            internal_voltage_coefficients = [(-0.25, 0.0)],
+            internal_angle_bias = 0.0,
+            internal_angle_frequencies = [pi],
+            internal_angle_coefficients = [(0.0, 0.0)],
+        ),
+        source,
+    )
+    foreach(transform_load_to_constant_impedance, get_components(StandardLoad, sys))
+    plant = only(get_components(Generator, sys))
+    add_component!(
+        sys,
+        DynamicInverter(;
+            name = get_name(plant),
+            ω_ref = 1.0,
+            converter = converter,
+            outer_control = outer_control_TypeAB(),
+            inner_control = inner_ctrl_typeB(),
+            dc_source = dc_source_lv(),
+            freq_estimator = no_pll(),
+            filter = filt_current(),
+        ),
+        plant,
+    )
+    # Half a period: the voltage falls below the upper point and returns
+    results = read_results(run_equation_case(sys))
+    V = get_voltage_magnitude_series(results, get_number(get_bus(plant)))[2]
+    P = get_activepower_series(results, get_name(plant))[2]
+    @test V[1] > points.max
+    @test points.min < minimum(V) < 0.85
+    @test all(P .> 0)
+    # The power has no jump where the voltage crosses the point
+    @test maximum(abs, diff(P)) < 0.05
+end
+
 # The machine at the reference bus becomes an infinite source, which can cover a lost current
 function replace_reference_machine!(sys)
     generator = get_component(ThermalStandard, sys, "generator-101-1")

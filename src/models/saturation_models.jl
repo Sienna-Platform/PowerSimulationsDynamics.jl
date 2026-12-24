@@ -214,6 +214,6 @@ function get_LV_current_gain(
     elseif V_t > Lv_pnt1
         return one(T)
     else
-        return 1.0 / (Lv_pnt0 - Lv_pnt1) * (V_t - Lv_pnt0)
+        return (V_t - Lv_pnt0) / (Lv_pnt1 - Lv_pnt0)
     end
 end
