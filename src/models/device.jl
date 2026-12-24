@@ -926,8 +926,8 @@ function device!(
     output_ode[3] = dvr2_dt
 
     #Update current
-    current_r[1] = Y * voltage_i # in system base
-    current_i[1] = -Y * voltage_r # in system base
+    current_r[1] += Y * voltage_i # in system base
+    current_i[1] += -Y * voltage_r # in system base
     return
 end
 
@@ -1259,8 +1259,8 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     Iq_neg = -Iq
     I_r = real(complex(Ip_limited, Iq_neg) * exp(im * θ))
     I_i = imag(complex(Ip_limited, Iq_neg) * exp(im * θ))
-    current_r[1] = I_r * base_power_ratio
-    current_i[1] = I_i * base_power_ratio
+    current_r[1] += I_r * base_power_ratio
+    current_i[1] += I_i * base_power_ratio
 end
 
 #Freq_Flag = 1
@@ -1420,6 +1420,6 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     Iq_neg = -Iq
     I_r = real(complex(Ip_limited, Iq_neg) * exp(im * θ))
     I_i = imag(complex(Ip_limited, Iq_neg) * exp(im * θ))
-    current_r[1] = I_r * base_power_ratio
-    current_i[1] = I_i * base_power_ratio
+    current_r[1] += I_r * base_power_ratio
+    current_i[1] += I_i * base_power_ratio
 end
