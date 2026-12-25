@@ -981,7 +981,7 @@ function _pss_output(
     unique_timestamps::Bool = true,
 )
     ts, _ = post_proc_state_series(res, (name, :δ), dt, unique_timestamps)
-    return ts, zeros(length(ts))
+    return ts, fill(PSY.get_V_pss(pss), length(ts))
 end
 
 """

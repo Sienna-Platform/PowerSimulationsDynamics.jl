@@ -1,9 +1,29 @@
+# Output of a stabilizer at the start
+_start_signal(::PSY.PSS) = 0.0
+_start_signal(pss::PSY.PSSFixed) = PSY.get_V_pss(pss)
+
+# True if the exciter adds the signal of the stabilizer to its voltage reference
+_adds_to_V_ref(::PSY.AVR) = true
+_adds_to_V_ref(::Union{PSY.AVRFixed, PSY.AVRSimple}) = false
+_adds_to_V_ref(avr::PSY.ESST1A) = PSY.get_PSS_flags(avr) == 1
+
 function initialize_pss!(
     device_states,
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSSFixed}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov} end
+) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+    V_pss = _start_signal(PSY.get_pss(dynamic_device))
+    inner_vars[V_pss_var] = V_pss
+    # The exciter started without this signal at its voltage reference
+    avr = PSY.get_avr(dynamic_device)
+    if _adds_to_V_ref(avr)
+        V_ref = get_V_ref(dynamic_device) - V_pss
+        PSY.set_V_ref!(avr, V_ref)
+        set_V_ref(dynamic_device, V_ref)
+    end
+    return
+end
 
 function initialize_pss!(
     device_states,

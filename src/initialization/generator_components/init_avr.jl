@@ -551,7 +551,9 @@ function initialize_avr!(
     Itemp = K_lr * (Ifd - I_lr)
     Iresult = Itemp > 0 ? Itemp : 0
 
-    Va = Vf0 + Iresult
+    # With PSS_flags = 2, the signal of the stabilizer adds to the regulator output
+    pss = PSY.get_pss(dynamic_device)
+    Va = Vf0 + Iresult - (_adds_to_V_ref(avr) ? 0.0 : _start_signal(pss))
 
     #Update V_ref
     Vref0 = Vt + Va / Ka

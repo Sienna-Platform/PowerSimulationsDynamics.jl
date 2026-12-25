@@ -4,7 +4,11 @@ the power flow, or the same system built in another way.
 """
 
 # Three buses in a ring of lines, a machine at 101 and 102, and a constant impedance load at 103.
-function build_equation_case(machine = machine_marconato())
+function build_equation_case(
+    machine = machine_marconato();
+    avr = AVRSimple(1.0),
+    pss = pss_none(),
+)
     sys = System(joinpath(TEST_FILES_DIR, "data_tests/ThreeBusMultiLoad.raw"))
     for generator in collect(get_components(ThermalStandard, sys))
         dynamic_generator = DynamicGenerator(;
@@ -12,9 +16,9 @@ function build_equation_case(machine = machine_marconato())
             ω_ref = 1.0,
             machine = machine,
             shaft = shaft_damping(),
-            avr = AVRSimple(1.0),
+            avr = deepcopy(avr),
             prime_mover = tg_none(),
-            pss = pss_none(),
+            pss = pss,
         )
         add_component!(sys, dynamic_generator, generator)
     end
@@ -755,4 +759,112 @@ end
     )
     add_component!(sys, transformer)
     test_power_flow_voltages(run_equation_case(sys), sys)
+end
+
+# The exciter of a generator in a PSS/E case
+function psse_avr(dyr; raw = "ThreeBusMulti.raw", name = "generator-102-1")
+    file = joinpath(TEST_FILES_DIR, "benchmarks/psse", dyr)
+    sys = System(joinpath(dirname(file), raw), file)
+    return PSY.get_avr(get_component(DynamicGenerator, sys, name))
+end
+
+esst1a_with_flag(PSS_flags) = ESST1A(;
+    UEL_flags = 1,
+    PSS_flags = PSS_flags,
+    Tr = 0.01,
+    Vi_lim = (-5.0, 5.0),
+    Tc = 14.0,
+    Tb = 20.0,
+    Tc1 = 14.0,
+    Tb1 = 20.0,
+    Ka = 200.0,
+    Ta = 0.1,
+    Va_lim = (min = -6.3, max = 6.3),
+    Vr_lim = (min = 0.0, max = 6.0),
+    Kc = 0.5,
+    Kf = 0.01,
+    Tf = 0.01,
+    K_lr = 0.01,
+    I_lr = 2.8,
+)
+
+# The start of an ST6B needs a low current limit, and then it raises the limit
+set_start_limit!(::PSY.AVR) = nothing
+set_start_limit!(avr::ST6B) = PSY.set_I_lr!(avr, 1.0)
+
+get_test_avr(sys) = PSY.get_avr(get_component(DynamicGenerator, sys, "generator-102-1"))
+
+function set_start_limits!(sys)
+    foreach(set_start_limit! ∘ PSY.get_avr, get_components(DynamicGenerator, sys))
+    return sys
+end
+
+# Largest residual at the start, before the build corrects it
+function start_residual(sim)
+    set_start_limits!(sim.sys)
+    inputs = PSID.get_simulation_inputs(sim)
+    x0 = PSID.get_flat_start(inputs)
+    PSID.set_operating_point!(x0, inputs, sim.sys)
+    residual = similar(x0)
+    PSID.MassMatrixModel(inputs, x0, PSID.SimCache)(residual, x0, nothing, 0.0)
+    return maximum(abs, residual)
+end
+
+# The signal of a PSSFixed only moves the set point of the exciter, so the run does not change.
+# Last entry: the change of the voltage reference for each unit of the signal.
+@testset "Constant stabilizer signal with $name" for (name, avr, gain) in (
+    ("AVRFixed", avr_fixed(), 0.0),
+    ("AVRSimple", avr_propr(), 0.0),
+    ("AVRTypeI", avr_type1(), -1.0),
+    ("AVRTypeII", avr_type2(), -1.0),
+    ("ESAC1A", psse_avr("AC1A/ThreeBus_ESAC1A_SAT.dyr"), -1.0),
+    ("SEXS", psse_avr("SEXS/ThreeBus_SEXS.dyr"), -1.0),
+    ("SCRX", psse_avr("SCRX/ThreeBus_SCRX_withSwitch.dyr"), -1.0),
+    ("EXST1", avr_exst1(), -1.0),
+    (
+        "EXAC1",
+        psse_avr("EXAC1/TVC_System.dyr"; raw = "TVC_System_32.raw", name = "generator-2-1"),
+        -1.0,
+    ),
+    ("ESST1A, PSS_flags = 1", esst1a_with_flag(1), -1.0),
+    ("ESST1A, PSS_flags = 2", esst1a_with_flag(2), -1.0 / 200.0),
+    ("ST6B", psse_avr("ST6B/ThreeBus_ST6B.dyr"), -1.0),
+    ("ST8C", psse_avr("ST8C/ThreeBus_ST8C.dyr"), -1.0),
+)
+    V_pss = 0.01
+    starts = map((0.0, V_pss)) do signal
+        sys = build_equation_case(machine_genrou(); avr = avr, pss = PSSFixed(signal))
+        set_start_limits!(sys)
+        return Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
+    end
+    @test all(sim -> sim.status == PSID.BUILT, starts)
+    V_ref = map(sim -> PSY.get_V_ref(get_test_avr(sim.sys)), starts)
+    @test V_ref[2] - V_ref[1] ≈ gain * V_pss atol = 1e-10
+    residuals = map(start_residual, starts)
+    @test residuals[2] <= residuals[1] + 1e-9
+
+    # A second build of the same system starts at the same point
+    sims = map(starts) do start
+        sys = set_start_limits!(start.sys)
+        load = only(get_components(StandardLoad, sys))
+        return run_equation_case(sys, LoadChange(0.1, load, :P_ref_impedance, 1.5))
+    end
+    @test all(isapprox.(map(sim -> PSY.get_V_ref(get_test_avr(sim.sys)), sims), V_ref))
+
+    runs = read_results.(sims)
+    for series in (
+        r -> get_voltage_magnitude_series(r, 102),
+        r -> get_state_series(r, ("generator-102-1", :δ)),
+        r -> get_field_current_series(r, "generator-102-1"),
+        # The results have no field voltage of an EXST1, so this case has its regulator output
+        if name == "EXST1"
+            r -> get_state_series(r, ("generator-102-1", :Vr))
+        else
+            r -> get_field_voltage_series(r, "generator-102-1")
+        end,
+    )
+        values = map(last ∘ series, runs)
+        @test maximum(abs, values[1] - values[2]) < 1e-6
+    end
+    @test all(last(get_pss_output_series(runs[2], "generator-102-1")) .== V_pss)
 end

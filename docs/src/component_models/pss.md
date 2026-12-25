@@ -5,6 +5,9 @@ PSS are used to add an additional signal ``v_s`` to the input signal of the AVR:
 ## Fixed PSS [`PowerSystems.PSSFixed`](@extref)
 
 This is a simple model that set the stabilization signal to be equal to a desired constant value ``v_s = v_{s}^{\text{fix}}``. The absence of PSS can be modelled using this component with ``v_s^{\text{fix}} = 0``.
+The initialization subtracts the signal from ``v_\text{ref}^{\text{avr}}``, so the simulation starts at the power flow solution.
+`AVRFixed` and `AVRSimple` ignore the signal.
+`ESST1A` with `PSS_flags = 2` adds the signal to the regulator output, so the initialization subtracts it there, and ``v_\text{ref}^{\text{avr}}`` changes only by the signal divided by ``K_a``.
 
 ## Simple PSS [`PowerSystems.PSSSimple`](@extref)
 
