@@ -868,3 +868,63 @@ end
     end
     @test all(last(get_pss_output_series(runs[2], "generator-102-1")) .== V_pss)
 end
+
+# T7 = 0 removes the lag of the second input, so it must agree with a very short lag
+@testset "$pss_type without the lag of its second input" for (pss_type, extra) in (
+    (PSS2A, (;)),
+    (PSS2B, (T10 = 1.0, T11 = 1.0, Vs1_lim = (-2.0, 2.0), Vs2_lim = (-2.0, 2.0))),
+    (
+        PSS2C,
+        (
+            T10 = 1.0,
+            T11 = 1.0,
+            Vs1_lim = (-2.0, 2.0),
+            Vs2_lim = (-2.0, 2.0),
+            T12 = 1.0,
+            T13 = 1.0,
+            PSS_Hysteresis_param = (-2.0, -1.0),
+            Xcomp = 1.0,
+            Tcomp = 1.0,
+        ),
+    ),
+)
+    runs = map((0.0, 1e-5)) do T7
+        pss = pss_type(;
+            input_code_1 = 1,
+            remote_bus_control_1 = 0,
+            input_code_2 = 3,
+            remote_bus_control_2 = 0,
+            M_rtf = 5,
+            N_rtf = 1,
+            Tw1 = 1.5,
+            Tw2 = 1.5,
+            T6 = 0.0,
+            Tw3 = 1.5,
+            Tw4 = 0.0,
+            T7 = T7,
+            Ks2 = 0.2,
+            Ks3 = 1.0,
+            T8 = 0.5,
+            T9 = 0.1,
+            Ks1 = 2.0,
+            T1 = 0.2,
+            T2 = 0.05,
+            T3 = 0.2,
+            T4 = 0.05,
+            Vst_lim = (-1.0, 1.0),
+            extra...,
+        )
+        sys = build_equation_case(machine_genrou(); avr = avr_type1(), pss = pss)
+        load = only(get_components(StandardLoad, sys))
+        change = LoadChange(0.1, load, :P_ref_impedance, 1.5)
+        return read_results(run_equation_case(sys, change))
+    end
+    for (series, tolerance) in (
+        (r -> get_field_voltage_series(r, "generator-102-1"), 1e-3),
+        (r -> get_voltage_magnitude_series(r, 102), 1e-4),
+    )
+        values = map(last ∘ series, runs)
+        difference = maximum(abs, values[1] - values[2])
+        @test difference < tolerance
+    end
+end

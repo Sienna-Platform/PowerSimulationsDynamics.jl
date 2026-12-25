@@ -402,8 +402,8 @@ function mdl_pss_ode!(
         y_w_2_2, dxp5_dt = high_pass(y_w_1_2, x_p5, Tw4, Tw4)
     end
 
-    # To bypass use T7 = 0.0
-    yt_2 = y_w_2_2
+    # To bypass the lag use T7 = 0.0
+    yt_2 = Ks2 * y_w_2_2
     dxp6_dt = 0.0
 
     if T7 != 0.0
@@ -428,7 +428,7 @@ function mdl_pss_ode!(
             N_rtf,
         )
 
-    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - x_p6), x_p15, 1.0, T1, T2)
+    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - yt_2), x_p15, 1.0, T1, T2)
     yll_2, dxp16_dt = lead_lag(yll_1, x_p16, 1.0, T3, T4)
 
     #Compute 16 states PSS ODE
@@ -581,8 +581,8 @@ function mdl_pss_ode!(
         y_w_2_2, dxp5_dt = high_pass(y_w_1_2, x_p5, Tw4, Tw4)
     end
 
-    # To bypass use T7 = 0.0
-    yt_2 = y_w_2_2
+    # To bypass the lag use T7 = 0.0
+    yt_2 = Ks2 * y_w_2_2
     dxp6_dt = 0.0
 
     if T7 != 0.0
@@ -607,7 +607,7 @@ function mdl_pss_ode!(
             N_rtf,
         )
 
-    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - x_p6), x_p15, 1.0, T1, T2)
+    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - yt_2), x_p15, 1.0, T1, T2)
     yll_2, dxp16_dt = lead_lag(yll_1, x_p16, 1.0, T3, T4)
     yll_3, dxp17_dt = lead_lag(yll_2, x_p17, 1.0, T10, T11)
 
@@ -774,8 +774,8 @@ function mdl_pss_ode!(
         y_w_2_2, dxp5_dt = high_pass(y_w_1_2, x_p5, Tw4, Tw4)
     end
 
-    # To bypass use T7 = 0.0
-    yt_2 = y_w_2_2
+    # To bypass the lag use T7 = 0.0
+    yt_2 = Ks2 * y_w_2_2
     dxp6_dt = 0.0
 
     if T7 != 0.0
@@ -800,7 +800,7 @@ function mdl_pss_ode!(
             N_rtf,
         )
 
-    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - x_p6), x_p15, 1.0, T1, T2)
+    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - yt_2), x_p15, 1.0, T1, T2)
     yll_2, dxp16_dt = lead_lag(yll_1, x_p16, 1.0, T3, T4)
     yll_3, dxp17_dt = lead_lag(yll_2, x_p17, 1.0, T10, T11)
     yll_4, dxp18_dt = lead_lag(yll_3, x_p18, 1.0, T12, T13)
