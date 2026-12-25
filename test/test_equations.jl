@@ -64,8 +64,11 @@ end
     SalientPoleQuadratic,
     SalientPoleExponential,
 )
-    q_axis = machine_type <: Union{RoundRotorQuadratic, RoundRotorExponential} ?
-        (Tq0_p = 0.4, Xq_p = 0.55) : (;)
+    q_axis = if machine_type <: Union{RoundRotorQuadratic, RoundRotorExponential}
+        (Tq0_p = 0.4, Xq_p = 0.55)
+    else
+        (;)
+    end
     machine = machine_type(;
         R = 0.01,
         Td0_p = 8.0,
@@ -222,7 +225,8 @@ end
     θ = get_voltage_angle_series(results, 102)[2]
     ix = findall(t -> 0.15 <= t <= 0.24, times)
     # The current of the d axis from the results, and the field current of the linear machine
-    base_ratio = PSY.get_base_power(sys) /
+    base_ratio =
+        PSY.get_base_power(sys) /
         PSY.get_base_power(get_component(ThermalStandard, sys, name))
     current = base_ratio .* complex.(P, -Q) ./ V .* cis.(θ .- δ .+ pi / 2)
     Xd, Xd_p, Xd_pp, Xl = 1.8, 0.3, 0.25, 0.2
