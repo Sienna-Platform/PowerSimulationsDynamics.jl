@@ -6,6 +6,14 @@ function mass_matrix_converter_entries!(
     @debug "Using default mass matrix entries $C"
 end
 
+# Time constant (s) of the active current toward zero, where its rate limit begins to act. A rate
+# that jumps at zero can stop `Rodas5P`.
+const ZERO_APPROACH_TIME = 1e-3
+
+# Rate limits (pu/s) of the active current of the REGCA converters away from zero
+_active_rate_limits(Ip, Rrpwr) =
+    (-max(Rrpwr, Ip / ZERO_APPROACH_TIME), max(Rrpwr, -Ip / ZERO_APPROACH_TIME))
+
 function mdl_converter_ode!(
     device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
@@ -100,8 +108,7 @@ function mdl_converter_ode!(
     # Compute additional variables
     # Active Power Part
     #Update Ip ramp limits
-    Rp_up = Ip >= 0 ? Rrpwr : Inf
-    Rp_dn = Ip >= 0 ? -Inf : -Rrpwr
+    Rp_dn, Rp_up = _active_rate_limits(Ip, Rrpwr)
     #Saturate Ip if LVPL is active
     Ip_sat = Ip
     Ip_binary = 1.0
@@ -110,7 +117,7 @@ function mdl_converter_ode!(
         Ip_sat = Ip <= LVPL ? Ip : LVPL
         Ip_binary = Ip <= LVPL ? 1.0 : 0.0
     end
-    Ip_in = clamp(Ip_cmd - Ip_sat, Rp_dn, Rp_up)
+    dIp_dt = Ip_binary * clamp((1.0 / T_g) * (Ip_cmd - Ip_sat), Rp_dn, Rp_up)
     #Get Low Voltage Active Current Management Gain
     G_lv = get_LV_current_gain(V_t, Lv_pnt0, Lv_pnt1)
 
@@ -118,7 +125,7 @@ function mdl_converter_ode!(
     #Update Iq ramp limits
     Rq_up = Q_ref >= 0 ? Iqr_max : Inf
     Rq_dn = Q_ref >= 0 ? -Inf : Iqr_min
-    Iq_in = clamp(Iq_cmd - Iq, Rq_dn, Rq_up)
+    dIq_dt = clamp((1.0 / T_g) * (Iq_cmd - Iq), Rq_dn, Rq_up)
     Iq_extra = max(K_hv * (V_t - Vo_lim), 0.0)
     Id_cnv = G_lv * Ip_sat
     Iq_cnv = -Iq - Iq_extra
@@ -162,8 +169,8 @@ function mdl_converter_ode!(
     Vr_cnv, Vi_cnv = V_cnv_calc(Ir_cnv, Ii_cnv, V_R, V_I)
 
     #Update ODEs
-    output_ode[local_ix[1]] = Ip_binary * (1.0 / T_g) * Ip_in #(Ip_cmd - Ip)
-    output_ode[local_ix[2]] = (1.0 / T_g) * Iq_in # (Iq_cmd - Iq)
+    output_ode[local_ix[1]] = dIp_dt
+    output_ode[local_ix[2]] = dIq_dt
     output_ode[local_ix[3]] = (1.0 / T_fltr) * (V_t - Vmeas)
 
     #Update inner_vars
@@ -233,8 +240,7 @@ function mdl_converter_ode!(
     # Compute additional variables
     # Active Power Part
     #Update Ip ramp limits
-    Rp_up = Ip >= 0 ? Rrpwr : Inf
-    Rp_dn = Ip >= 0 ? -Inf : -Rrpwr
+    Rp_dn, Rp_up = _active_rate_limits(Ip, Rrpwr)
     #Saturate Ip if LVPL is active
     Ip_sat = Ip
     Ip_binary = 1.0
@@ -243,7 +249,7 @@ function mdl_converter_ode!(
         Ip_sat = Ip <= LVPL ? Ip : LVPL
         Ip_binary = Ip <= LVPL ? 1.0 : 0.0
     end
-    Ip_in = clamp(Ip_cmd - Ip_sat, Rp_dn, Rp_up)
+    dIp_dt = Ip_binary * clamp((1.0 / T_g) * (Ip_cmd - Ip_sat), Rp_dn, Rp_up)
     #Get Low Voltage Active Current Management Gain
     G_lv = get_LV_current_gain(V_t, Lv_pnt0, Lv_pnt1)
 
@@ -251,7 +257,7 @@ function mdl_converter_ode!(
     #Update Iq ramp limits
     Rq_up = Q_ref >= 0 ? Iqr_max : Inf
     Rq_dn = Q_ref >= 0 ? -Inf : Iqr_min
-    Iq_in = clamp(Iq_cmd - Iq, Rq_dn, Rq_up)
+    dIq_dt = clamp((1.0 / T_g) * (Iq_cmd - Iq), Rq_dn, Rq_up)
     Iq_extra = max(K_hv * (V_t - Vo_lim), 0.0)
     Id_cnv = G_lv * Ip_sat
     Iq_cnv = -Iq - Iq_extra
@@ -266,8 +272,8 @@ function mdl_converter_ode!(
     Ei_cnv = Ed_calc * sin(θ) + Eq_calc * cos(θ)
 
     #Update ODEs
-    output_ode[local_ix[1]] = Ip_binary * (1.0 / T_g) * Ip_in #(Ip_cmd - Ip)
-    output_ode[local_ix[2]] = (1.0 / T_g) * Iq_in # (Iq_cmd - Iq)
+    output_ode[local_ix[1]] = dIp_dt
+    output_ode[local_ix[2]] = dIq_dt
     output_ode[local_ix[3]] = (1.0 / T_fltr) * (V_t - Vmeas)
 
     #Update inner_vars

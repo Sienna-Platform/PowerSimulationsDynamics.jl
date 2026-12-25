@@ -293,6 +293,148 @@ end
     @test maximum(abs, diff(P)) < 0.05
 end
 
+function converter_regca_voltage()
+    converter = converter_regca()
+    fields = filter(
+        field -> !(field in (:ext, :states, :n_states)),
+        fieldnames(RenewableEnergyVoltageConverterTypeA),
+    )
+    return RenewableEnergyVoltageConverterTypeA(;
+        (field => getproperty(converter, field) for field in fields)...,
+    )
+end
+
+const REGCA_CONVERTERS = (
+    (converter_regca, filt_current()),
+    (
+        converter_regca_voltage,
+        LCLFilter(; lf = 0.08, rf = 0.003, cf = 0.0, lg = 0.2, rg = 0.01),
+    ),
+)
+
+# A renewable plant at bus 103 and an infinite source. The rate limits are 2 pu/s for the active
+# current, and -3 and 3 pu/s for the reactive one.
+function build_rate_limit_case(make_converter, converter_filter)
+    sys = System(joinpath(TEST_FILES_DIR, "data_tests/ThreeBusRenewable_RENA.raw"))
+    add_source_to_ref(sys)
+    foreach(transform_load_to_constant_impedance, get_components(StandardLoad, sys))
+    plant = only(get_components(Generator, sys))
+    converter = make_converter()
+    PSY.set_Rrpwr!(converter, 2.0)
+    PSY.set_Iqr_lims!(converter, (min = -3.0, max = 3.0))
+    unit = DynamicInverter(;
+        name = get_name(plant),
+        ω_ref = 1.0,
+        converter = converter,
+        outer_control = outer_control_TypeAB(),
+        inner_control = inner_ctrl_typeB(),
+        dc_source = dc_source_lv(),
+        freq_estimator = no_pll(),
+        filter = converter_filter,
+    )
+    add_component!(sys, unit, plant)
+    return sys, unit
+end
+
+# Rates of the states `Ip`, `Iq` and `Vmeas` of a REGCA at a voltage of 1 pu
+function regca_rates(wrapper, x, Ip_cmd, Iq_cmd)
+    device = PSID.get_device(wrapper)
+    ix = PSID.get_local_state_ix(wrapper, typeof(PSY.get_converter(device)))
+    states, ode = (zeros(eltype(x), PSY.get_n_states(device)) for _ in 1:2)
+    states[ix] = x
+    inner_vars = zeros(eltype(x), PSID.get_inner_vars_count(device))
+    inner_vars[PSID.Vr_filter_var] = inner_vars[PSID.Vr_inv_var] = 1.0
+    inner_vars[PSID.Id_ic_var], inner_vars[PSID.Iq_ic_var] = Ip_cmd, Iq_cmd
+    PSID.mdl_converter_ode!(states, ode, inner_vars, wrapper, nothing, 0.0)
+    return ode[ix]
+end
+
+# `Rrpwr` limits a current that goes away from zero, and each of `Iqr_lims` one direction for one
+# sign of the reactive power at the start (EPRI 3002027129, 2023, section 4.1; WECC memo Rev27b).
+@testset "The rate limits of $(nameof(typeof(make_converter()))) are in pu/s" for (
+    make_converter,
+    converter_filter,
+) in REGCA_CONVERTERS
+    sys, _ = build_rate_limit_case(make_converter, converter_filter)
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
+    wrapper = only(PSID.get_dynamic_injectors(sim.inputs))
+    converter = PSY.get_converter(PSID.get_device(wrapper))
+    T_g = PSY.get_T_g(converter)
+    function rates(Ip, Iq, Ip_cmd, Iq_cmd, Q0)
+        PSY.set_Q_ref!(converter, Q0)
+        return regca_rates(wrapper, [Ip, Iq, 1.0], Ip_cmd, Iq_cmd)
+    end
+    for (Ip, Ip_cmd, rate) in (
+        (0.5, 0.51, 0.01 / T_g),
+        (0.5, 0.9, 2.0),
+        (0.0, 0.9, 2.0),
+        (0.5, 0.1, -0.4 / T_g),
+        # A current that changes its sign has no limit until zero.
+        (0.1, -0.9, -1.0 / T_g),
+        # The limit has no jump there.
+        (1e-6, -0.9, -2.0),
+        (0.0, -0.9, -2.0),
+        (-1e-9, -0.9, -2.0),
+        (-0.5, -0.9, -2.0),
+        (-0.5, -0.1, 0.4 / T_g),
+    )
+        @test first(rates(Ip, 0.0, Ip_cmd, 0.0, 0.1)) ≈ rate
+    end
+    for (Q0, Iq_cmd, rate) in (
+        (0.1, 0.5, 3.0),
+        (0.1, -0.5, -0.5 / T_g),
+        (-0.1, 0.5, 0.5 / T_g),
+        (-0.1, -0.5, -3.0),
+    )
+        @test rates(0.5, 0.0, 0.5, Iq_cmd, Q0)[2] ≈ rate
+    end
+
+    # A battery starts to charge from zero, and the solver passes the corner of the limit.
+    charge!(dx, x, p, t) = dx .= regca_rates(wrapper, x, -0.5, 0.0)
+    problem = SciMLBase.ODEProblem(charge!, [0.0, 0.0, 1.0], (0.0, 1.0))
+    x = SciMLBase.solve(problem, Rodas5P(); abstol = 1e-8, reltol = 1e-8)
+    @test SciMLBase.successful_retcode(x)
+    @test first(x(0.1)) ≈ -0.2 atol = 1e-6
+end
+
+# The voltage of the infinite source falls by 60 % and returns, two times per second and without a
+# jump.
+function run_voltage_dips(sys, model, solver)
+    source = only(get_components(Source, sys))
+    dips = PeriodicVariableSource(;
+        name = get_name(source),
+        R_th = get_R_th(source),
+        X_th = get_X_th(source),
+        internal_voltage_bias = 0.7,
+        internal_voltage_frequencies = [4 * pi],
+        internal_voltage_coefficients = [(0.0, 0.3)],
+        internal_angle_bias = 0.0,
+        internal_angle_frequencies = [4 * pi],
+        internal_angle_coefficients = [(0.0, 0.0)],
+    )
+    add_component!(sys, dips, source)
+    sim = Simulation(model, sys, mktempdir(), (0.0, 1.0))
+    @test execute!(sim, solver; abstol = 1e-8, reltol = 1e-8, saveat = 0.002) ==
+          PSID.SIMULATION_FINALIZED
+    return read_results(sim)
+end
+
+const DIP_SOLVERS = ((MassMatrixModel, Rodas5P()), (ResidualModel, IDA()))
+
+@testset "The active current of $(nameof(typeof(make_converter()))) rises at Rrpwr, $(nameof(typeof(solver)))" for (
+        make_converter,
+        converter_filter,
+    ) in REGCA_CONVERTERS,
+    (model, solver) in DIP_SOLVERS
+
+    sys, unit = build_rate_limit_case(make_converter, converter_filter)
+    # The control asks for the same power at a low voltage.
+    results = run_voltage_dips(sys, model, solver)
+    ts, Ip = get_state_series(results, (get_name(unit), :Ip))
+    @test maximum(Ip) > first(Ip) + 0.2
+    @test maximum(diff(Ip) ./ diff(ts)) ≈ 2.0 atol = 1e-3
+end
+
 # The machine at the reference bus becomes an infinite source, which can cover a lost current
 function replace_reference_machine!(sys)
     generator = get_component(ThermalStandard, sys, "generator-101-1")
