@@ -14,6 +14,10 @@ const ZERO_APPROACH_TIME = 1e-3
 _active_rate_limits(Ip, Rrpwr) =
     (-max(Rrpwr, Ip / ZERO_APPROACH_TIME), max(Rrpwr, -Ip / ZERO_APPROACH_TIME))
 
+# Highest rate of a state below an upper limit that moves, with the time constants (s) of the
+# approach to it and of the return to it
+_upper_limit_rate(x, limit) = (limit - x) / (x <= limit ? 3e-4 : 1e-2)
+
 function mdl_converter_ode!(
     device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
@@ -109,15 +113,14 @@ function mdl_converter_ode!(
     # Active Power Part
     #Update Ip ramp limits
     Rp_dn, Rp_up = _active_rate_limits(Ip, Rrpwr)
-    #Saturate Ip if LVPL is active
+    dIp_dt = clamp((1.0 / T_g) * (Ip_cmd - Ip), Rp_dn, Rp_up)
+    #LVPL is the upper limit of Ip
     Ip_sat = Ip
-    Ip_binary = 1.0
     if Lvpl_sw == 1
         LVPL = get_LVPL_gain(Vmeas, Zerox, Brkpt, Lvpl1)
-        Ip_sat = Ip <= LVPL ? Ip : LVPL
-        Ip_binary = Ip <= LVPL ? 1.0 : 0.0
+        Ip_sat = min(Ip, LVPL)
+        dIp_dt = min(dIp_dt, _upper_limit_rate(Ip, LVPL))
     end
-    dIp_dt = Ip_binary * clamp((1.0 / T_g) * (Ip_cmd - Ip_sat), Rp_dn, Rp_up)
     #Get Low Voltage Active Current Management Gain
     G_lv = get_LV_current_gain(V_t, Lv_pnt0, Lv_pnt1)
 
@@ -241,15 +244,14 @@ function mdl_converter_ode!(
     # Active Power Part
     #Update Ip ramp limits
     Rp_dn, Rp_up = _active_rate_limits(Ip, Rrpwr)
-    #Saturate Ip if LVPL is active
+    dIp_dt = clamp((1.0 / T_g) * (Ip_cmd - Ip), Rp_dn, Rp_up)
+    #LVPL is the upper limit of Ip
     Ip_sat = Ip
-    Ip_binary = 1.0
     if Lvpl_sw == 1
         LVPL = get_LVPL_gain(Vmeas, Zerox, Brkpt, Lvpl1)
-        Ip_sat = Ip <= LVPL ? Ip : LVPL
-        Ip_binary = Ip <= LVPL ? 1.0 : 0.0
+        Ip_sat = min(Ip, LVPL)
+        dIp_dt = min(dIp_dt, _upper_limit_rate(Ip, LVPL))
     end
-    dIp_dt = Ip_binary * clamp((1.0 / T_g) * (Ip_cmd - Ip_sat), Rp_dn, Rp_up)
     #Get Low Voltage Active Current Management Gain
     G_lv = get_LV_current_gain(V_t, Lv_pnt0, Lv_pnt1)
 

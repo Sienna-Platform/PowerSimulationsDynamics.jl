@@ -435,6 +435,46 @@ const DIP_SOLVERS = ((MassMatrixModel, Rodas5P()), (ResidualModel, IDA()))
     @test maximum(diff(Ip) ./ diff(ts)) ≈ 2.0 atol = 1e-3
 end
 
+# LVPL is the upper limit of the state that also has the rate limit (EPRI 3002027129, 2023,
+# Figure 4-1), so the current follows it down and returns with `Rrpwr`.
+@testset "LVPL limits the state of $(nameof(typeof(make_converter()))), $(nameof(typeof(solver)))" for (
+        make_converter,
+        converter_filter,
+    ) in REGCA_CONVERTERS,
+    (model, solver) in DIP_SOLVERS
+
+    sys, unit = build_rate_limit_case(make_converter, converter_filter)
+    converter = PSY.get_converter(unit)
+    PSY.set_Lvpl_sw!(converter, 1)
+    PSY.set_T_fltr!(converter, 0.02)
+    limit(V) = PSID.get_LVPL_gain(
+        V,
+        PSY.get_Zerox(converter),
+        PSY.get_Brkpt(converter),
+        PSY.get_Lvpl1(converter),
+    )
+    sim = Simulation(model, sys, mktempdir(), (0.0, 1.0))
+    wrapper = only(PSID.get_dynamic_injectors(sim.inputs))
+    LVPL = limit(0.65)
+    rate(Ip, Ip_cmd) = first(regca_rates(wrapper, [Ip, 0.0, 0.65], Ip_cmd, 0.0))
+    @test rate(LVPL - 0.1, 0.9) ≈ 2.0
+    @test rate(LVPL, 0.9) ≈ 0.0 atol = 1e-12
+    @test rate(LVPL + 0.1, 0.9) < -5.0
+    @test rate(LVPL + 0.1, 0.1) ≈ -LVPL / PSY.get_T_g(converter)
+    @test rate(-0.5, -0.9) ≈ -2.0
+
+    results, name = run_voltage_dips(sys, model, solver), get_name(unit)
+    ts, Ip = get_state_series(results, (name, :Ip))
+    LVPL = limit.(get_state_series(results, (name, :Vmeas))[2])
+    current = min.(Ip, LVPL)
+    # The limit acts in the dips.
+    @test count(LVPL .< Ip) > 10
+    @test maximum(Ip .- LVPL) < 0.1
+    # Largest rise above a ramp of `Rrpwr` from the lowest current before it
+    ramp = accumulate((ramp, I) -> min(ramp + 2.0 * 0.002, I), current)
+    @test maximum(current .- ramp) < 0.05
+end
+
 # The machine at the reference bus becomes an infinite source, which can cover a lost current
 function replace_reference_machine!(sys)
     generator = get_component(ThermalStandard, sys, "generator-101-1")
