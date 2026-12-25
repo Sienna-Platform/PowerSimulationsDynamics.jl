@@ -302,7 +302,7 @@ function _output_current(
     Ip_sat = Ip
     if Lvpl_sw == 1
         LVPL = get_LVPL_gain.(Vmeas, Zerox, Brkpt, Lvpl1)
-        Ip_sat = Ip <= LVPL ? Ip : LVPL
+        Ip_sat = min.(Ip, LVPL)
     end
     Id_cnv = G_lv .* Ip_sat
     Iq_cnv = -Iq - Iq_extra

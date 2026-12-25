@@ -475,6 +475,28 @@ end
     @test maximum(current .- ramp) < 0.05
 end
 
+@testset "The current series of a REGCA converter has the limit of LVPL at each time" begin
+    sys, unit = build_rate_limit_case(first(REGCA_CONVERTERS)...)
+    converter = PSY.get_converter(unit)
+    PSY.set_Lvpl_sw!(converter, 1)
+    results, name = run_voltage_dips(sys, first(DIP_SOLVERS)...), get_name(unit)
+    LVPL =
+        PSID.get_LVPL_gain.(
+            last(get_state_series(results, (name, :Vmeas))),
+            PSY.get_Zerox(converter),
+            PSY.get_Brkpt(converter),
+            PSY.get_Lvpl1(converter),
+        )
+    Ip = last(get_state_series(results, (name, :Ip)))
+    # The limit acts at a part of the times.
+    @test 10 < count(LVPL .< Ip) < length(Ip) - 10
+    V = last(get_voltage_magnitude_series(results, 103))
+    gain = PSID.get_LV_current_gain.(V, PSY.get_Lv_pnts(converter)...)
+    ratio = PSY.get_base_power(unit) / PSY.get_base_power(sys)
+    P = last(get_activepower_series(results, name))
+    @test P ≈ ratio .* V .* gain .* min.(Ip, LVPL) atol = 1e-10
+end
+
 # The machine at the reference bus becomes an infinite source, which can cover a lost current
 function replace_reference_machine!(sys)
     generator = get_component(ThermalStandard, sys, "generator-101-1")
