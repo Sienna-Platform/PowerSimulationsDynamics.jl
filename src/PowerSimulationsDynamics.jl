@@ -77,6 +77,7 @@ import NLsolve
 import PrettyTables
 import Base.ImmutableDict
 import PowerSystems
+using PowerSystems: @u_str, PerUnit
 import PowerFlows
 import PowerNetworkMatrices
 import TimerOutputs
