@@ -777,7 +777,9 @@ function _trip_load!(
     ::Float64,
 )
     exp_names = get_exp_names(wrapper)
-    deleteat!(get_exp_params(wrapper), pop!(exp_names, PSY.get_name(ld)))
+    tripped_ix = pop!(exp_names, PSY.get_name(ld))
+    deleteat!(get_exp_params(wrapper), tripped_ix)
+    map!(ix -> ix > tripped_ix ? ix - 1 : ix, values(exp_names))
     return
 end
 

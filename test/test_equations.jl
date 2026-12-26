@@ -1217,3 +1217,28 @@ end
     wrapper = only(PSID.get_static_loads(PSID.get_simulation_inputs(sim)))
     @test PSID.get_P_impedance(wrapper) ≈ 1.4
 end
+
+@testset "Trip of $tripped and change of $changed at the same bus" for (tripped, changed) in
+                                                                       (
+    ("a", "b"),
+    ("b", "c"),
+    ("c", "a"),
+)
+    sys = build_equation_case(machine_oneDoneQ())
+    loads = Dict(
+        name => add_load_at_103!(sys, name, 0.2, 0.1; load_type = ExponentialLoad) for
+        name in ("a", "b", "c")
+    )
+    sim = run_load_case(
+        sys,
+        LoadTrip(0.1, loads[tripped]),
+        LoadChange(0.2, loads[changed], :P_ref_power, 0.4),
+    )
+    wrapper = only(PSID.get_static_loads(PSID.get_simulation_inputs(sim)))
+    powers = Dict(
+        name => PSID.get_exp_params(wrapper)[ix].P_exp for
+        (name, ix) in PSID.get_exp_names(wrapper)
+    )
+    rest = only(setdiff(keys(loads), (tripped, changed)))
+    @test powers == Dict(changed => 0.4, rest => 0.2)
+end
