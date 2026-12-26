@@ -7,30 +7,30 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 
 ############### Data Network ########################
 threebus_file_dir = joinpath(dirname(@__FILE__), "ThreeBusNetwork.raw")
-threebus_sys = System(threebus_file_dir; runchecks = false)
+threebus_sys = load_case(threebus_file_dir)
 add_source_to_ref(threebus_sys)
 
 function dyn_gen_avr_type2(generator)
     return PSY.DynamicGenerator(;
         name = get_name(generator), #static generator
-        ω_ref = 1.0, # ω_ref
-        machine = machine_oneDoneQ(), #machine
+        frequency_ref = 60.0, #Hz
+        synchronous_machine_dynamics = machine_oneDoneQ(), #machine
         shaft = shaft_no_damping(), #shaft
-        avr = avr_type2(), #avr
-        prime_mover = tg_type1(), #tg
-        pss = pss_none(),
+        excitation_system_dynamics = avr_type2(), #avr
+        turbine_governor_dynamics = tg_type1(), #tg
+        power_system_stabilizer_dynamics = pss_none(),
     ) #pss
 end
 
 function dyn_gen_simple_avr(generator)
     return PSY.DynamicGenerator(;
         name = get_name(generator), #static generator
-        ω_ref = 1.0, # ω_ref
-        machine = machine_oneDoneQ(), #machine
+        frequency_ref = 60.0, #Hz
+        synchronous_machine_dynamics = machine_oneDoneQ(), #machine
         shaft = shaft_no_damping(), #shaft
-        avr = avr_propr(), #avr
-        prime_mover = tg_none(), #tg
-        pss = pss_none(),
+        excitation_system_dynamics = avr_propr(), #avr
+        turbine_governor_dynamics = tg_none(), #tg
+        power_system_stabilizer_dynamics = pss_none(),
     ) #pss
 end
 
@@ -50,9 +50,4 @@ for g in get_components(Generator, threebus_sys)
 end
 
 #Compute Y_bus after fault
-fault_branches = deepcopy(collect(get_components(Branch, threebus_sys))[2:end])
-Ybus_fault = PSID.build_ybus_from_branches(
-    fault_branches,
-    collect(get_components(ACBus, threebus_sys));
-    base_power = PSY.get_base_power(threebus_sys),
-)[:, :]
+Ybus_fault = get_ybus_without_branch(threebus_sys, "BUS 1-BUS 2-i_1")

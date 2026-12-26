@@ -9,9 +9,7 @@ and the generator located in bus 3.
 ############### LOAD DATA ########################
 ##################################################
 
-threebus_sys = build_system(PSIDTestSystems, "psid_test_threebus_simple_marconato")
-pf = ACPowerFlow()
-solve_and_store_power_flow!(pf, threebus_sys)
+threebus_sys = load_psid_case("psid_test_threebus_simple_marconato")
 Ybus_fault = get_ybus_fault_threebus_sys(threebus_sys)
 
 ##################################################

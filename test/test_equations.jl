@@ -9,16 +9,16 @@ function build_equation_case(
     avr = AVRSimple(1.0),
     pss = pss_none(),
 )
-    sys = System(joinpath(TEST_FILES_DIR, "data_tests/ThreeBusMultiLoad.raw"))
+    sys = load_case(joinpath(TEST_FILES_DIR, "data_tests/ThreeBusMultiLoad.raw"))
     for generator in collect(get_components(ThermalStandard, sys))
         dynamic_generator = DynamicGenerator(;
             name = get_name(generator),
-            ω_ref = 1.0,
-            machine = machine,
+            frequency_ref = 60.0,
+            synchronous_machine_dynamics = machine,
             shaft = shaft_damping(),
-            avr = deepcopy(avr),
-            prime_mover = tg_none(),
-            pss = pss,
+            excitation_system_dynamics = deepcopy(avr),
+            turbine_governor_dynamics = tg_none(),
+            power_system_stabilizer_dynamics = pss,
         )
         add_component!(sys, dynamic_generator, generator)
     end
@@ -26,13 +26,14 @@ function build_equation_case(
     return sys
 end
 
-function run_equation_case(sys, perturbations...)
+function run_equation_case(sys, perturbations...; kwargs...)
     sim = Simulation(
         MassMatrixModel,
         sys,
         mktempdir(),
         (0.0, 1.0),
-        collect(PSID.Perturbation, perturbations),
+        collect(PSID.Perturbation, perturbations);
+        kwargs...,
     )
     @test sim.status == PSID.BUILT
     @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = 0.01) ==
@@ -248,15 +249,15 @@ end
     @test gain(1.0) == 1
 
     # A plant that produces power does not take power from the network in a voltage dip
-    sys = System(joinpath(TEST_FILES_DIR, "data_tests/ThreeBusRenewable_RENA.raw"))
+    sys = load_case(joinpath(TEST_FILES_DIR, "data_tests/ThreeBusRenewable_RENA.raw"))
     add_source_to_ref(sys)
     source = only(get_components(Source, sys))
     add_component!(
         sys,
         PeriodicVariableSource(;
             name = get_name(source),
-            R_th = get_R_th(source),
-            X_th = get_X_th(source),
+            R_th = get_R_th(source, u"CU"),
+            X_th = get_X_th(source, u"CU"),
             internal_voltage_bias = 1.0,
             internal_voltage_frequencies = [pi],
             internal_voltage_coefficients = [(-0.25, 0.0)],
@@ -272,12 +273,12 @@ end
         sys,
         DynamicInverter(;
             name = get_name(plant),
-            ω_ref = 1.0,
+            frequency_ref = 60.0,
             converter = converter,
-            outer_control = outer_control_TypeAB(),
+            outer_control_TypeAB()...,
             inner_control = inner_ctrl_typeB(),
             dc_source = dc_source_lv(),
-            freq_estimator = no_pll(),
+            reference_frame_rotation = no_pll(),
             filter = filt_current(),
         ),
         plant,
@@ -315,7 +316,7 @@ const REGCA_CONVERTERS = (
 # A renewable plant at bus 103 and an infinite source. The rate limits are 2 pu/s for the active
 # current, and -3 and 3 pu/s for the reactive one.
 function build_rate_limit_case(make_converter, converter_filter)
-    sys = System(joinpath(TEST_FILES_DIR, "data_tests/ThreeBusRenewable_RENA.raw"))
+    sys = load_case(joinpath(TEST_FILES_DIR, "data_tests/ThreeBusRenewable_RENA.raw"))
     add_source_to_ref(sys)
     foreach(transform_load_to_constant_impedance, get_components(StandardLoad, sys))
     plant = only(get_components(Generator, sys))
@@ -324,12 +325,12 @@ function build_rate_limit_case(make_converter, converter_filter)
     PSY.set_Iqr_lims!(converter, (min = -3.0, max = 3.0))
     unit = DynamicInverter(;
         name = get_name(plant),
-        ω_ref = 1.0,
+        frequency_ref = 60.0,
         converter = converter,
-        outer_control = outer_control_TypeAB(),
+        outer_control_TypeAB()...,
         inner_control = inner_ctrl_typeB(),
         dc_source = dc_source_lv(),
-        freq_estimator = no_pll(),
+        reference_frame_rotation = no_pll(),
         filter = converter_filter,
     )
     add_component!(sys, unit, plant)
@@ -403,8 +404,8 @@ function run_voltage_dips(sys, model, solver)
     source = only(get_components(Source, sys))
     dips = PeriodicVariableSource(;
         name = get_name(source),
-        R_th = get_R_th(source),
-        X_th = get_X_th(source),
+        R_th = get_R_th(source, u"CU"),
+        X_th = get_X_th(source, u"CU"),
         internal_voltage_bias = 0.7,
         internal_voltage_frequencies = [4 * pi],
         internal_voltage_coefficients = [(0.0, 0.3)],
@@ -506,36 +507,49 @@ function replace_reference_machine!(sys)
     return
 end
 
+# A separate power flow with all loads at constant power
+function solve_test_power_flow(sys)
+    sys = deepcopy(sys)
+    foreach(transform_load_to_constant_power, get_components(StandardLoad, sys))
+    for load in get_components(ExponentialLoad, sys)
+        PSY.set_alpha!(load, 0.0)
+        PSY.set_beta!(load, 0.0)
+    end
+    data = PowerFlows.PowerFlowData(ACPowerFlow(), sys)
+    @test PowerFlows.solve_power_flow!(data)
+    return data
+end
+
 # Without a perturbation the voltages stay at the solution of a separate power flow
 function test_power_flow_voltages(sim, sys)
     results = read_results(sim)
-    power_flow_sys = deepcopy(sys)
-    foreach(
-        transform_load_to_constant_power,
-        get_components(StandardLoad, power_flow_sys),
-    )
-    @test solve_and_store_power_flow!(ACPowerFlow(), power_flow_sys)
-    for bus in get_components(ACBus, power_flow_sys)
-        V = get_voltage_magnitude_series(results, get_number(bus))[2]
-        θ = get_voltage_angle_series(results, get_number(bus))[2]
-        @test maximum(abs, V .- get_magnitude(bus)) < 1e-6
-        @test maximum(abs, θ .- get_angle(bus)) < 1e-6
+    data = solve_test_power_flow(sys)
+    for (number, ix) in PowerFlows.get_bus_lookup(data)
+        V = get_voltage_magnitude_series(results, number)[2]
+        θ = get_voltage_angle_series(results, number)[2]
+        @test maximum(abs, V .- PowerFlows.get_bus_magnitude(data)[ix, 1]) < 1e-6
+        @test maximum(abs, θ .- PowerFlows.get_bus_angles(data)[ix, 1]) < 1e-6
     end
     return
 end
 
 function add_dera!(sys, name; freq_flag)
-    generator = ThermalStandard(nothing)
-    set_name!(generator, name)
-    set_available!(generator, true)
-    set_status!(generator, true)
-    set_bus!(generator, get_component(ACBus, sys, "BUS 2"))
+    generator = ThermalStandard(;
+        name = name,
+        available = true,
+        status = PSY.OperationalStates.ONLINE,
+        bus = get_component(ACBus, sys, "BUS 2"),
+        active_power_setpoint = 0.2,
+        reactive_power_setpoint = 0.0,
+        rating = 1.0,
+        active_power_limits = (min = 0.0, max = 1.0),
+        reactive_power_limits = (min = -1.0, max = 1.0),
+        ramp_limits = nothing,
+        operation_cost = PSY.ThermalGenerationCost(nothing),
+        base_power = 100.0,
+        input_basis = u"CU",
+    )
     add_component!(sys, generator)
-    set_base_power!(generator, 100.0)
-    set_rating!(generator, 1.0)
-    set_active_power_limits!(generator, (min = 0.0, max = 1.0))
-    set_reactive_power_limits!(generator, (min = -1.0, max = 1.0))
-    set_active_power!(generator, 0.2)
     add_component!(sys, dera(generator, freq_flag), generator)
     return
 end
@@ -544,14 +558,15 @@ function add_svc!(sys, name; base_power = 100.0)
     source = Source(;
         name = name,
         available = true,
-        active_power = 0.0,
-        reactive_power = 0.2 * 100.0 / base_power,
+        active_power_setpoint = 0.0,
+        reactive_power_setpoint = 0.2 * 100.0 / base_power,
         bus = get_component(ACBus, sys, "BUS 3"),
         base_power = base_power,
         R_th = 0.0,
         X_th = 0.0,
         active_power_limits = (min = -10.0, max = 10.0),
         reactive_power_limits = (min = -10.0, max = 10.0),
+        input_basis = u"CU",
     )
     add_component!(sys, source)
     svc = CSVGN1(;
@@ -566,6 +581,8 @@ function add_svc!(sys, name; base_power = 100.0)
         Vmax = 1.0,
         Vmin = 0.0,
         CBase = 50.0,
+        R_th = 0.0,
+        X_th = 0.0,
         base_power = 100.0,
     )
     set_dynamic_injector!(source, svc)
@@ -611,26 +628,35 @@ end
     @test add_device_current(wrapper, states, 0.7 - 0.2im) ≈ I + 0.7 - 0.2im
 end
 
+# Replace the line between buses 1 and 3
+function replace_line!(make_branch, sys)
+    line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
+    remove_component!(sys, line)
+    add_component!(sys, make_branch(get_arc(line)))
+    return
+end
+
+function make_transformer(arc; base_power = 100.0, data...)
+    base_voltage = get_base_voltage(PSY.get_from(arc))
+    circuit = PSY.TransformerCircuit(;
+        available = true,
+        arc = arc,
+        rating = 2.0,
+        r = 0.01,
+        x = 0.12,
+        base_power = base_power,
+        base_voltage_primary = base_voltage,
+        base_voltage_secondary = base_voltage,
+        input_basis = u"CU",
+        data...,
+    )
+    return TwoWindingTransformer(; name = "branch", circuit, input_basis = u"CU")
+end
+
 @testset "Phase shifting transformer" begin
     sys = build_equation_case()
     replace_reference_machine!(sys)
-    line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
-    remove_component!(sys, line)
-    transformer = PhaseShiftingTransformer(;
-        name = "transformer",
-        available = true,
-        active_power_flow = 0.0,
-        reactive_power_flow = 0.0,
-        arc = get_arc(line),
-        r = 0.01,
-        x = 0.12,
-        primary_shunt = 0.0,
-        tap = 0.95,
-        α = 0.2,
-        rating = 2.0,
-        base_power = 100.0,
-    )
-    add_component!(sys, transformer)
+    replace_line!(arc -> make_transformer(arc; tap = 0.95, alpha = 0.2), sys)
     # A switch to the same network changes nothing
     ybus = PNM.Ybus(sys; include_constant_impedance_loads = false)
     test_power_flow_voltages(run_equation_case(sys, NetworkSwitch(0.5, ybus)), sys)
@@ -680,6 +706,7 @@ const SHIFTABLE_DATA =
             available = true,
             bus = get_component(ACBus, sys, "BUS 3"),
             base_power = 50.0,
+            input_basis = u"CU",
             data...,
             extra...,
         )
@@ -700,8 +727,7 @@ function add_shunts!(sys, ::Type{SwitchedAdmittance}, Y)
             name = name,
             available = true,
             bus = get_component(ACBus, sys, bus),
-            Y = Y / 2,
-            initial_status = [1, 0],
+            number_engaged = [2, 0],
             number_of_steps = [2, 1],
             Y_increase = [Y / 2, 1.0im],
         )
@@ -736,9 +762,9 @@ end
     @test maximum(abs, voltages[1] .- voltages[1][1]) > 1e-3
 end
 
-# The motor or converter takes the power of its load. The two and the system have other bases
-@testset "$(nameof(dynamic_load)) of $base_power MVA on a $load_type, $units" for dynamic_load in
-                                                                                  (
+# The motor or converter takes the power of its load, and the two can have other bases
+@testset "$(nameof(dynamic_load)) of $base_power MVA on a $load_type" for dynamic_load in
+                                                                          (
         Ind_Motor,
         Ind_Motor3rd,
         ActiveLoad,
@@ -748,7 +774,7 @@ end
         (StandardLoad, LOAD_ZIP),
         (
             ExponentialLoad,
-            (; LOAD_POWER..., max_reactive_power = 0.2, α = 1.0, β = 1.0),
+            (; LOAD_POWER..., max_reactive_power = 0.2, alpha = 1.0, beta = 1.0),
         ),
         (MotorLoad, (; LOAD_POWER..., rating = 1.0)),
         (
@@ -760,8 +786,7 @@ end
             (; LOAD_POWER..., max_reactive_power = 0.2, LOAD_COST..., SHIFTABLE_DATA...),
         ),
     ),
-    (units, base_power) in
-    (("SYSTEM_BASE", 50.0), ("DEVICE_BASE", 80.0), ("NATURAL_UNITS", 30.0))
+    base_power in (50.0, 80.0)
 
     sys = build_equation_case()
     replace_reference_machine!(sys)
@@ -770,25 +795,20 @@ end
         available = true,
         bus = get_component(ACBus, sys, "BUS 3"),
         base_power = 50.0,
+        input_basis = u"CU",
         data...,
     )
     add_component!(sys, load)
     dynamic_injector = dynamic_load(load)
+    dynamic_injector.base_power = base_power
     add_component!(sys, dynamic_injector, load)
-    set_base_power!(dynamic_injector, base_power)
-    set_units_base_system!(sys, units)
     test_power_flow_voltages(run_equation_case(sys), sys)
 end
 
-@testset "CSVGN1 on a source of $base_power MVA, $units" for (units, base_power) in (
-    ("SYSTEM_BASE", 50.0),
-    ("DEVICE_BASE", 80.0),
-    ("NATURAL_UNITS", 200.0),
-)
+@testset "CSVGN1 on a source of $base_power MVA" for base_power in (50.0, 200.0)
     sys = build_equation_case()
     replace_reference_machine!(sys)
     add_svc!(sys, "svc"; base_power = base_power)
-    set_units_base_system!(sys, units)
     test_power_flow_voltages(run_equation_case(sys), sys)
 end
 
@@ -800,10 +820,10 @@ function build_impedance_case(; factor = 1.0)
     sys = build_equation_case()
     replace_reference_machine!(sys)
     line = get_component(Line, sys, LINE_12)
-    set_r!(line, factor * get_r(line))
-    set_x!(line, factor * get_x(line))
-    set_b!(line, (from = 0.05, to = 0.1))
-    set_g!(line, (from = 0.01, to = 0.02))
+    set_r!(line, factor * get_r(line, u"SU") * u"SU")
+    set_x!(line, factor * get_x(line, u"SU") * u"SU")
+    set_b!(line, (from = 0.05 * u"SU", to = 0.1 * u"SU"))
+    set_g!(line, (from = 0.01 * u"SU", to = 0.02 * u"SU"))
     return sys
 end
 
@@ -821,10 +841,9 @@ end
         BranchImpedanceChange(0.1, Line, LINE_12, factor),
         NetworkSwitch(0.1, ybus),
     )) do perturbation
-        sys = build_impedance_case()
-        dynamic_line &&
-            add_component!(sys, DynamicBranch(get_component(Line, sys, LINE_23)))
-        results = read_results(run_equation_case(sys, perturbation))
+        dynamic_branches = dynamic_line ? [LINE_23] : String[]
+        sim = run_equation_case(build_impedance_case(), perturbation; dynamic_branches)
+        results = read_results(sim)
         get_voltage_magnitude_series(results, 102)[2]
     end
     @test maximum(abs, voltages[1] .- voltages[2]) < 1e-6
@@ -879,19 +898,6 @@ line_perturbation(time, factor) = BranchImpedanceChange(time, Line, LINE_12, fac
     @test maximum(abs, first_voltage - voltage(reference)) < 1e-6
 end
 
-@testset "Line state $state with units set after the build" for state in (0.5, nothing)
-    # `Simulation!` does not copy the system
-    sys = build_impedance_case()
-    change = line_perturbation(0.1, state)
-    sim = Simulation!(MassMatrixModel, sys, mktempdir(), (0.0, 0.2), change)
-    set_units_base_system!(sys, "NATURAL_UNITS")
-    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
-          PSID.SIMULATION_FINALIZED
-    expected = PSID.transform_ybus_to_rectangular(line_state_ybus(state).data)
-    ybus = PSID.get_ybus(PSID.get_simulation_inputs(sim))
-    @test maximum(abs, ybus - expected) < 1e-5
-end
-
 @testset "Line trip after a network switch" begin
     # The switch brings the original line back
     sim = run_equation_case(
@@ -908,72 +914,31 @@ end
 @testset "Impedance changes that give an error" begin
     # A dynamic line has no static impedance to change, and zero has no admittance
     for (dynamic_line, multiplier) in ((true, 2.0), (false, 0.0), (false, -1.0))
-        sys = build_impedance_case()
-        dynamic_line &&
-            add_component!(sys, DynamicBranch(get_component(Line, sys, LINE_12)))
         change = BranchImpedanceChange(0.1, Line, LINE_12, multiplier)
-        sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), change)
+        sim = Simulation(
+            MassMatrixModel,
+            build_impedance_case(),
+            mktempdir(),
+            (0.0, 1.0),
+            change;
+            dynamic_branches = dynamic_line ? [LINE_12] : String[],
+        )
         @test sim.status == PSID.BUILD_FAILED
     end
 
     # The change supports only lines
-    transformers =
-        ((TapTransformer, (;)), (PhaseShiftingTransformer, (α = 0.1,)))
-    for (T, data) in transformers
-        sys = build_impedance_case()
-        line = get_component(Line, sys, LINE_12)
-        remove_component!(sys, line)
-        transformer = T(;
-            name = "transformer",
-            available = true,
-            active_power_flow = 0.0,
-            reactive_power_flow = 0.0,
-            arc = get_arc(line),
-            r = 0.01,
-            x = 0.12,
-            primary_shunt = 0.0,
-            tap = 0.95,
-            rating = 2.0,
-            base_power = 100.0,
-            data...,
-        )
-        add_component!(sys, transformer)
-        change = BranchImpedanceChange(0.1, T, "transformer", 2.0)
-        sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), change)
-        @test sim.status == PSID.BUILD_FAILED
-    end
-end
-
-@testset "Transformer with a winding group" begin
-    sys = build_equation_case()
-    replace_reference_machine!(sys)
-    line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
-    remove_component!(sys, line)
-    # Without a loop, the 30 degrees need no circulating current
-    remove_component!(sys, get_component(Line, sys, LINE_12))
-    transformer = TapTransformer(;
-        name = "transformer",
-        available = true,
-        active_power_flow = 0.0,
-        reactive_power_flow = 0.0,
-        arc = get_arc(line),
-        r = 0.01,
-        x = 0.12,
-        primary_shunt = 0.0,
-        tap = 1.0,
-        rating = 2.0,
-        base_power = 100.0,
-        winding_group_number = PSY.WindingGroupNumber(1),
-    )
-    add_component!(sys, transformer)
-    test_power_flow_voltages(run_equation_case(sys), sys)
+    sys = build_impedance_case()
+    replace_line!(make_transformer, sys)
+    change = BranchImpedanceChange(0.1, TwoWindingTransformer, "branch", 2.0)
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), change)
+    @test sim.status == PSID.BUILD_FAILED
 end
 
 # The exciter of a generator in a PSS/E case
 function psse_avr(dyr; raw = "ThreeBusMulti.raw", name = "generator-102-1")
     file = joinpath(TEST_FILES_DIR, "benchmarks/psse", dyr)
-    sys = System(joinpath(dirname(file), raw), file)
-    return PSY.get_avr(get_component(DynamicGenerator, sys, name))
+    sys = load_case(joinpath(dirname(file), raw), file)
+    return PSY.get_excitation_system_dynamics(get_component(DynamicGenerator, sys, name))
 end
 
 esst1a_with_flag(PSS_flags) = ESST1A(;
@@ -997,13 +962,18 @@ esst1a_with_flag(PSS_flags) = ESST1A(;
 )
 
 # The start of an ST6B needs a low current limit, and then it raises the limit
-set_start_limit!(::PSY.AVR) = nothing
+set_start_limit!(::PSY.ExcitationSystemDynamics) = nothing
 set_start_limit!(avr::ST6B) = PSY.set_I_lr!(avr, 1.0)
 
-get_test_avr(sys) = PSY.get_avr(get_component(DynamicGenerator, sys, "generator-102-1"))
+get_test_avr(sys) = PSY.get_excitation_system_dynamics(
+    get_component(DynamicGenerator, sys, "generator-102-1"),
+)
 
 function set_start_limits!(sys)
-    foreach(set_start_limit! ∘ PSY.get_avr, get_components(DynamicGenerator, sys))
+    foreach(
+        set_start_limit! ∘ PSY.get_excitation_system_dynamics,
+        get_components(DynamicGenerator, sys),
+    )
     return sys
 end
 
@@ -1138,7 +1108,7 @@ end
 end
 
 function add_load_at_103!(sys, name, P, Q; base_power = 100.0, load_type = PowerLoad)
-    coefficients = load_type == ExponentialLoad ? (; α = 1.5, β = 1.5) : (;)
+    coefficients = load_type == ExponentialLoad ? (; alpha = 1.5, beta = 1.5) : (;)
     load = load_type(;
         name = name,
         available = true,
@@ -1148,6 +1118,7 @@ function add_load_at_103!(sys, name, P, Q; base_power = 100.0, load_type = Power
         base_power = base_power,
         max_active_power = 2.0,
         max_reactive_power = 2.0,
+        input_basis = u"CU",
         coefficients...,
     )
     add_component!(sys, load)
@@ -1173,7 +1144,6 @@ end
     voltages = map(((100.0, 1.0), (50.0, 2.0))) do (base_power, factor)
         sys = build_equation_case(machine_oneDoneQ())
         load = add_load_at_103!(sys, "load", 0.3 * factor, 0.1 * factor; base_power)
-        PSY.set_units_base_system!(sys, "DEVICE_BASE")
         sim = run_load_case(sys, LoadChange(0.1, load, :Q_ref_power, 0.2 * factor))
         return get_voltage_magnitude_series(read_results(sim), 103)[2]
     end
@@ -1328,7 +1298,7 @@ end
 @testset "Power series of a StandardLoad after its events" begin
     sys = build_equation_case(machine_oneDoneQ())
     load = only(get_components(StandardLoad, sys))
-    P0 = get_impedance_active_power(load)
+    P0 = get_impedance_active_power(load, u"CU")
     sim = run_load_case(
         sys,
         LoadChange(0.1, load, :P_ref_impedance, 0.5),
@@ -1338,13 +1308,10 @@ end
     @test P ≈ [P0, 0.5, 0.0] .* V .^ 2
 end
 
-@testset "$change of a load of a System in $units" for change in ("LoadTrip", "LoadChange"),
-    units in ("SYSTEM_BASE", "NATURAL_UNITS")
-
+@testset "$change of a load of 50 MVA" for change in ("LoadTrip", "LoadChange")
     voltages = map(((100.0, 1.0), (50.0, 2.0))) do (base_power, factor)
         sys = build_equation_case(machine_oneDoneQ())
         load = add_load_at_103!(sys, "load", 0.3 * factor, 0.1 * factor; base_power)
-        PSY.set_units_base_system!(sys, units)
         perturbation = if change == "LoadTrip"
             LoadTrip(0.1, load)
         else
@@ -1393,12 +1360,12 @@ end
     remove_component!(sys, get_dynamic_injector(generator))
     inverter = DynamicInverter(;
         name = name,
-        ω_ref = 1.0,
+        frequency_ref = 60.0,
         converter = converter_high_power(),
-        outer_control = outer_control_droop(),
+        outer_control_droop()...,
         inner_control = inner_control(),
         dc_source = dc_source_hv(),
-        freq_estimator = no_pll(),
+        reference_frame_rotation = no_pll(),
         filter = filt(),
     )
     add_component!(sys, inverter, generator)
@@ -1444,8 +1411,8 @@ function add_periodic_source!(sys, voltage_coefficient, angle_coefficient)
     source = only(get_components(Source, sys))
     periodic_source = PeriodicVariableSource(;
         name = get_name(source),
-        R_th = get_R_th(source),
-        X_th = get_X_th(source),
+        R_th = get_R_th(source, u"CU"),
+        X_th = get_X_th(source, u"CU"),
         internal_voltage_bias = 1.0,
         internal_voltage_frequencies = [10pi],
         internal_voltage_coefficients = [(voltage_coefficient, 0.0)],
@@ -1484,8 +1451,8 @@ end
         sys = build_equation_case()
         replace_reference_machine!(sys)
         source = only(get_components(Source, sys))
-        set_base_power!(source, base_power)
-        set_X_th!(source, X_th)
+        PSY.rebase_component!(source, base_power)
+        @test get_X_th(source, u"CU") ≈ X_th
         source_type == Source || add_periodic_source!(sys, 0.0, 0.0)
         test_power_flow_voltages(run_equation_case(sys), sys)
         sim = run_equation_case(sys, BranchTrip(0.1, Line, "BUS 1-BUS 3-i_1"))
@@ -1524,7 +1491,9 @@ end
 
     sys = build_equation_case()
     replace_reference_machine!(sys)
-    foreach(bus -> set_angle!(bus, angle), get_components(ACBus, sys))
+    # The transformer is the only path to the source, so it turns the voltages of buses 2 and 3.
+    replace_line!(arc -> make_transformer(arc; alpha = -angle), sys)
+    remove_component!(sys, get_component(Line, sys, LINE_12))
     add_dera!(sys, "unit"; freq_flag)
     sim = run_equation_case(sys)
     test_power_flow_voltages(sim, sys)
@@ -1541,14 +1510,15 @@ end
     source = Source(;
         name = "source",
         available = true,
-        active_power = 0.0,
-        reactive_power = 0.0,
+        active_power_setpoint = 0.0,
+        reactive_power_setpoint = 0.0,
         bus = get_component(ACBus, sys, "BUS 3"),
         R_th = 0.0,
         X_th = 0.1,
         base_power = 100.0,
         active_power_limits = (min = -10.0, max = 10.0),
         reactive_power_limits = (min = -10.0, max = 10.0),
+        input_basis = u"CU",
     )
     add_component!(sys, source)
     source_type == Source || add_periodic_source!(sys, 0.0, 0.0)
@@ -1574,64 +1544,44 @@ end
     @test maximum(abs, speeds[1] - speeds[2]) < 1e-6
 end
 
+function get_input_warnings(sys, text; frame = ReferenceBus())
+    logs, _ = Test.collect_test_logs() do
+        PSID.SimulationInputs(MassMatrixModel, sys, frame)
+    end
+    return [
+        log.message for
+        log in logs if log.level == Logging.Warn && occursin(text, log.message)
+    ]
+end
+
 @testset "A HVDC line gives a warning" begin
     sys = build_equation_case()
     line = TwoTerminalGenericHVDCLine(;
         name = "dc-line",
         available = true,
-        active_power_flow = 0.3,
+        active_power_setpoint = 0.3,
         arc = get_component(Arc, sys, "BUS 1 -> BUS 3"),
-        active_power_limits_from = (min = -1.0, max = 1.0),
-        active_power_limits_to = (min = -1.0, max = 1.0),
+        rating = 1.0,
         reactive_power_limits_from = (min = -1.0, max = 1.0),
         reactive_power_limits_to = (min = -1.0, max = 1.0),
-        loss = LinearCurve(0.0),
+        input_basis = u"CU",
     )
     add_component!(sys, line)
-    @test_logs (:warn, r"dc-line") match_mode = :any PSID.SimulationInputs(
-        MassMatrixModel,
-        sys,
-        ReferenceBus(),
-    )
-    set_active_power_flow!(line, 0.0)
-    # The Ybus gives a warning when it changes the units.
-    set_units_base_system!(sys, "SYSTEM_BASE")
-    @test_logs min_level = Logging.Warn PSID.SimulationInputs(
-        MassMatrixModel,
-        sys,
-        ReferenceBus(),
-    )
+    @test length(get_input_warnings(sys, "dc-line")) == 1
+    PSY.set_active_power_setpoint!(line, 0.0 * u"CU")
+    @test isempty(get_input_warnings(sys, "dc-line"))
 end
 
-# Replace the line between buses 1 and 3
-function replace_line!(make_branch, sys)
-    line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
-    remove_component!(sys, line)
-    add_component!(sys, make_branch(get_arc(line)))
-    return
-end
-
-const BRANCH_DATA = (
-    name = "branch",
-    available = true,
-    active_power_flow = 0.0,
-    reactive_power_flow = 0.0,
-    r = 0.01,
-    x = 0.12,
-    primary_shunt = 0.0,
-    rating = 2.0,
-)
-
-@testset "Flow series of a $branch_type" for (branch_type, data) in (
-    (Transformer2W, (base_power = 50.0,)),
-    (TapTransformer, (base_power = 100.0, tap = 1.08)),
-    (PhaseShiftingTransformer, (base_power = 100.0, tap = 0.95, α = 0.2)),
+@testset "Flow series of a transformer with $data" for data in (
+    (base_power = 50.0,),
+    (tap = 1.08,),
+    (tap = 0.95, alpha = 0.2),
 )
     sys = build_equation_case()
-    replace_line!(arc -> branch_type(; arc, BRANCH_DATA..., data...), sys)
+    replace_line!(arc -> make_transformer(arc; data...), sys)
     # Bus 1 has the branch and one line without charging
     line = get_component(Line, sys, "BUS 1-BUS 2-i_1")
-    set_b!(line, (from = 0.0, to = 0.0))
+    set_b!(line, (from = 0.0 * u"SU", to = 0.0 * u"SU"))
     sim = run_equation_case(sys, BranchTrip(0.1, Line, "BUS 2-BUS 3-i_1"))
     results = read_results(sim)
     flow(name) = complex(
@@ -1658,7 +1608,7 @@ end
         get_voltage_magnitude_series(results, number)[2] .*
         cis.(get_voltage_angle_series(results, number)[2])
     V_from, V_to = voltage(101), voltage(103)
-    I = (V_from - V_to) / complex(get_r(line), get_x(line))
+    I = (V_from - V_to) / complex(get_r(line, u"SU"), get_x(line, u"SU"))
     times, P = get_activepower_branch_flow(results, name, :from)
     after = times .> 0.1
     @test P[.!after] ≈ real.(V_from .* conj.(I))[.!after] atol = 1e-6
@@ -1692,30 +1642,48 @@ end
 psse_unit(dyr; raw = "ThreeBusMulti.raw", name = "generator-102-1") =
     get_component(
         DynamicGenerator,
-        System(
+        load_case(
             joinpath(TEST_FILES_DIR, "benchmarks/psse", dirname(dyr), raw),
             joinpath(TEST_FILES_DIR, "benchmarks/psse", dyr),
         ),
         name,
     )
 
-# Give the machine `name` other parts, for example `prime_mover`
-function replace_parts!(sys, name; parts...)
+# Give the machine `name` other parts: `machine`, `avr`, `prime_mover` or `pss`
+function replace_parts!(
+    sys,
+    name;
+    machine = nothing,
+    avr = nothing,
+    prime_mover = nothing,
+    pss = nothing,
+)
     generator = get_component(ThermalStandard, sys, name)
     old = get_dynamic_injector(generator)
     remove_component!(sys, old)
-    machine = DynamicGenerator(;
+    unit = DynamicGenerator(;
         name = name,
-        ω_ref = 1.0,
-        machine = PSY.get_machine(old),
+        frequency_ref = 60.0,
+        synchronous_machine_dynamics = something(
+            machine,
+            PSY.get_synchronous_machine_dynamics(old),
+        ),
         shaft = PSY.get_shaft(old),
-        avr = PSY.get_avr(old),
-        prime_mover = PSY.get_prime_mover(old),
-        pss = PSY.get_pss(old),
-        parts...,
+        excitation_system_dynamics = something(
+            avr,
+            PSY.get_excitation_system_dynamics(old),
+        ),
+        turbine_governor_dynamics = something(
+            prime_mover,
+            PSY.get_turbine_governor_dynamics(old),
+        ),
+        power_system_stabilizer_dynamics = something(
+            pss,
+            PSY.get_power_system_stabilizer_dynamics(old),
+        ),
     )
-    add_component!(sys, machine, generator)
-    return machine
+    add_component!(sys, unit, generator)
+    return unit
 end
 
 # Inner variable `var` of a unit that the model has at the end of the run
@@ -1757,11 +1725,14 @@ const GOVERNOR_FILES = (
                                                                              GOVERNOR_FILES
     sys = build_equation_case(machine_genrou())
     # The machine at the reference bus starts inside the limits of its gate
-    set_active_power!(get_component(ThermalStandard, sys, "generator-102-1"), 1.4)
-    governor = PSY.get_prime_mover(psse_unit(file))
+    PSY.set_active_power_setpoint!(
+        get_component(ThermalStandard, sys, "generator-102-1"),
+        1.4 * u"CU",
+    )
+    governor = PSY.get_turbine_governor_dynamics(psse_unit(file))
     replace_parts!(sys, "generator-101-1"; prime_mover = governor)
     load = only(get_components(StandardLoad, sys))
-    P = 0.9 * get_impedance_active_power(load)
+    P = 0.9 * get_impedance_active_power(load, u"CU")
     speeds = map((ReferenceBus(), ConstantFrequency())) do frequency_reference
         sim = Simulation(
             MassMatrixModel,
@@ -1779,7 +1750,7 @@ const GOVERNOR_FILES = (
 end
 
 function pss_with_torque()
-    pss = PSY.get_pss(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
+    pss = PSY.get_power_system_stabilizer_dynamics(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
     PSY.set_input_code!(pss, 3)
     return pss
 end
@@ -1814,13 +1785,27 @@ end
         (
             "DEGOV1",
             (
-                prime_mover = PSY.get_prime_mover(
+                prime_mover = PSY.get_turbine_governor_dynamics(
                     psse_unit("DEGOV1/ThreeBus_DEGOV1_nodelay_flag1.dyr"),
                 ),
             ),
         ),
-        ("PIDGOV", (prime_mover = PSY.get_prime_mover(psse_unit(GOVERNOR_FILES[1])),)),
-        ("WPIDHY", (prime_mover = PSY.get_prime_mover(psse_unit(GOVERNOR_FILES[3])),)),
+        (
+            "PIDGOV",
+            (
+                prime_mover = PSY.get_turbine_governor_dynamics(
+                    psse_unit(GOVERNOR_FILES[1]),
+                ),
+            ),
+        ),
+        (
+            "WPIDHY",
+            (
+                prime_mover = PSY.get_turbine_governor_dynamics(
+                    psse_unit(GOVERNOR_FILES[3]),
+                ),
+            ),
+        ),
         ("IEEEST", (pss = pss_with_torque(),)),
     ),
     machine in (
@@ -1846,13 +1831,16 @@ end
         ("TGTypeII", tg_type2()),
         (
             "SteamTurbineGov1",
-            PSY.get_prime_mover(psse_unit("TGOV1/ThreeBus_TGOV1.dyr")),
+            PSY.get_turbine_governor_dynamics(psse_unit("TGOV1/ThreeBus_TGOV1.dyr")),
         ),
         (
             "HydroTurbineGov",
-            PSY.get_prime_mover(psse_unit("HYGOV/ThreeBus_HYGOV.dyr")),
+            PSY.get_turbine_governor_dynamics(psse_unit("HYGOV/ThreeBus_HYGOV.dyr")),
         ),
-        (basename.(GOVERNOR_FILES) .=> PSY.get_prime_mover.(psse_unit.(GOVERNOR_FILES)))...,
+        (
+            basename.(GOVERNOR_FILES) .=>
+                PSY.get_turbine_governor_dynamics.(psse_unit.(GOVERNOR_FILES))
+        )...,
     ), signal in (:P_ref, :ω_ref)
     sys = build_equation_case(machine_genrou())
     unit = replace_parts!(sys, "generator-102-1"; prime_mover = governor)
@@ -1881,16 +1869,17 @@ end
     @test maximum(abs, Vf[before] .- Vf[1]) < 1e-6
 end
 
-function replace_with_inverter!(sys, name; parts...)
+function replace_with_inverter!(sys, name; outer_control, parts...)
     generator = get_component(ThermalStandard, sys, name)
     remove_component!(sys, get_dynamic_injector(generator))
     inverter = DynamicInverter(;
         name = name,
-        ω_ref = 1.0,
+        frequency_ref = 60.0,
         converter = converter_high_power(),
+        outer_control...,
         inner_control = inner_control(),
         dc_source = dc_source_hv(),
-        freq_estimator = no_pll(),
+        reference_frame_rotation = no_pll(),
         filter = filt(),
         parts...,
     )
@@ -1913,7 +1902,7 @@ end
 
 @testset "Limits in the mechanical torque series of WPIDHY" begin
     sys = build_equation_case(machine_genrou())
-    governor = PSY.get_prime_mover(psse_unit("WPIDHY/ThreeBus_WPIDHY.dyr"))
+    governor = PSY.get_turbine_governor_dynamics(psse_unit("WPIDHY/ThreeBus_WPIDHY.dyr"))
     # The water column first lowers the power when the gate opens
     PSY.set_P_lim!(governor, (min = 0.79, max = 1.5))
     unit = replace_parts!(sys, "generator-102-1"; prime_mover = governor)
@@ -1932,7 +1921,7 @@ end
 
 # The stabilizer has no output above 1.033, between the last voltages of buses 101 and 102
 function pss_with_voltage_limit()
-    pss = PSY.get_pss(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
+    pss = PSY.get_power_system_stabilizer_dynamics(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
     PSY.set_Vcl!(pss, 0.5)
     PSY.set_Vcu!(pss, 1.033)
     return pss
@@ -1981,7 +1970,7 @@ end
 
 @testset "Mechanical torque of DEGOV with a delay" begin
     file = joinpath(TEST_FILES_DIR, "benchmarks/psse/DEGOV/ThreeBus_GAST_simple.dyr")
-    sys = System(joinpath(dirname(file), "ThreeBusMulti.raw"), file)
+    sys = load_case(joinpath(dirname(file), "ThreeBusMulti.raw"), file)
     foreach(transform_load_to_constant_impedance, get_components(StandardLoad, sys))
     governor = PSY.DEGOV(;
         T1 = 0.0,
@@ -1997,7 +1986,7 @@ end
     replace_parts!(sys, "generator-102-1"; prime_mover = governor)
     trip = BranchTrip(0.1, Line, "BUS 1-BUS 2-i_1")
     sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), trip)
-    solver = MethodOfSteps(Rodas4(; autodiff = false))
+    solver = MethodOfSteps(Rodas4(; autodiff = AutoFiniteDiff()))
     @test execute!(sim, solver; dtmax = 0.01, saveat = 0.01) == PSID.SIMULATION_FINALIZED
     results = read_results(sim)
     times, torque = get_mechanical_torque_series(results, "generator-102-1")
@@ -2015,7 +2004,7 @@ end
 )
     control = inner_ctrl_typeB()
     I_max = PSY.get_I_max(control)
-    limits = PSID.current_limit_logic(control, Val(1), 1.0, Ip, 0.0)
+    limits = PSID.current_limit_logic(control, Val(true), 1.0, Ip, 0.0)
     Iq_max = sqrt(I_max^2 - max(Ip, 0.0)^2)
     @test collect(limits) ≈ [0.0, I_max, -Iq_max, Iq_max]
 end
@@ -2178,12 +2167,15 @@ end
 @testset "Start of $(nameof(typeof(machine))) with a rotor angle beyond 90 degrees" for machine in
                                                                                         (
     machine_genrou(),
-    PSY.get_machine(psse_unit("GENSAE/ThreeBus_GENSAE.dyr")),
+    PSY.get_synchronous_machine_dynamics(psse_unit("GENSAE/ThreeBus_GENSAE.dyr")),
 )
     sys = build_equation_case(machine; avr = avr_type1())
-    set_active_power!(get_component(ThermalStandard, sys, "generator-102-1"), 0.4)
-    set_magnitude!(get_component(ACBus, sys, "BUS 1"), 1.06)
-    set_magnitude!(get_component(ACBus, sys, "BUS 2"), 0.93)
+    PSY.set_active_power_setpoint!(
+        get_component(ThermalStandard, sys, "generator-102-1"),
+        0.4 * u"CU",
+    )
+    PSY.set_voltage_setpoint!(get_component(ACBus, sys, "BUS 1"), 1.06)
+    PSY.set_voltage_setpoint!(get_component(ACBus, sys, "BUS 2"), 0.93)
     sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
     @test sim.status == PSID.BUILT
     start = read_initial_conditions(sim)
@@ -2198,7 +2190,7 @@ end
         PSY.get_inner_control(get_component(DynamicInverter, sys, "generator-102-1"))
     @test iszero(PSY.get_V_ref0(control))
     for V in (1.0142, 1.03)
-        set_magnitude!(get_component(ACBus, sys, "BUS 2"), V)
+        PSY.set_voltage_setpoint!(get_component(ACBus, sys, "BUS 2"), V)
         sim = Simulation!(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
         @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
               PSID.SIMULATION_FINALIZED
@@ -2289,21 +2281,13 @@ end
         results = read_results(sim)
         P = get_activepower_series(results, "generator-102-1")[2]
         @test (maximum(P) >= PSSON) == is_on
-        switch = PSY.get_pss(PSID.get_dynamic_wrapper(sim, "generator-102-1"))
+        switch = PSY.get_power_system_stabilizer_dynamics(
+            PSID.get_dynamic_wrapper(sim, "generator-102-1"),
+        )
         @test PSY.get_hysteresis_binary_logic(switch) == is_on
         Vf = get_field_voltage_series(results, "generator-102-1")[2]
         @test (maximum(abs, Vf .- Vf[1]) > 0.1) == is_on
     end
-end
-
-function get_input_warnings(sys, text; frame = ReferenceBus())
-    logs, _ = Test.collect_test_logs() do
-        PSID.SimulationInputs(MassMatrixModel, sys, frame)
-    end
-    return [
-        log.message for
-        log in logs if log.level == Logging.Warn && occursin(text, log.message)
-    ]
 end
 
 @testset "Warning for a current limiter that $(nameof(typeof(inner_control))) ignores" for (
@@ -2322,17 +2306,19 @@ end
             "generator-102-1";
             outer_control = outer_control(),
             inner_control = inner_control,
-            limiter = limiter,
+            current_limitation = limiter,
         )
         text = "generator-102-1 has a Magnitude"
         @test length(get_input_warnings(sys, text)) == expected
-        set_available!(get_component(ThermalStandard, sys, "generator-102-1"), false)
+        unit = get_component(ThermalStandard, sys, "generator-102-1")
+        set_available!(unit, false)
+        set_bustype!(get_bus(unit), ACBusTypes.PQ)
         @test isempty(get_input_warnings(sys, text))
     end
 end
 
 function build_stabilizer_case(input_code)
-    pss = PSY.get_pss(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
+    pss = PSY.get_power_system_stabilizer_dynamics(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
     PSY.set_input_code!(pss, input_code)
     sys = build_equation_case(machine_genrou(); avr = avr_type1())
     replace_parts!(sys, "generator-102-1"; pss = pss)
@@ -2340,7 +2326,7 @@ function build_stabilizer_case(input_code)
 end
 
 function build_frequency_plant_case(outer_control; D_dn = 0.0)
-    PSY.set_D_dn!(PSY.get_active_power_control(outer_control), D_dn)
+    PSY.set_D_dn!(outer_control.active_power_control, D_dn)
     sys = build_equation_case()
     replace_with_inverter!(
         sys,
@@ -2417,6 +2403,7 @@ end
             reactive_power = 0.1,
             max_active_power = 0.6,
             max_reactive_power = 0.2,
+            input_basis = u"CU",
         )
         add_component!(sys, load)
         add_component!(sys, ActiveLoad(load), load)
@@ -2521,24 +2508,22 @@ end
     @test abs(P[end] - P0) > 0.05
 end
 
-# The case with a second circuit of the line 1-3, and with one of the two circuits dynamic
-function build_double_circuit(; dynamic)
+# The case with a second circuit of the line 1-3
+function build_double_circuit()
     sys = build_equation_case()
     line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
     circuit = Line(;
         name = "circuit",
         available = true,
-        active_power_flow = 0.0,
-        reactive_power_flow = 0.0,
         arc = get_arc(line),
-        r = get_r(line),
-        x = get_x(line),
-        b = get_b(line),
+        r = get_r(line, u"CU"),
+        x = get_x(line, u"CU"),
+        b = get_b(line, u"CU"),
         rating = 1.0,
         angle_limits = (min = -1.0, max = 1.0),
+        input_basis = u"CU",
     )
     add_component!(sys, circuit)
-    dynamic && add_component!(sys, DynamicBranch(circuit))
     return sys
 end
 
@@ -2546,24 +2531,24 @@ function switch_ybus(sys, removed...)
     sys = deepcopy(sys)
     foreach(name -> remove_component!(sys, get_component(Line, sys, name)), removed)
     line = get_component(Line, sys, LINE_23)
-    set_x!(line, 3 * get_x(line))
+    set_x!(line, 3 * get_x(line, u"SU") * u"SU")
     return PNM.Ybus(sys; include_constant_impedance_loads = false)
 end
 
 @testset "NetworkSwitch with a dynamic circuit parallel to a static one" begin
-    static_sys = build_double_circuit(; dynamic = false)
-    dynamic_sys = build_double_circuit(; dynamic = true)
+    sys = build_double_circuit()
     cases = (
-        (static_sys, switch_ybus(static_sys)),
-        (dynamic_sys, switch_ybus(static_sys, "circuit")),
+        (String[], switch_ybus(sys)),
+        (["circuit"], switch_ybus(sys, "circuit")),
     )
-    voltages = map(cases) do (sys, ybus)
+    voltages = map(cases) do (dynamic_branches, ybus)
         sim = Simulation(
             MassMatrixModel,
             sys,
             mktempdir(),
             (0.0, 20.0),
-            NetworkSwitch(0.1, ybus),
+            NetworkSwitch(0.1, ybus);
+            dynamic_branches,
         )
         @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
               PSID.SIMULATION_FINALIZED
@@ -2574,14 +2559,19 @@ end
 end
 
 @testset "Warning for a NetworkSwitch with a dynamic line in its Ybus" begin
-    static_sys = build_double_circuit(; dynamic = false)
-    sys = build_double_circuit(; dynamic = true)
-    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    sys = build_double_circuit()
+    inputs = PSID.SimulationInputs(
+        MassMatrixModel,
+        sys,
+        ReferenceBus(),
+        PSID.OperatingPoint(sys),
+        [get_component(Line, sys, "circuit")],
+    )
     affect(ybus) = PSID.get_affect(inputs, sys, NetworkSwitch(0.1, ybus))
-    ybus = switch_ybus(static_sys)
+    ybus = switch_ybus(sys)
     @test_logs (:warn, r"circuit.*twice") match_mode = :any affect(ybus)
     @test_logs (:warn, r"circuit.*twice") match_mode = :any affect(ybus.data)
-    @test_logs min_level = Logging.Warn affect(switch_ybus(static_sys, "circuit"))
+    @test_logs min_level = Logging.Warn affect(switch_ybus(sys, "circuit"))
 end
 
 @testset "Warning for a NetworkSwitch with the constant impedance loads, $name" for (
@@ -2594,7 +2584,7 @@ end
     (
         "changed line",
         1,
-        sys -> set_x!(get_component(Line, sys, LINE_23), 0.5),
+        sys -> set_x!(get_component(Line, sys, LINE_23), 0.5 * u"SU"),
     ),
     (
         "line trip",
@@ -2603,7 +2593,7 @@ end
     ),
 )
     sys = build_equation_case()
-    set_b!(get_component(Line, sys, LINE_23), (from = 0.05, to = 0.05))
+    set_b!(get_component(Line, sys, LINE_23), (from = 0.05 * u"SU", to = 0.05 * u"SU"))
     if loads == 2
         load = StandardLoad(;
             name = "second",
@@ -2612,6 +2602,7 @@ end
             base_power = 50.0,
             impedance_active_power = 0.4,
             impedance_reactive_power = 0.1,
+            input_basis = u"CU",
         )
         add_component!(sys, load)
     end
@@ -2670,7 +2661,9 @@ end
 # Field voltage of the case of `run_switch_case` with an output that turns only at the times `turns`
 function run_with_turns(turns, times)
     sim = build_switch_case(9.0; PSSOFF = -9.0)
-    pss = PSY.get_pss(PSID.get_dynamic_wrapper(sim, "generator-102-1"))
+    pss = PSY.get_power_system_stabilizer_dynamics(
+        PSID.get_dynamic_wrapper(sim, "generator-102-1"),
+    )
     PSY.set_hysteresis_binary_logic!(pss, 0)
     turn!(_) =
         PSY.set_hysteresis_binary_logic!(pss, 1 - PSY.get_hysteresis_binary_logic(pss))
@@ -2715,11 +2708,15 @@ end
 )
     # The output is off at the start and on at the end of the run
     sim = run_switch_case(0.85, 1e-6; PSSOFF)
-    switch = PSY.get_pss(PSID.get_dynamic_wrapper(sim, "generator-102-1"))
+    switch = PSY.get_power_system_stabilizer_dynamics(
+        PSID.get_dynamic_wrapper(sim, "generator-102-1"),
+    )
     x_end = read_results(sim).solution.u[end]
     # Here the output has the given state for each power
     fixed = build_switch_case(9.0; PSSOFF = -9.0)
-    fixed_switch = PSY.get_pss(PSID.get_dynamic_wrapper(fixed, "generator-102-1"))
+    fixed_switch = PSY.get_power_system_stabilizer_dynamics(
+        PSID.get_dynamic_wrapper(fixed, "generator-102-1"),
+    )
     for (x, state) in ((PSID.get_initial_conditions(sim), 0), (x_end, 1))
         PSY.set_hysteresis_binary_logic!(fixed_switch, state)
         jacobian = PSID.get_jacobian(MassMatrixModel, fixed.inputs, x, 0)
@@ -2761,26 +2758,29 @@ end
     @test q_LL ≈ Q * (1 - T_ft / T_fv) atol = 1e-6
 end
 
-@testset "Start with a $load_type of 50 MVA" for (load_type, terms) in (
-    (PowerLoad, (:active_power, :reactive_power)),
-    (InterruptiblePowerLoad, (:active_power, :reactive_power)),
-    (ShiftablePowerLoad, (:active_power, :reactive_power)),
-    (MotorLoad, (:active_power, :reactive_power)),
-    (ExponentialLoad, (:active_power, :reactive_power)),
-    (StandardLoad, (:constant_active_power, :constant_reactive_power)),
-    (StandardLoad, (:current_active_power, :current_reactive_power)),
-    (StandardLoad, (:impedance_active_power, :impedance_reactive_power)),
-    (InterruptibleStandardLoad, (:constant_active_power, :constant_reactive_power)),
+@testset "Start with a $load_type of 50 MVA" for (load_type, data) in (
+    (PowerLoad, (; LOAD_POWER..., max_reactive_power = 0.2)),
+    (InterruptiblePowerLoad, (; LOAD_POWER..., max_reactive_power = 0.2, LOAD_COST...)),
+    (
+        ShiftablePowerLoad,
+        (; LOAD_POWER..., max_reactive_power = 0.2, LOAD_COST..., SHIFTABLE_DATA...),
+    ),
+    (MotorLoad, (; LOAD_POWER..., rating = 1.0)),
+    (ExponentialLoad, (; LOAD_POWER..., max_reactive_power = 0.2, alpha = 1.5, beta = 1.5)),
+    (StandardLoad, (constant_active_power = 0.6, constant_reactive_power = 0.2)),
+    (StandardLoad, (current_active_power = 0.6, current_reactive_power = 0.2)),
+    (StandardLoad, (impedance_active_power = 0.6, impedance_reactive_power = 0.2)),
+    (InterruptibleStandardLoad, (; LOAD_COST..., constant_active_power = 0.6)),
 )
     sys = build_equation_case(machine_oneDoneQ())
-    load = load_type(nothing)
-    PSY.set_name!(load, "load")
-    PSY.set_available!(load, true)
-    PSY.set_bus!(load, get_component(ACBus, sys, "BUS 3"))
-    PSY.set_base_power!(load, 50.0)
-    for (term, value) in zip(terms, (0.6, 0.2))
-        getproperty(PSY, Symbol("set_", term, "!"))(load, value)
-    end
+    load = load_type(;
+        name = "load",
+        available = true,
+        bus = get_component(ACBus, sys, "BUS 3"),
+        base_power = 50.0,
+        input_basis = u"CU",
+        data...,
+    )
     add_component!(sys, load)
     test_power_flow_voltages(run_equation_case(sys), sys)
 end
@@ -2834,12 +2834,11 @@ end
 # Changes the base power of a static device and not of its model. The power in MW stays.
 function change_base_power!(sys, name, base_power)
     device = get_component(StaticInjection, sys, name)
-    PSY.set_units_base_system!(sys, "DEVICE_BASE")
-    factor = get_base_power(device) / base_power
-    P, Q = get_active_power(device) * factor, get_reactive_power(device) * factor
-    PSY.set_base_power!(device, base_power)
-    PSY.set_active_power!(device, P)
-    PSY.set_reactive_power!(device, Q)
+    model = get_dynamic_injector(device)
+    # PowerSystems refuses to change the base of a device that has a model.
+    device.dynamic_injector = nothing
+    PSY.rebase_component!(device, base_power)
+    device.dynamic_injector = model
     return
 end
 
@@ -2850,7 +2849,7 @@ end
     ),
     base_power in (100.0, 200.0)
 
-    pss = PSY.get_pss(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
+    pss = PSY.get_power_system_stabilizer_dynamics(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
     PSY.set_input_code!(pss, input_code)
     PSY.set_Ks!(pss, 0.1)
     # Without this filter, a state is the derivative of the power, which is algebraic.
@@ -2885,7 +2884,7 @@ function build_base_power_cases()
         machine_simple_anderson(),
         machine_anderson(),
         machine_genrou(),
-        PSY.get_machine(psse_unit("GENSAE/ThreeBus_GENSAE.dyr")),
+        PSY.get_synchronous_machine_dynamics(psse_unit("GENSAE/ThreeBus_GENSAE.dyr")),
     )
         sys = genrou_case()
         # A BaseMachine has a constant field voltage
@@ -2895,7 +2894,11 @@ function build_base_power_cases()
     end
     for file in GOVERNOR_FILES[[1, 3]]
         sys = genrou_case()
-        replace_parts!(sys, name; prime_mover = PSY.get_prime_mover(psse_unit(file)))
+        replace_parts!(
+            sys,
+            name;
+            prime_mover = PSY.get_turbine_governor_dynamics(psse_unit(file)),
+        )
         push!(cases, (basename(file), name, sys))
     end
     sys = build_equation_case()
@@ -2948,15 +2951,16 @@ end
 )
     sys = build_equation_case()
     name = "generator-102-1"
-    PSY.set_units_base_system!(sys, "DEVICE_BASE")
-    # The unit has 100 MVA, as the system.
-    PSY.set_reactive_power!(get_component(ThermalStandard, sys, name), 0.2)
-    change_base_power!(sys, name, dynamic)
     replace_with_inverter!(sys, name; outer_control = outer_control_nopll())
     change_base_power!(sys, name, static)
+    get_component(DynamicInverter, sys, name).base_power = dynamic
     inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
     Q_ref = PSID.get_Q_ref(PSID.get_dynamic_wrapper(inputs, name))
-    @test Q_ref * dynamic / 100.0 ≈ 0.2 atol = 1e-12
+    data = solve_test_power_flow(sys)
+    ix = PowerFlows.get_bus_lookup(data)[102]
+    Q = PowerFlows.get_bus_reactive_power_injections(data)[ix, 1]
+    @test abs(Q) > 1e-3
+    @test Q_ref * dynamic / 100.0 ≈ Q atol = 1e-6
 end
 
 # The system of `sim` with a SynchronousCondenser in place of the unit at 102
@@ -2966,16 +2970,20 @@ function replace_with_condenser(sim, base_power)
     model = get_dynamic_injector(unit)
     remove_component!(sys, model)
     remove_component!(sys, unit)
-    condenser = SynchronousCondenser(nothing)
-    set_name!(condenser, get_name(unit))
-    set_available!(condenser, true)
-    set_bus!(condenser, get_bus(unit))
+    condenser = SynchronousCondenser(;
+        name = get_name(unit),
+        available = true,
+        bus = get_bus(unit),
+        reactive_power_setpoint = 0.0,
+        rating = 10.0,
+        reactive_power_limits = (min = -10.0, max = 10.0),
+        base_power = PSY.get_base_power(model),
+        input_basis = u"CU",
+    )
     add_component!(sys, condenser)
     add_component!(sys, model, condenser)
     # The model keeps its 100 MVA.
-    PSY.set_units_base_system!(sys, "DEVICE_BASE")
-    PSY.set_base_power!(condenser, base_power)
-    PSY.set_reactive_power!(condenser, get_reactive_power(unit) * 100.0 / base_power)
+    change_base_power!(sys, get_name(condenser), base_power)
     return sys
 end
 
@@ -2983,8 +2991,7 @@ end
                                                                               (100.0, 50.0)
     sys = build_equation_case()
     unit = get_component(ThermalStandard, sys, "generator-102-1")
-    set_active_power_limits!(unit, (min = 0.0, max = 5.0))
-    set_active_power!(unit, 0.0)
+    PSY.set_active_power_setpoint!(unit, 0.0 * u"CU")
     start = run_equation_case(sys)
     Q = get_reactivepower_series(read_results(start), "generator-102-1")[2][1]
     sim = Simulation(
@@ -3001,4 +3008,178 @@ end
           PSID.SIMULATION_FINALIZED
     voltages = [get_voltage_magnitude_series(read_results(s), 102)[2] for s in (start, sim)]
     @test voltages[1] ≈ voltages[2] atol = 1e-6
+end
+
+get_model_ybus(sys) =
+    PSID.get_ybus(PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus()))
+
+# The branch types of PowerSystems that the test systems do not have
+make_other_branch(T, arc) = T(;
+    name = "branch",
+    available = true,
+    arc = arc,
+    r = 0.01,
+    x = 0.12,
+    rating = 2.0,
+    input_basis = u"CU",
+)
+
+@testset "Trip of $name" for (name, make_branch) in (
+    ("a transformer of 50 MVA", arc -> make_transformer(arc; base_power = 50.0)),
+    ("a phase shifter", arc -> make_transformer(arc; tap = 0.95, alpha = 0.2)),
+    ("a compensator", arc -> make_other_branch(PSY.SeriesCompensator, arc)),
+    ("a breaker", arc -> make_other_branch(PSY.DiscreteControlledACBranch, arc)),
+)
+    sys = build_impedance_case()
+    expected = copy(get_model_ybus(sys))
+    branch = make_branch(get_arc(get_component(Line, sys, LINE_12)))
+    add_component!(sys, branch)
+    @test maximum(abs, get_model_ybus(sys) - expected) > 1.0
+    sim = run_equation_case(sys, BranchTrip(0.1, typeof(branch), "branch"))
+    ybus = PSID.get_ybus(PSID.get_simulation_inputs(sim))
+    @test maximum(abs, ybus - expected) < 1e-5
+end
+
+@testset "Trip of a transformer with an impedance correction" begin
+    sys = build_impedance_case()
+    expected = copy(get_model_ybus(sys))
+    arc = get_arc(get_component(Line, sys, LINE_12))
+    transformer = make_transformer(arc; tap = 1.05)
+    add_component!(sys, transformer)
+    without_correction = copy(get_model_ybus(sys))
+    correction = PSY.ImpedanceCorrectionData(;
+        table_number = 1,
+        tap_ratio_correction_curve = IS.PiecewiseLinearData([(0.9, 1.3), (1.1, 1.7)]),
+        transformer_winding = PSY.WindingCategory.TR2W_WINDING,
+        transformer_control_mode = PSY.ImpedanceCorrectionTransformerControlMode.TAP_RATIO,
+    )
+    PSY.add_supplemental_attribute!(sys, transformer, correction)
+    @test maximum(abs, get_model_ybus(sys) - without_correction) > 1.0
+    sim = run_equation_case(sys, BranchTrip(0.1, TwoWindingTransformer, "branch"))
+    ybus = PSID.get_ybus(PSID.get_simulation_inputs(sim))
+    @test maximum(abs, ybus - expected) < 1e-5
+end
+
+@testset "Trip of an open breaker" begin
+    sys = build_impedance_case()
+    breaker = make_other_branch(
+        PSY.DiscreteControlledACBranch,
+        get_arc(get_component(Line, sys, LINE_12)),
+    )
+    add_component!(sys, breaker)
+    PSY.set_branch_status!(breaker, PSY.DiscreteControlledBranchStatus.OPEN)
+    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    trip = BranchTrip(0.1, PSY.DiscreteControlledACBranch, "branch")
+    @test_throws "unavailable" PSID.get_affect(inputs, sys, trip)
+end
+
+@testset "Trip of a three-winding transformer" begin
+    sys = build_equation_case()
+    buses = [get_component(ACBus, sys, "BUS $ix") for ix in 1:3]
+    star_bus = ACBus(;
+        number = 104,
+        name = "star",
+        available = true,
+        bustype = ACBusTypes.PQ,
+        voltage_limits = (min = 0.8, max = 1.2),
+        base_voltage = get_base_voltage(first(buses)),
+        input_basis = u"CU",
+    )
+    add_component!(sys, star_bus)
+    circuits = map(buses) do bus
+        arc = Arc(; from = bus, to = star_bus)
+        add_component!(sys, arc)
+        return PSY.get_circuit(make_transformer(arc))
+    end
+    transformer = PSY.ThreeWindingTransformer(;
+        name = "branch",
+        primary_circuit = circuits[1],
+        secondary_circuit = circuits[2],
+        tertiary_circuit = circuits[3],
+        star_bus,
+        input_basis = u"CU",
+    )
+    add_component!(sys, transformer)
+    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    trip = BranchTrip(0.1, PSY.ThreeWindingTransformer, "branch")
+    @test_throws "does not support" PSID.get_affect(inputs, sys, trip)
+end
+
+@testset "Selection of the dynamic branches" begin
+    sys = build_equation_case()
+    line_13 = get_component(Line, sys, "BUS 1-BUS 3-i_1")
+    select(names...; all_lines = false, all_branches = false) = sort(
+        get_name.(
+            PSID.get_dynamic_branches(sys, String[names...], all_lines, all_branches),
+        ),
+    )
+    @test isempty(select())
+    @test select(LINE_12, LINE_12) == [LINE_12]
+    @test select(; all_lines = true) == [LINE_12, "BUS 1-BUS 3-i_1", LINE_23]
+    @test_throws "not-a-line" select(LINE_12, "not-a-line")
+    set_available!(line_13, false)
+    @test select(; all_branches = true) == [LINE_12, LINE_23]
+    @test_throws "BUS 1-BUS 3-i_1" select("BUS 1-BUS 3-i_1")
+    add_component!(sys, make_transformer(get_arc(line_13)))
+    @test select(; all_lines = true) == [LINE_12, LINE_23]
+    @test_throws "branch" select("branch")
+    @test_throws "branch" select(; all_branches = true)
+end
+
+@testset "The simulation does not change the System" begin
+    sys = build_impedance_case()
+    folder = mktempdir()
+    files = joinpath.(folder, ("before.json", "after.json"))
+    PSY.to_file(sys, files[1])
+    sim = run_equation_case(sys, line_perturbation(0.1, 2.0); dynamic_branches = [LINE_23])
+    PSY.to_file(sys, files[2])
+    @test read(files[1], String) == read(files[2], String)
+end
+
+# A second power flow with the load models: the load takes its rated power at 1 per unit.
+@testset "Start with the load models in the power flow" begin
+    sys = build_equation_case()
+    load = only(get_components(StandardLoad, sys))
+    P = get_impedance_active_power(load, u"SU")
+    for (is_constant, exponent) in ((true, 0), (false, 2))
+        sim = run_equation_case(sys; use_constant_power_loads_in_pf = is_constant)
+        results = read_results(sim)
+        V = get_voltage_magnitude_series(results, 103)[2]
+        @test abs(V[1] - 1.0) > 1e-3
+        @test maximum(abs, V .- V[1]) < 1e-6
+        @test get_activepower_series(results, get_name(load))[2][1] ≈ P * V[1]^exponent atol =
+            1e-6
+    end
+    @test length(get_input_warnings(sys, "at constant power: $(get_name(load)).")) == 1
+
+    # The power flow has no model of these loads.
+    add_load_at_103!(sys, "exponential", 0.1, 0.0; load_type = ExponentialLoad)
+    motor = add_load_at_103!(sys, "motor", 0.1, 0.05)
+    add_component!(sys, Ind_Motor(motor), motor)
+    for name in ("exponential", "motor")
+        @test_throws name Simulation(
+            MassMatrixModel,
+            sys,
+            mktempdir(),
+            (0.0, 1.0);
+            use_constant_power_loads_in_pf = false,
+        )
+    end
+end
+
+@testset "A power flow without a solution" begin
+    sys = build_equation_case()
+    add_load_at_103!(sys, "load", 100.0, 100.0)
+    # PowerFlows logs an error too.
+    Logging.with_logger(Logging.NullLogger()) do
+        @test_throws "did not converge" PSID.OperatingPoint(sys)
+    end
+end
+
+@testset "Warning for a unit that is not online" begin
+    sys = build_equation_case()
+    @test isempty(get_input_warnings(sys, "OFFLINE"))
+    unit = get_component(ThermalStandard, sys, "generator-102-1")
+    PSY.set_status!(unit, PSY.OperationalStates.OFFLINE)
+    @test occursin("generator-102-1", only(get_input_warnings(sys, "OFFLINE")))
 end

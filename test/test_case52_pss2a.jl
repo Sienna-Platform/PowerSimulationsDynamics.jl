@@ -88,7 +88,7 @@ pss2a_pss() = PSY.PSS2A(;
     !isdir(path) && mkdir(path)
     try
         # Define system
-        sys = System(raw_file, dyr_file)
+        sys = load_case(raw_file, dyr_file)
 
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
@@ -110,12 +110,12 @@ pss2a_pss() = PSY.PSS2A(;
         # Define the new dynamic injector
         dyn_gen = DynamicGenerator(;
             name = get_name(g),
-            machine = genrou_machine(),
+            synchronous_machine_dynamics = genrou_machine(),
             shaft = single_mass_shaft(),
-            avr = sexs_avr(),
-            prime_mover = fixed_torque(),
-            ω_ref = 1.0,
-            pss = pss2a_pss(),
+            excitation_system_dynamics = sexs_avr(),
+            turbine_governor_dynamics = fixed_torque(),
+            frequency_ref = 60.0, #Hz
+            power_system_stabilizer_dynamics = pss2a_pss(),
         )
 
         # Attach the new dynamic injector to the gen

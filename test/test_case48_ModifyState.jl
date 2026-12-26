@@ -16,7 +16,7 @@ dyr_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/SEXS/ThreeBus_SEXS.dyr")
     path = (joinpath(pwd(), "test-48"))
     !isdir(path) && mkdir(path)
     try
-        sys = System(raw_file, dyr_file)
+        sys = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -54,7 +54,7 @@ end
     path = (joinpath(pwd(), "test-48"))
     !isdir(path) && mkdir(path)
     try
-        sys = System(raw_file, dyr_file)
+        sys = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end

@@ -18,7 +18,7 @@ csv_file_degov_delay_speed =
 @testset "Test 57 DEGOV MassMatrixModel" begin
     path = mktempdir()
     try
-        sys = System(raw_file, dyr_file)
+        sys = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -38,12 +38,14 @@ csv_file_degov_delay_speed =
         )
         dyn_gen_new = DynamicGenerator(;
             name = get_name(dyn_gen),
-            ω_ref = get_ω_ref(dyn_gen),
-            machine = get_machine(dyn_gen),
+            frequency_ref = get_frequency_ref(dyn_gen),
+            synchronous_machine_dynamics = get_synchronous_machine_dynamics(dyn_gen),
             shaft = get_shaft(dyn_gen),
-            avr = get_avr(dyn_gen),
-            prime_mover = new_gov,
-            pss = get_pss(dyn_gen),
+            excitation_system_dynamics = get_excitation_system_dynamics(dyn_gen),
+            turbine_governor_dynamics = new_gov,
+            power_system_stabilizer_dynamics = get_power_system_stabilizer_dynamics(
+                dyn_gen,
+            ),
             base_power = get_base_power(dyn_gen),
         )
         remove_component!(sys, dyn_gen)
@@ -72,7 +74,7 @@ csv_file_degov_delay_speed =
         # Solve problem
         @test execute!(
             sim,
-            MethodOfSteps(Rodas4(; autodiff = false));
+            MethodOfSteps(Rodas4(; autodiff = AutoFiniteDiff()));
             dtmax = (1 / 240),
             saveat = (1 / 240),
         ) ==
@@ -84,7 +86,7 @@ csv_file_degov_delay_speed =
         @test LinearAlgebra.norm(ω_pw_nodelay - ω_psid_nodelay, Inf) <= 4.7e-5
 
         # Add delay 
-        set_Td!(get_prime_mover(dyn_gen_new), 1.0)
+        set_Td!(get_turbine_governor_dynamics(dyn_gen_new), 1.0)
         sim = Simulation!(
             MassMatrixModel,
             sys,
@@ -96,7 +98,7 @@ csv_file_degov_delay_speed =
 
         @test execute!(
             sim,
-            MethodOfSteps(Rodas4(; autodiff = false));
+            MethodOfSteps(Rodas4(; autodiff = AutoFiniteDiff()));
             saveat = (1 / 240),
         ) ==
               PSID.SIMULATION_FINALIZED
@@ -130,7 +132,7 @@ end
 @testset "Test 57 DEGOV ResidualModel" begin
     path = mktempdir()
     try
-        sys = System(raw_file, dyr_file)
+        sys = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -150,12 +152,14 @@ end
         )
         dyn_gen_new = DynamicGenerator(;
             name = get_name(dyn_gen),
-            ω_ref = get_ω_ref(dyn_gen),
-            machine = get_machine(dyn_gen),
+            frequency_ref = get_frequency_ref(dyn_gen),
+            synchronous_machine_dynamics = get_synchronous_machine_dynamics(dyn_gen),
             shaft = get_shaft(dyn_gen),
-            avr = get_avr(dyn_gen),
-            prime_mover = new_gov,
-            pss = get_pss(dyn_gen),
+            excitation_system_dynamics = get_excitation_system_dynamics(dyn_gen),
+            turbine_governor_dynamics = new_gov,
+            power_system_stabilizer_dynamics = get_power_system_stabilizer_dynamics(
+                dyn_gen,
+            ),
             base_power = get_base_power(dyn_gen),
         )
         remove_component!(sys, dyn_gen)

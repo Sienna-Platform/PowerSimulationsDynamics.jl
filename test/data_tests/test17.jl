@@ -7,7 +7,7 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 ############### Data Network ########################
 
 raw_file_dir = joinpath(dirname(@__FILE__), "../benchmarks/psse/GENROU/ThreeBusMulti.raw")
-sys = System(raw_file_dir);
+sys = load_case(raw_file_dir)
 
 #Replace Gen101 by Source
 remove_component!(ThermalStandard, sys, "generator-101-1");
@@ -16,12 +16,12 @@ add_source_to_ref(sys)
 function dyn_gen_genrou(generator)
     return PSY.DynamicGenerator(;
         name = get_name(generator),
-        ω_ref = 1.0, #ω_ref
-        machine = machine_genrou(), #machine
+        frequency_ref = 60.0, #Hz
+        synchronous_machine_dynamics = machine_genrou(), #machine
         shaft = shaft_genrou(), #shaft
-        avr = avr_type1(), #avr
-        prime_mover = tg_none(), #tg
-        pss = pss_none(),
+        excitation_system_dynamics = avr_type1(), #avr
+        turbine_governor_dynamics = tg_none(), #tg
+        power_system_stabilizer_dynamics = pss_none(),
     ) #pss
 end
 

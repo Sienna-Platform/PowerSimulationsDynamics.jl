@@ -8,7 +8,7 @@ The perturbation increase the reference power (analogy for mechanical power) of 
 ############### LOAD DATA ########################
 ##################################################
 
-threebus_sys = build_system(PSIDTestSystems, "psid_test_threebus_machine_vsm")
+threebus_sys = load_psid_case("psid_test_threebus_machine_vsm")
 
 ##################################################
 ############### SOLVE PROBLEM ####################

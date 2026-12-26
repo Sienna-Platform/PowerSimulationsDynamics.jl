@@ -34,7 +34,7 @@ function test_renA_implicit(csv_file, init_cond, eigs_value, F_Flag)
     path = (joinpath(pwd(), "test-psse-renA"))
     !isdir(path) && mkdir(path)
     try
-        sys = System(threebus_file_dir)
+        sys = load_case(threebus_file_dir)
         add_source_to_ref(sys)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
@@ -106,7 +106,7 @@ function test_renA_mass_matrix(csv_file, init_cond, eigs_value, F_Flag)
     path = (joinpath(pwd(), "test-psse-renA"))
     !isdir(path) && mkdir(path)
     try
-        sys = System(threebus_file_dir)
+        sys = load_case(threebus_file_dir)
         add_source_to_ref(sys)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
@@ -249,7 +249,7 @@ function test_renA_implicit_dyr(dyr_file, csv_file, init_cond, eigs_value, tspan
     path = (joinpath(pwd(), "test-psse-renA_dyr"))
     !isdir(path) && mkdir(path)
     try
-        sys = System(raw_file_dir, dyr_file)
+        sys = load_case(raw_file_dir, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -315,7 +315,7 @@ function test_renA_massmatrix_dyr(dyr_file, csv_file, init_cond, eigs_value, tsp
     path = (joinpath(pwd(), "test-psse-renA_dyr"))
     !isdir(path) && mkdir(path)
     try
-        sys = System(raw_file_dir, dyr_file)
+        sys = load_case(raw_file_dir, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end

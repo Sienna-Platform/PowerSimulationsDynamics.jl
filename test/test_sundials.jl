@@ -45,7 +45,8 @@ function test_sundials(solver)
             threebus_sys, #system
             path,
             tspan, #time span
-            Ybus_change, #Type of Fault
+            Ybus_change; #Type of Fault
+            dynamic_branches = dynamic_branches,
         )
 
         #Solve problem

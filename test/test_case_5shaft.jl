@@ -10,9 +10,7 @@ The fault disconnects a circuit between buses 1 and 2, doubling its impedance.
 ############### LOAD DATA ########################
 ##################################################
 
-threebus_sys = build_system(PSIDTestSystems, "psid_test_threebus_5shaft")
-pf = ACPowerFlow()
-solve_and_store_power_flow!(pf, threebus_sys)
+threebus_sys = load_psid_case("psid_test_threebus_5shaft")
 Ybus_fault = get_ybus_fault_threebus_sys(threebus_sys)
 
 ##################################################

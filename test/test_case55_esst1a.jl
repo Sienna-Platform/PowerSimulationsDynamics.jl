@@ -48,7 +48,7 @@ esst1a_avr() = ESST1A(;
     !isdir(path) && mkdir(path)
     try
         # Define system
-        sys = System(raw_file, dyr_file)
+        sys = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -69,12 +69,18 @@ esst1a_avr() = ESST1A(;
         # Define the new dynamic injector
         dyn_gen = DynamicGenerator(;
             name = get_name(g),
-            machine = deepcopy(get_machine(dynamic_injector)),
+            synchronous_machine_dynamics = deepcopy(
+                get_synchronous_machine_dynamics(dynamic_injector),
+            ),
             shaft = deepcopy(get_shaft(dynamic_injector)),
-            avr = esst1a_avr(),
-            prime_mover = deepcopy(get_prime_mover(dynamic_injector)),
-            ω_ref = 1.0,
-            pss = deepcopy(get_pss(dynamic_injector)),
+            excitation_system_dynamics = esst1a_avr(),
+            turbine_governor_dynamics = deepcopy(
+                get_turbine_governor_dynamics(dynamic_injector),
+            ),
+            frequency_ref = 60.0, #Hz
+            power_system_stabilizer_dynamics = deepcopy(
+                get_power_system_stabilizer_dynamics(dynamic_injector),
+            ),
         )
 
         # Attach the new dynamic injector to the gen

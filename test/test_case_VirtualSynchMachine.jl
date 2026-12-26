@@ -8,7 +8,7 @@ The perturbation increase the reference power (analogy for mechanical power) fro
 ############### LOAD DATA ########################
 ##################################################
 
-omib_sys = build_system(PSIDTestSystems, "psid_test_vsm_inverter")
+omib_sys = load_psid_case("psid_test_vsm_inverter")
 case_inv = [g for g in get_components(DynamicInjection, omib_sys)][1]
 
 ##################################################

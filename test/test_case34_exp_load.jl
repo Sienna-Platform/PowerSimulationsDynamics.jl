@@ -13,10 +13,10 @@ raw_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/LOAD/ThreeBusMulti.raw")
 dyr_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/LOAD/ThreeBus_GENROU.dyr")
 
 # Create Constant Power load system
-sys_power = System(raw_file, dyr_file)
+sys_power = load_case(raw_file, dyr_file)
 
 # Create Exponential load system
-sys_exp = System(raw_file, dyr_file)
+sys_exp = load_case(raw_file, dyr_file)
 tspan = (0.0, 20.0)
 # Replace Constant Power loads for Exponential loads
 for l in collect(get_components(PSY.StandardLoad, sys_exp))
@@ -24,13 +24,14 @@ for l in collect(get_components(PSY.StandardLoad, sys_exp))
         name = PSY.get_name(l),
         available = PSY.get_available(l),
         bus = PSY.get_bus(l),
-        active_power = PSY.get_constant_active_power(l),
-        reactive_power = PSY.get_constant_reactive_power(l),
-        α = 0.0, # Constant Power
-        β = 0.0, # Constant Power
+        active_power = PSY.get_constant_active_power(l, u"CU"),
+        reactive_power = PSY.get_constant_reactive_power(l, u"CU"),
+        alpha = 0.0, # Constant Power
+        beta = 0.0, # Constant Power
         base_power = PSY.get_base_power(l),
-        max_active_power = PSY.get_max_constant_active_power(l),
-        max_reactive_power = PSY.get_max_constant_reactive_power(l),
+        max_active_power = PSY.get_max_constant_active_power(l, u"CU"),
+        max_reactive_power = PSY.get_max_constant_reactive_power(l, u"CU"),
+        input_basis = u"CU",
     )
     PSY.remove_component!(sys_exp, l)
     PSY.add_component!(sys_exp, exp_load)
@@ -153,8 +154,8 @@ end
     # Regression: LoadChange and LoadTrip on ExponentialLoad previously
     # MethodError'd in _find_zip_load_ix and UndefVarError'd on P_change/Q_change.
     exp_ld = first(get_components(PSY.ExponentialLoad, sys_exp))
-    P0 = PSY.get_active_power(exp_ld)
-    Q0 = PSY.get_reactive_power(exp_ld)
+    P0 = PSY.get_active_power(exp_ld, u"CU")
+    Q0 = PSY.get_reactive_power(exp_ld, u"CU")
     base_power_conv = PSY.get_base_power(exp_ld) / PSY.get_base_power(sys_exp)
 
     inputs = PSID.SimulationInputs(ResidualModel, sys_exp, ConstantFrequency())

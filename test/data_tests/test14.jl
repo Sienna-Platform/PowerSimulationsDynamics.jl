@@ -7,17 +7,17 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 
 ############### Data Network ########################
 threebus_file_dir = joinpath(dirname(@__FILE__), "ThreeBusMulti.raw")
-threebus_sys = System(threebus_file_dir; runchecks = false)
+threebus_sys = load_case(threebus_file_dir)
 
 function inv_case78(static_device)
     return DynamicInverter(;
         name = get_name(static_device),
-        ω_ref = 1.0, # ω_ref,
+        frequency_ref = 60.0, #Hz
         converter = converter_high_power(), #converter
-        outer_control = outer_control(), #outer control
+        outer_control()..., #outer control
         inner_control = inner_control(), #inner control voltage source
         dc_source = dc_source_lv(), #dc source
-        freq_estimator = pll(), #pll
+        reference_frame_rotation = pll(), #pll
         filter = filt(), #filter
     )
 end
@@ -25,12 +25,12 @@ end
 function dyn_gen_multi_tg(generator)
     return PSY.DynamicGenerator(;
         name = get_name(generator),
-        ω_ref = 1.0, # ω_ref,
-        machine = machine_classic(), #machine
+        frequency_ref = 60.0, #Hz
+        synchronous_machine_dynamics = machine_classic(), #machine
         shaft = shaft_damping(), #shaft
-        avr = avr_none(), #avr
-        prime_mover = tg_type2(), #tg
-        pss = pss_none(),
+        excitation_system_dynamics = avr_none(), #avr
+        turbine_governor_dynamics = tg_type2(), #tg
+        power_system_stabilizer_dynamics = pss_none(),
     )
 end
 

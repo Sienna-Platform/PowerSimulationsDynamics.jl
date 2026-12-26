@@ -29,7 +29,8 @@ perturbation = BranchTrip(1.0, Line, "BUS 1-BUS 2-i_1")
             threebus_sys, #system
             path,
             (0.0, 20.0), #time span
-            perturbation, #Type of Fault
+            perturbation; #Type of Fault
+            dynamic_branches = dynamic_branches,
         ) #initial guess
         dict_setpoints = get_setpoints(sim)
 
@@ -96,7 +97,8 @@ end
             threebus_sys, #system,
             path,
             (0.0, 20.0), #time span
-            perturbation, #Type of Fault
+            perturbation; #Type of Fault
+            dynamic_branches = dynamic_branches,
         ) #initial guess
 
         # Test Initial Condition
