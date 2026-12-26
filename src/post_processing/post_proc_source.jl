@@ -1,3 +1,7 @@
+_is_source_change(::Perturbation, ::String) = false
+_is_source_change(pert::SourceBusVoltageChange, name::String) =
+    PSY.get_name(pert.device) == name
+
 """
 Function to obtain voltage and output currents for a source. It receives the simulation resutls and 
     an optional argument of the time step of the results.
@@ -20,12 +24,6 @@ function post_proc_source_voltage_current_series(
         error("Device $(name) is not a Source.")
     end
 
-    Vt_sim = PSY.get_internal_voltage(device)
-    θt_sim = PSY.get_internal_angle(device)
-
-    Vs_R = Vt_sim * cos.(θt_sim)
-    Vs_I = Vt_sim * sin.(θt_sim)
-
     base_conversion = PSY.get_base_power(system) / PSY.get_base_power(device)
     R_th = PSY.get_R_th(device) * base_conversion
     X_th = PSY.get_X_th(device) * base_conversion
@@ -35,6 +33,15 @@ function post_proc_source_voltage_current_series(
 
     ts, Vb_R, Vb_I =
         post_proc_voltage_series(solution, bus_ix, n_buses, dt, unique_timestamps)
+
+    Vt_sim = fill(PSY.get_internal_voltage(device), length(ts))
+    θt_sim = fill(PSY.get_internal_angle(device), length(ts))
+    for change in _get_events(pert -> _is_source_change(pert, name), res)
+        setpoint = change.signal == :V_ref ? Vt_sim : θt_sim
+        setpoint[_first_index_after(ts, change.time):end] .= change.ref_value
+    end
+    Vs_R = Vt_sim .* cos.(θt_sim)
+    Vs_I = Vt_sim .* sin.(θt_sim)
 
     I_R = R_th * (Vs_R .- Vb_R) / Z_sq + X_th * (Vs_I .- Vb_I) / Z_sq
     I_I = R_th * (Vs_I .- Vb_I) / Z_sq - X_th * (Vs_R .- Vb_R) / Z_sq

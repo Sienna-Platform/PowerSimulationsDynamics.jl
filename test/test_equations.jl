@@ -1523,3 +1523,22 @@ end
     end
     @test maximum(abs, currents[1] - currents[2]) < 1e-6
 end
+
+@testset "Current series of a source after a change of its $signal" for (signal, value) in (
+    (:V_ref, 1.1),
+    (:θ_ref, 0.1),
+)
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    source = only(get_components(Source, sys))
+    sim = run_equation_case(sys, SourceBusVoltageChange(0.1, source, signal, value))
+    results = read_results(sim)
+    I = complex(
+        get_source_real_current_series(results, get_name(source))[2][end],
+        get_source_imaginary_current_series(results, get_name(source))[2][end],
+    )
+    V =
+        get_voltage_magnitude_series(results, 101)[2][end] *
+        cis(get_voltage_angle_series(results, 101)[2][end])
+    @test V * conj(I) ≈ get_final_injection(sim, 101) atol = 1e-5
+end
