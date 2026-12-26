@@ -649,112 +649,95 @@ function _find_device_index(inputs::SimulationInputs, device::PSY.ElectricLoad)
     return wrapped_device_ixs[1]
 end
 
+# Term of the load model that each signal of a LoadChange sets
+_load_signals(::Union{PSY.PowerLoad, PSY.ExponentialLoad}) =
+    (P_ref = :P_power, P_ref_power = :P_power, Q_ref = :Q_power, Q_ref_power = :Q_power)
+_load_signals(::PSY.StandardLoad) = (
+    P_ref = :P_impedance,
+    P_ref_impedance = :P_impedance,
+    P_ref_power = :P_power,
+    P_ref_current = :P_current,
+    Q_ref = :Q_impedance,
+    Q_ref_impedance = :Q_impedance,
+    Q_ref_power = :Q_power,
+    Q_ref_current = :Q_current,
+)
+_load_signals(ld::PSY.ElectricLoad) = error(
+    "The load type of load $(PSY.get_name(ld)) is not supported for a LoadChange perturbation",
+)
+
+# Terms of a load in the data of the System, on the base of the load
+_load_terms(ld::Union{PSY.PowerLoad, PSY.ExponentialLoad}) =
+    Dict(:P_power => PSY.get_active_power(ld), :Q_power => PSY.get_reactive_power(ld))
+_load_terms(ld::PSY.StandardLoad) = Dict(
+    :P_power => PSY.get_constant_active_power(ld),
+    :P_current => PSY.get_current_active_power(ld),
+    :P_impedance => PSY.get_impedance_active_power(ld),
+    :Q_power => PSY.get_constant_reactive_power(ld),
+    :Q_current => PSY.get_current_reactive_power(ld),
+    :Q_impedance => PSY.get_impedance_reactive_power(ld),
+)
+
+_load_key(ld::PSY.ElectricLoad) = (typeof(ld), PSY.get_name(ld))
+
+# Set a term of a load, on the base of the load. The wrapper has the sum of the loads at the bus,
+# and `changed_loads` the present terms of each load that a perturbation changed.
+function _set_load_term!(
+    inputs::SimulationInputs,
+    wrapper::StaticLoadWrapper,
+    ld::PSY.ElectricLoad,
+    term::Symbol,
+    value::Float64,
+    base_power_conversion::Float64,
+)
+    terms = get!(() -> _load_terms(ld), inputs.changed_loads, _load_key(ld))
+    change = (value - terms[term]) * base_power_conversion
+    setproperty!(wrapper, term, getproperty(wrapper, term) + change)
+    terms[term] = value
+    return
+end
+
+function _set_load_term!(
+    ::SimulationInputs,
+    wrapper::StaticLoadWrapper,
+    ld::PSY.ExponentialLoad,
+    term::Symbol,
+    value::Float64,
+    base_power_conversion::Float64,
+)
+    params = get_exp_params(wrapper)[get_exp_names(wrapper)[PSY.get_name(ld)]]
+    field = term == :P_power ? :P_exp : :Q_exp
+    setproperty!(params, field, value * base_power_conversion)
+    return
+end
+
 function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadChange)
-    sys_base_power = PSY.get_base_power(sys)
     wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
     ld = pert.device
     if !PSY.get_available(ld)
         @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
         return
     end
-    ref_value = pert.ref_value
-    signal = pert.signal
-    if isa(ld, PSY.PowerLoad)
-        return (integrator) -> begin
-            base_power_conversion = PSY.get_base_power(ld) / sys_base_power
-            P_old = PSY.get_active_power(ld)
-            Q_old = PSY.get_reactive_power(ld)
-            P_change = 0.0
-            Q_change = 0.0
-            if signal ∈ [:P_ref, :P_ref_power]
-                P_change = (ref_value - P_old) * base_power_conversion
-            elseif signal ∈ [:Q_ref, :Q_ref_power]
-                Q_change = (ref_value - Q_old) * base_power_conversion
-            else
-                error(
-                    "Signal is not accepted for Constant PowerLoad. Please specify the correct signal type.",
-                )
-            end
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            P_power = get_P_power(wrapped_zip)
-            Q_power = get_Q_power(wrapped_zip)
-            set_P_power!(wrapped_zip, P_power + P_change)
-            set_Q_power!(wrapped_zip, Q_power + Q_change)
-            @debug "Changing load at bus $(PSY.get_name(wrapped_zip)) $(pert.signal) to $(pert.ref_value)"
-            return
-        end
-    elseif isa(ld, PSY.StandardLoad)
-        return (integrator) -> begin
-            base_power_conversion = PSY.get_base_power(ld) / sys_base_power
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            # List all cases for StandardLoad changes
-            if signal ∈ [:P_ref, :P_ref_impedance]
-                P_old = PSY.get_impedance_active_power(ld)
-                P_change = (ref_value - P_old) * base_power_conversion
-                P_impedance = get_P_impedance(wrapped_zip)
-                set_P_impedance!(wrapped_zip, P_impedance + P_change)
-            elseif signal ∈ [:Q_ref, :Q_ref_impedance]
-                Q_old = PSY.get_impedance_reactive_power(ld)
-                Q_change = (ref_value - Q_old) * base_power_conversion
-                Q_impedance = get_Q_impedance(wrapped_zip)
-                set_Q_impedance!(wrapped_zip, Q_impedance + Q_change)
-            elseif signal == :P_ref_power
-                P_old = PSY.get_constant_active_power(ld)
-                P_change = (ref_value - P_old) * base_power_conversion
-                P_power = get_P_power(wrapped_zip)
-                set_P_power!(wrapped_zip, P_power + P_change)
-            elseif signal == :Q_ref_power
-                Q_old = PSY.get_constant_reactive_power(ld)
-                Q_change = (ref_value - Q_old) * base_power_conversion
-                Q_power = get_Q_power(wrapped_zip)
-                set_Q_power!(wrapped_zip, Q_power + Q_change)
-            elseif signal == :P_ref_current
-                P_old = PSY.get_current_active_power(ld)
-                P_change = (ref_value - P_old) * base_power_conversion
-                P_current = get_P_current(wrapped_zip)
-                set_P_current!(wrapped_zip, P_current + P_change)
-            elseif signal == :Q_ref_current
-                Q_old = PSY.get_current_reactive_power(ld)
-                Q_change = (ref_value - Q_old) * base_power_conversion
-                Q_current = get_Q_current(wrapped_zip)
-                set_Q_current!(wrapped_zip, Q_current + Q_change)
-            else
-                error("It should never be here. Should have failed in the constructor.")
-            end
-        end
-    elseif isa(ld, PSY.ExponentialLoad)
-        return (integrator) -> begin
-            base_power_conversion = PSY.get_base_power(ld) / sys_base_power
-            P_old = PSY.get_active_power(ld)
-            Q_old = PSY.get_reactive_power(ld)
-            P_change = 0.0
-            Q_change = 0.0
-            if signal ∈ [:P_ref, :P_ref_power]
-                P_change = (ref_value - P_old) * base_power_conversion
-            elseif signal ∈ [:Q_ref, :Q_ref_power]
-                Q_change = (ref_value - Q_old) * base_power_conversion
-            else
-                error(
-                    "Signal $(signal) is not accepted for ExponentialLoad. Use :P_ref/:P_ref_power or :Q_ref/:Q_ref_power.",
-                )
-            end
-            ld_name = PSY.get_name(ld)
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            exp_names = get_exp_names(wrapped_zip)
-            exp_vects = get_exp_params(wrapped_zip)
-            tuple_ix = exp_names[ld_name]
-            exp_params = exp_vects[tuple_ix]
-            exp_params.P_exp += P_change
-            exp_params.Q_exp += Q_change
-            @debug "Changing exponential load $(ld_name) at wrapper $(PSY.get_name(wrapped_zip)) $(signal) to $(ref_value)"
-            return
-        end
-    else
+    term = get(_load_signals(ld), pert.signal, nothing)
+    if isnothing(term)
         error(
-            "The load type of load $(PSY.get_name(ld)) is not supported for a LoadChange perturbation",
+            "Signal $(pert.signal) is not accepted for $(typeof(ld)) $(PSY.get_name(ld)). Use one of $(keys(_load_signals(ld))).",
         )
     end
-    return
+    base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(sys)
+    return (integrator) -> begin
+        wrapper = get_static_loads(integrator.p)[wrapped_device_ix]
+        @debug "Changing load $(PSY.get_name(ld)) $(pert.signal) to $(pert.ref_value)"
+        _set_load_term!(
+            integrator.p,
+            wrapper,
+            ld,
+            term,
+            pert.ref_value,
+            base_power_conversion,
+        )
+        return
+    end
 end
 
 """
@@ -775,72 +758,44 @@ mutable struct LoadTrip <: Perturbation
     device::PSY.ElectricLoad
 end
 
+function _trip_load!(
+    inputs::SimulationInputs,
+    wrapper::StaticLoadWrapper,
+    ld::PSY.ElectricLoad,
+    base_power_conversion::Float64,
+)
+    for term in keys(_load_terms(ld))
+        _set_load_term!(inputs, wrapper, ld, term, 0.0, base_power_conversion)
+    end
+    return
+end
+
+function _trip_load!(
+    ::SimulationInputs,
+    wrapper::StaticLoadWrapper,
+    ld::PSY.ExponentialLoad,
+    ::Float64,
+)
+    exp_names = get_exp_names(wrapper)
+    deleteat!(get_exp_params(wrapper), pop!(exp_names, PSY.get_name(ld)))
+    return
+end
+
 function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadTrip)
-    sys_base_power = PSY.get_base_power(sys)
     wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
     ld = pert.device
     if !PSY.get_available(ld)
         @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
         return
     end
-    if isa(ld, PSY.PowerLoad)
-        base_power_conversion = PSY.get_base_power(ld) / sys_base_power
-        P_trip = PSY.get_active_power(ld) * base_power_conversion
-        Q_trip = PSY.get_reactive_power(ld) * base_power_conversion
-        return (integrator) -> begin
-            PSY.set_available!(ld, false)
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            P_power = get_P_power(wrapped_zip)
-            Q_power = get_Q_power(wrapped_zip)
-            set_P_power!(wrapped_zip, P_power - P_trip)
-            set_Q_power!(wrapped_zip, Q_power - Q_trip)
-            @debug "Removing load power values from ZIP load at $(PSY.get_name(wrapped_zip))"
-            return
-        end
-    elseif isa(ld, PSY.StandardLoad)
-        base_power_conversion = PSY.get_base_power(ld) / sys_base_power
-        P_power_trip = PSY.get_constant_active_power(ld) * base_power_conversion
-        Q_power_trip = PSY.get_constant_reactive_power(ld) * base_power_conversion
-        P_current_trip = PSY.get_current_active_power(ld) * base_power_conversion
-        Q_current_trip = PSY.get_current_reactive_power(ld) * base_power_conversion
-        P_impedance_trip = PSY.get_impedance_active_power(ld) * base_power_conversion
-        Q_impedance_trip = PSY.get_impedance_reactive_power(ld) * base_power_conversion
-        return (integrator) -> begin
-            PSY.set_available!(ld, false)
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            # Update Constant Power
-            P_power = get_P_power(wrapped_zip)
-            Q_power = get_Q_power(wrapped_zip)
-            set_P_power!(wrapped_zip, P_power - P_power_trip)
-            set_Q_power!(wrapped_zip, Q_power - Q_power_trip)
-            # Update Constant Current
-            P_current = get_P_current(wrapped_zip)
-            Q_current = get_Q_current(wrapped_zip)
-            set_P_current!(wrapped_zip, P_current - P_current_trip)
-            set_Q_current!(wrapped_zip, Q_current - Q_current_trip)
-            # Update Constant Impedance
-            P_impedance = get_P_impedance(wrapped_zip)
-            Q_impedance = get_Q_impedance(wrapped_zip)
-            set_P_impedance!(wrapped_zip, P_impedance - P_impedance_trip)
-            set_Q_impedance!(wrapped_zip, Q_impedance - Q_impedance_trip)
-            @debug "Removing load power values from ZIP load at $(PSY.get_name(wrapped_zip))"
-            return
-        end
-    elseif isa(ld, PSY.ExponentialLoad)
-        return (integrator) -> begin
-            PSY.set_available!(ld, false)
-            ld_name = PSY.get_name(ld)
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            exp_names = get_exp_names(wrapped_zip)
-            exp_params = get_exp_params(wrapped_zip)
-            tuple_ix = exp_names[ld_name]
-            deleteat!(exp_params, tuple_ix)
-            delete!(exp_names, ld_name)
-            @debug "Removing exponential load entry $(ld_name) at wrapper $(PSY.get_name(wrapped_zip))"
-            return
-        end
+    base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(sys)
+    return (integrator) -> begin
+        PSY.set_available!(ld, false)
+        wrapper = get_static_loads(integrator.p)[wrapped_device_ix]
+        @debug "Removing load $(PSY.get_name(ld))"
+        _trip_load!(integrator.p, wrapper, ld, base_power_conversion)
+        return
     end
-    return
 end
 
 function _find_zip_load_ix(

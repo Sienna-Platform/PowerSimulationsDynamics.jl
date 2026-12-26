@@ -1179,3 +1179,41 @@ end
     end
     @test maximum(abs, voltages[1] - voltages[2]) < 1e-6
 end
+
+@testset "Repeated changes of a $load_type" for load_type in (PowerLoad, ExponentialLoad)
+    # A second load makes the last change of the reference
+    function get_voltage(make_perturbations)
+        sys = build_equation_case(machine_oneDoneQ())
+        load = add_load_at_103!(sys, "load", 0.3, 0.1; load_type)
+        other = add_load_at_103!(sys, "other", 0.2, 0.1; load_type)
+        sim = run_load_case(
+            sys,
+            LoadChange(0.1, load, :P_ref_power, 0.5),
+            make_perturbations(load, other)...,
+        )
+        return get_voltage_magnitude_series(read_results(sim), 103)[2]
+    end
+    change = get_voltage((load, _) -> (LoadChange(0.2, load, :P_ref_power, 0.4),))
+    expected = get_voltage((_, other) -> (LoadChange(0.2, other, :P_ref_power, 0.1),))
+    @test maximum(abs, change - expected) < 1e-6
+    trip = get_voltage((load, _) -> (LoadTrip(0.2, load),))
+    expected = get_voltage() do _, other
+        return (
+            LoadChange(0.2, other, :P_ref_power, -0.3),
+            LoadChange(0.2, other, :Q_ref_power, 0.0),
+        )
+    end
+    @test maximum(abs, trip - expected) < 1e-6
+end
+
+@testset "Repeated changes of a StandardLoad" begin
+    sys = build_equation_case()
+    load = only(get_components(StandardLoad, sys))
+    sim = run_load_case(
+        sys,
+        LoadChange(0.1, load, :P_ref_impedance, 1.5),
+        LoadChange(0.2, load, :P_ref_impedance, 1.4),
+    )
+    wrapper = only(PSID.get_static_loads(PSID.get_simulation_inputs(sim)))
+    @test PSID.get_P_impedance(wrapper) ≈ 1.4
+end
