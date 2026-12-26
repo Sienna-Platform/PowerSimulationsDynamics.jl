@@ -2958,3 +2958,47 @@ end
     Q_ref = PSID.get_Q_ref(PSID.get_dynamic_wrapper(inputs, name))
     @test Q_ref * dynamic / 100.0 ≈ 0.2 atol = 1e-12
 end
+
+# The system of `sim` with a SynchronousCondenser in place of the unit at 102
+function replace_with_condenser(sim, base_power)
+    sys = deepcopy(sim.sys)
+    unit = get_component(ThermalStandard, sys, "generator-102-1")
+    model = get_dynamic_injector(unit)
+    remove_component!(sys, model)
+    remove_component!(sys, unit)
+    condenser = SynchronousCondenser(nothing)
+    set_name!(condenser, get_name(unit))
+    set_available!(condenser, true)
+    set_bus!(condenser, get_bus(unit))
+    add_component!(sys, condenser)
+    add_component!(sys, model, condenser)
+    # The model keeps its 100 MVA.
+    PSY.set_units_base_system!(sys, "DEVICE_BASE")
+    PSY.set_base_power!(condenser, base_power)
+    PSY.set_reactive_power!(condenser, get_reactive_power(unit) * 100.0 / base_power)
+    return sys
+end
+
+@testset "SynchronousCondenser of $base_power MVA without initialization" for base_power in
+                                                                              (100.0, 50.0)
+    sys = build_equation_case()
+    unit = get_component(ThermalStandard, sys, "generator-102-1")
+    set_active_power_limits!(unit, (min = 0.0, max = 5.0))
+    set_active_power!(unit, 0.0)
+    start = run_equation_case(sys)
+    Q = get_reactivepower_series(read_results(start), "generator-102-1")[2][1]
+    sim = Simulation(
+        MassMatrixModel,
+        replace_with_condenser(start, base_power),
+        mktempdir(),
+        (0.0, 1.0);
+        initialize_simulation = false,
+        initial_conditions = copy(PSID.get_initial_conditions(start)),
+    )
+    @test sim.status == PSID.BUILT
+    @test PSID.get_Q_ref(PSID.get_dynamic_wrapper(sim, "generator-102-1")) ≈ Q atol = 1e-6
+    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = 0.01) ==
+          PSID.SIMULATION_FINALIZED
+    voltages = [get_voltage_magnitude_series(read_results(s), 102)[2] for s in (start, sim)]
+    @test voltages[1] ≈ voltages[2] atol = 1e-6
+end

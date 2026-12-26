@@ -137,7 +137,9 @@ function DynamicWrapper(
     if isa(device, PSY.StandardLoad)
         reactive_power = get_total_q(device)
     else
-        _, reactive_power = get_start_power(device, dynamic_device)
+        # A SynchronousCondenser has no active power, so `get_start_power` does not work here.
+        base_conversion = PSY.get_base_power(device) / PSY.get_base_power(dynamic_device)
+        reactive_power = PSY.get_reactive_power(device) * base_conversion
     end
 
     return DynamicWrapper(
