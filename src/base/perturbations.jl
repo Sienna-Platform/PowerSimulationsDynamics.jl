@@ -803,6 +803,13 @@ function _find_zip_load_ix(
     inputs::SimulationInputs,
     device::U,
 ) where {U <: Union{PSY.PowerLoad, PSY.StandardLoad, PSY.ExponentialLoad}}
+    if !isnothing(PSY.get_dynamic_injector(device))
+        throw(
+            IS.ConflictingInputsError(
+                "$(typeof(device)) $(PSY.get_name(device)) has a dynamic model, so a LoadChange or a LoadTrip cannot change it. Use a GeneratorTrip of its dynamic model to disconnect it.",
+            ),
+        )
+    end
     wrapped_devices = get_static_loads(inputs)
     bus_affected = PSY.get_bus(device)
     wrapped_device_ixs =

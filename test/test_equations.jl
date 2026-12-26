@@ -1261,3 +1261,17 @@ end
     end
     @test maximum(abs, voltages[1] - voltages[2]) < 1e-9
 end
+
+@testset "$perturbation of a load with a dynamic model" for perturbation in
+                                                            (:LoadTrip, :LoadChange)
+    sys = build_equation_case()
+    load = add_load_at_103!(sys, "motor", 0.2, 0.1)
+    add_component!(sys, Ind_Motor(load), load)
+    change = if perturbation == :LoadTrip
+        LoadTrip(0.1, load)
+    else
+        LoadChange(0.1, load, :P_ref_power, 0.4)
+    end
+    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    @test_throws "motor has a dynamic model" PSID.get_affect(inputs, sys, change)
+end
