@@ -1283,31 +1283,6 @@ end
     @test sim.status == PSID.BUILD_FAILED
 end
 
-@testset "NetworkSwitch with dynamic lines: $lines" for lines in ("all", "one")
-    name = "BUS 1-BUS 3-i_1"
-    sys = build_equation_case()
-    if lines == "one"
-        add_component!(sys, DynamicBranch(get_component(Line, sys, name)))
-    end
-    # The network does not change, so nothing moves
-    switch = NetworkSwitch(
-        0.1,
-        PNM.Ybus(build_equation_case(); include_constant_impedance_loads = false),
-    )
-    sim = Simulation(
-        MassMatrixModel,
-        sys,
-        mktempdir(),
-        (0.0, 1.0),
-        switch;
-        all_lines_dynamic = lines == "all",
-    )
-    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
-          PSID.SIMULATION_FINALIZED
-    voltage = get_voltage_magnitude_series(read_results(sim), 103)[2]
-    @test maximum(abs, voltage .- voltage[1]) < 1e-5
-end
-
 @testset "NetworkSwitch with a Ybus that has the constant impedance loads" begin
     sys = build_equation_case()
     inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
@@ -2503,4 +2478,67 @@ end
     _, P = get_activepower_series(results, "unit"; dt = collect(times))
     @test maximum(abs, P - x[7, :] .* V.(times)) < 2e-3
     @test abs(P[end] - P0) > 0.05
+end
+
+# The case with a second circuit of the line 1-3, and with one of the two circuits dynamic
+function build_double_circuit(; dynamic)
+    sys = build_equation_case()
+    line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
+    circuit = Line(;
+        name = "circuit",
+        available = true,
+        active_power_flow = 0.0,
+        reactive_power_flow = 0.0,
+        arc = get_arc(line),
+        r = get_r(line),
+        x = get_x(line),
+        b = get_b(line),
+        rating = 1.0,
+        angle_limits = (min = -1.0, max = 1.0),
+    )
+    add_component!(sys, circuit)
+    dynamic && add_component!(sys, DynamicBranch(circuit))
+    return sys
+end
+
+function switch_ybus(sys, removed...)
+    sys = deepcopy(sys)
+    foreach(name -> remove_component!(sys, get_component(Line, sys, name)), removed)
+    line = get_component(Line, sys, LINE_23)
+    set_x!(line, 3 * get_x(line))
+    return PNM.Ybus(sys; include_constant_impedance_loads = false)
+end
+
+@testset "NetworkSwitch with a dynamic circuit parallel to a static one" begin
+    static_sys = build_double_circuit(; dynamic = false)
+    dynamic_sys = build_double_circuit(; dynamic = true)
+    cases = (
+        (static_sys, switch_ybus(static_sys)),
+        (dynamic_sys, switch_ybus(static_sys, "circuit")),
+    )
+    voltages = map(cases) do (sys, ybus)
+        sim = Simulation(
+            MassMatrixModel,
+            sys,
+            mktempdir(),
+            (0.0, 20.0),
+            NetworkSwitch(0.1, ybus),
+        )
+        @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
+              PSID.SIMULATION_FINALIZED
+        get_voltage_magnitude_series(read_results(sim), 103)[2]
+    end
+    @test abs(voltages[1][end] - voltages[1][1]) > 1e-3
+    @test voltages[1][end] ≈ voltages[2][end] atol = 1e-4
+end
+
+@testset "Warning for a NetworkSwitch with a dynamic line in its Ybus" begin
+    static_sys = build_double_circuit(; dynamic = false)
+    sys = build_double_circuit(; dynamic = true)
+    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    affect(ybus) = PSID.get_affect(inputs, sys, NetworkSwitch(0.1, ybus))
+    ybus = switch_ybus(static_sys)
+    @test_logs (:warn, r"circuit.*twice") match_mode = :any affect(ybus)
+    @test_logs (:warn, r"circuit.*twice") match_mode = :any affect(ybus.data)
+    @test_logs min_level = Logging.Warn affect(switch_ybus(static_sys, "circuit"))
 end

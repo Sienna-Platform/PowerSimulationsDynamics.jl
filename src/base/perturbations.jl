@@ -384,51 +384,54 @@ The new Ybus replaces all earlier changes. A later [`BranchTrip`](@ref) or [`Bra
 # Arguments:
 
 - `time::Float64` : Defines when the Network Switch will happen. This time should be inside the time span considered in the Simulation
-- `ybus` : Complex admittance matrix, as a `PowerNetworkMatrices.Ybus` of the complete network with `include_constant_impedance_loads = false`, or as a `SparseMatrixCSC{Complex{Float32}, Int}` without the dynamic branches
+- `ybus` : Complex admittance matrix, as a `PowerNetworkMatrices.Ybus` or a `SparseMatrixCSC{Complex{Float32}, Int}`. It must not have the dynamic branches and the constant impedance loads (`include_constant_impedance_loads = false`), because the simulation has its own model of them. A warning tells if it has them, but not for a branch if the switch also changes a static branch between the same buses
 """
 mutable struct NetworkSwitch <: Perturbation
     time::Float64
     ybus_rectangular::SparseArrays.SparseMatrixCSC{Float32, Int}
-    # A `PNM.Ybus` has the dynamic branches too, and a plain matrix only the static elements
-    has_dynamic_branches::Bool
     function NetworkSwitch(
         time::Float64,
         ybus::SparseArrays.SparseMatrixCSC{Complex{Float32}, Int},
-        has_dynamic_branches = false,
     )
         n_bus = size(ybus)[1]
         sub_nets = PNM.find_subnetworks(ybus, collect(1:n_bus))
         length(sub_nets) > 1 && throw(IS.DataFormatError("Network not connected"))
         # TODO: Improve performance here
         ybus_rect = transform_ybus_to_rectangular(ybus)
-        new(time, ybus_rect, has_dynamic_branches)
+        new(time, ybus_rect)
     end
 end
 
 function NetworkSwitch(time::Float64, ybus::PNM.Ybus)
-    return NetworkSwitch(time, ybus.data, true)
+    return NetworkSwitch(time, ybus.data)
 end
 
-# Ybus of the static elements, as the one of the simulation
-function _get_static_ybus(pert::NetworkSwitch, inputs::SimulationInputs)
-    ybus = copy(pert.ybus_rectangular)
-    pert.has_dynamic_branches || return ybus
-    for wrapper in get_dynamic_branches(inputs)
-        from, to = get_bus_ix_from(wrapper), get_bus_ix_to(wrapper)
-        if iszero(ybus[from, to]) && iszero(ybus[from, to + get_bus_count(inputs)])
-            @warn "The Ybus of a NetworkSwitch does not have the dynamic branch $(PSY.get_name(wrapper)). The simulation keeps this branch."
-            continue
-        end
-        ybus_update!(ybus, get_branch(wrapper).branch, get_lookup(inputs), -1.0)
+# The simulation has its own model of the dynamic branches. If the new Ybus has them too, its change
+# between their buses is their admittance.
+function _warn_double_branches(change, inputs::SimulationInputs)
+    n_buses = get_bus_count(inputs)
+    branches = get_dynamic_branches(inputs)
+    ybus = zero(change)
+    for wrapper in branches
+        ybus_update!(ybus, get_branch(wrapper).branch, get_lookup(inputs), 1.0)
     end
-    return ybus
+    names = String[]
+    for wrapper in branches
+        from, to = get_bus_ix_from(wrapper), get_bus_ix_to(wrapper)
+        entries = [to, to + n_buses]
+        if isapprox(change[from, entries], ybus[from, entries]; rtol = 1e-3)
+            push!(names, PSY.get_name(wrapper))
+        end
+    end
+    isempty(names) && return
+    @warn "The Ybus of a NetworkSwitch has the dynamic branches $(join(names, ", ")), so they act twice after the switch. Build the Ybus from a System without them."
+    return
 end
 
 # The simulation has its own model of the loads, so they are twice in the network when the new Ybus
 # has them. Then its change at the bus is the admittance of the load.
-function _warn_double_loads(ybus, inputs::SimulationInputs, sys::PSY.System)
+function _warn_double_loads(change, inputs::SimulationInputs, sys::PSY.System)
     n_buses = get_bus_count(inputs)
-    change = ybus - get_ybus(inputs)
     for load in PSY.get_available_components(PSY.StandardLoad, sys)
         P, Q = PSY.get_impedance_active_power(load), PSY.get_impedance_reactive_power(load)
         ix = get_lookup(inputs)[PSY.get_number(PSY.get_bus(load))]
@@ -444,11 +447,12 @@ function _warn_double_loads(ybus, inputs::SimulationInputs, sys::PSY.System)
 end
 
 function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::NetworkSwitch)
-    ybus = _get_static_ybus(pert, inputs)
-    _warn_double_loads(ybus, inputs, sys)
+    change = pert.ybus_rectangular - get_ybus(inputs)
+    _warn_double_branches(change, inputs)
+    _warn_double_loads(change, inputs, sys)
     return (integrator) -> begin
         # TODO: This code can be more performant using SparseMatrix methods
-        for (i, v) in enumerate(ybus)
+        for (i, v) in enumerate(pert.ybus_rectangular)
             @debug "Changing Ybus network"
             integrator.p.ybus_rectangular[i] = v
         end
