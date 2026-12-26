@@ -1594,6 +1594,8 @@ end
         ReferenceBus(),
     )
     set_active_power_flow!(line, 0.0)
+    # The Ybus gives a warning when it changes the units.
+    set_units_base_system!(sys, "SYSTEM_BASE")
     @test_logs min_level = Logging.Warn PSID.SimulationInputs(
         MassMatrixModel,
         sys,
