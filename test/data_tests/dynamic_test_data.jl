@@ -395,7 +395,7 @@ current_mode_inner() = CurrentModeControl(;
 ####### Generic Renewable Models ########
 #########################################
 
-function outer_control_TypeAB()
+function outer_control_TypeAB(; V_Flag = 0)
     function active_ab()
         return ActiveRenewableControllerAB(;
             bus_control = 0,
@@ -426,7 +426,7 @@ function outer_control_TypeAB()
             VC_Flag = 0,
             Ref_Flag = 0,
             PF_Flag = 0,
-            V_Flag = 0,
+            V_Flag = V_Flag,
             T_fltr = 0.02,
             K_p = 18.0,
             K_i = 50.0,
@@ -503,8 +503,8 @@ function outer_control_TypeAB_FreqFlag()
     return OuterControl(active_ab_fflag(), reactive_ab())
 end
 
-inner_ctrl_typeB() = RECurrentControlB(;
-    Q_Flag = 0,
+inner_ctrl_typeB(; Q_Flag = 0) = RECurrentControlB(;
+    Q_Flag = Q_Flag,
     PQ_Flag = 0,
     Vdip_lim = (-99.0, 99.0),
     T_rv = 0.02,

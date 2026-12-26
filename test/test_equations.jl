@@ -2014,9 +2014,9 @@ end
 end
 
 # A renewable plant that controls the voltage at bus 102
-function build_plant_case(converter, plant_filter; parameters...)
+function build_plant_case(converter, plant_filter; V_Flag = 0, parameters...)
     sys = build_equation_case()
-    outer = outer_control_TypeAB()
+    outer = outer_control_TypeAB(; V_Flag)
     control = outer.reactive_power_control
     PSY.set_Ref_Flag!(control, 1)
     PSY.set_dbd_pnts!(control, (0.0, 0.0))
@@ -2028,7 +2028,7 @@ function build_plant_case(converter, plant_filter; parameters...)
         "generator-102-1";
         converter = converter,
         outer_control = outer,
-        inner_control = inner_ctrl_typeB(),
+        inner_control = inner_ctrl_typeB(; Q_Flag = V_Flag),
         filter = plant_filter,
     )
     return sys
@@ -2686,4 +2686,32 @@ end
             @test PSY.get_hysteresis_binary_logic(switch) == present
         end
     end
+end
+
+# With the dead band, a start away from the power flow can also be at rest.
+@testset "Start of a renewable plant with a lead, Ref_Flag = $Ref_Flag, V_Flag = $V_Flag" for (
+    Ref_Flag,
+    V_Flag,
+) in (
+    (0, 0),
+    (0, 1),
+    (1, 0),
+    (1, 1),
+)
+    T_ft, T_fv = 0.04, 0.05
+    sys = build_plant_case(
+        converter_regca(),
+        filt_current();
+        V_Flag,
+        Ref_Flag,
+        T_ft,
+        T_fv,
+        dbd_pnts = (-0.01, 0.01),
+    )
+    sim = run_equation_case(sys)
+    test_power_flow_voltages(sim, sys)
+    results = read_results(sim)
+    q_LL = get_state_series(results, ("generator-102-1", :q_LL))[2]
+    Q = get_reactivepower_series(results, "generator-102-1")[2]
+    @test q_LL ≈ Q * (1 - T_ft / T_fv) atol = 1e-6
 end

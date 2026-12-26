@@ -388,6 +388,9 @@ function initialize_outer!(
     Ref_Flag = PSY.get_Ref_Flag(reactive_power_control)
     PF_Flag = PSY.get_PF_Flag(reactive_power_control)
     V_Flag = PSY.get_V_Flag(reactive_power_control)
+    # The lead gives the rest of the output
+    lag_share =
+        1.0 - PSY.get_T_ft(reactive_power_control) / PSY.get_T_fv(reactive_power_control)
     # Update references
     if Ref_Flag == 0 && PF_Flag == 0 && V_Flag == 1
         #Get Reactive Controller Parameters
@@ -396,7 +399,7 @@ function initialize_outer!(
         #Update states
         internal_states[state_ct] = q_elec_out
         internal_states[state_ct + 1] = q_elec_out / K_i
-        internal_states[state_ct + 2] = q_elec_out
+        internal_states[state_ct + 2] = q_elec_out * lag_share
         internal_states[state_ct + 3] = V_t / K_qi
         state_ct += 4
         #Update Inner Vars
@@ -407,7 +410,7 @@ function initialize_outer!(
         #Update states
         internal_states[state_ct] = q_ref
         internal_states[state_ct + 1] = q_ref / K_i
-        internal_states[state_ct + 2] = q_ref
+        internal_states[state_ct + 2] = q_ref * lag_share
         state_ct += 3
         #Update Inner Vars
         inner_vars[V_oc_var] = q_ref - V_t
@@ -418,7 +421,7 @@ function initialize_outer!(
         #Update states
         internal_states[state_ct] = V_ref #Vc_flt
         internal_states[state_ct + 1] = q_elec_out / K_i
-        internal_states[state_ct + 2] = q_elec_out
+        internal_states[state_ct + 2] = q_elec_out * lag_share
         internal_states[state_ct + 3] = V_t / K_qi
         #Update Inner Vars
         inner_vars[V_oc_var] = 0.0
@@ -430,7 +433,7 @@ function initialize_outer!(
         #Update states
         internal_states[state_ct] = V_ref #Vc_flt
         internal_states[state_ct + 1] = q_elec_out / K_i
-        internal_states[state_ct + 2] = q_elec_out
+        internal_states[state_ct + 2] = q_elec_out * lag_share
         #Update Inner Vars
         inner_vars[V_oc_var] = 0.0
         inner_vars[Iq_oc_var] = q_elec_out / max(V_t, 0.01)
