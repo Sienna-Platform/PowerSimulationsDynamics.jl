@@ -2614,7 +2614,8 @@ end
     sys = build_equation_case(machine_genrou(); avr = avr_type1())
     result =
         small_signal_analysis(Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0)))
-    is_swing(λ) = 2π < imag(λ) < 6π
+    # The two modes of the exciters are below 8 rad/s.
+    is_swing(λ) = 10.0 < imag(λ) < 6π
     λ = only(filter(is_swing, result.eigenvalues))
     for machine in ("generator-101-1", "generator-102-1")
         @test result.damping[machine][:ω] ≈ -real(λ) / abs(λ)
