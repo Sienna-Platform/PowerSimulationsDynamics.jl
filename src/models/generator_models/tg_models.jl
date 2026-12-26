@@ -568,6 +568,7 @@ function mdl_tg_ode!(
 
     #Obtain references
     P_ref = get_P_ref(device)
+    ω_ref = get_ω_ref(device)
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(device, PSY.WPIDHY)
@@ -614,7 +615,7 @@ function mdl_tg_ode!(
     x_in = τ_e - P_ref
     #Compute block derivatives
     _, dxg1_dt = low_pass_mass_matrix(x_in, x_g1, reg, T_reg)
-    pid_input = x_g1 - (ω[1] - ω_sys)
+    pid_input = x_g1 - (ω[1] - ω_ref)
     pi_out, dxg2_dt = pi_block(pid_input, x_g2, Kp_prime, Ki_prime)
     pd_out, dxg4_dt = high_pass(pid_input, x_g4, Kd_prime, Ta)
     pid_out = pi_out + pd_out
@@ -635,7 +636,7 @@ function mdl_tg_ode!(
     Power_sat = clamp(ll_out, P_min, P_max)
 
     #Compute output torque
-    P_m = Power_sat - (D * (ω[1] - ω_sys))
+    P_m = Power_sat - (D * (ω[1] - ω_ref))
 
     #Compute 1 State TG ODE:
     output_ode[local_ix[1]] = dxg1_dt
@@ -664,6 +665,7 @@ function mdl_tg_ode!(
 
     #Obtain references
     P_ref = get_P_ref(device)
+    ω_ref = get_ω_ref(device)
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(device, PSY.PIDGOV)
@@ -712,7 +714,7 @@ function mdl_tg_ode!(
 
     #Compute block derivatives
     _, dxg1_dt = low_pass_mass_matrix(x_in, x_g1, Rperm, T_reg)
-    pid_input = x_g1 - (ω[1] - ω_sys)
+    pid_input = x_g1 - (ω[1] - ω_ref)
     pi_out, dxg2_dt = pi_block(pid_input, x_g2, Kp, Ki)
     _, dxg3_dt = low_pass_mass_matrix(pi_out, x_g3, 1.0, Ta)
     pd_out, dxg4_dt = high_pass_mass_matrix(pid_input, x_g4, Kd, Ta)
@@ -732,7 +734,7 @@ function mdl_tg_ode!(
     ll_out, dxg7_dt = lead_lag(power_at_gate, x_g7, 1.0, -Tz, Tz / 2.0)
 
     #Compute output torque
-    P_m = ll_out - D_turb * (ω[1] - ω_sys)
+    P_m = ll_out - D_turb * (ω[1] - ω_ref)
 
     #Compute 1 State TG ODE:
     output_ode[local_ix[1]] = dxg1_dt

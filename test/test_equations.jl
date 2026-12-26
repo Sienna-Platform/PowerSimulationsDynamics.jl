@@ -1705,3 +1705,92 @@ end
     P = get_activepower_branch_flow(results, name, :from)[2]
     @test P ≈ real.(V .* conj.(I)) atol = 1e-6
 end
+
+psse_unit(dyr; raw = "ThreeBusMulti.raw", name = "generator-102-1") =
+    get_component(
+        DynamicGenerator,
+        System(
+            joinpath(TEST_FILES_DIR, "benchmarks/psse", dirname(dyr), raw),
+            joinpath(TEST_FILES_DIR, "benchmarks/psse", dyr),
+        ),
+        name,
+    )
+
+# Give the machine `name` other parts, for example `prime_mover`
+function replace_parts!(sys, name; parts...)
+    generator = get_component(ThermalStandard, sys, name)
+    old = get_dynamic_injector(generator)
+    remove_component!(sys, old)
+    machine = DynamicGenerator(;
+        name = name,
+        ω_ref = 1.0,
+        machine = PSY.get_machine(old),
+        shaft = PSY.get_shaft(old),
+        avr = PSY.get_avr(old),
+        prime_mover = PSY.get_prime_mover(old),
+        pss = PSY.get_pss(old),
+        parts...,
+    )
+    add_component!(sys, machine, generator)
+    return machine
+end
+
+# Inner variable `var` of a unit that the model has at the end of the run
+function get_model_value(sim, name, var)
+    inputs = PSID.get_simulation_inputs(sim)
+    unit = PSID.get_dynamic_wrapper(inputs, name)
+    solution = PSID.get_solution(read_results(sim))
+    x = solution.u[end]
+    states = x[PSID.get_ix_range(unit)]
+    bus = PSID.get_bus_ix(unit)
+    frame = PSID.get_global_vars_update_pointers(inputs)[1]
+    inner_vars = zeros(PSID.INV_INNER_VARS_SIZE)
+    # A part can use the value of another part from the evaluation before
+    for _ in 1:3
+        PSID.device!(
+            states,
+            similar(states),
+            x[bus],
+            x[bus + PSID.get_bus_count(inputs)],
+            [0.0],
+            [0.0],
+            [frame == 0 ? 1.0 : x[frame]],
+            inner_vars,
+            unit,
+            nothing,
+            solution.t[end],
+        )
+    end
+    return inner_vars[var]
+end
+
+const GOVERNOR_FILES = (
+    "PIDGOV/ThreeBus_PIDGOV_PowerFlag.dyr",
+    "PIDGOV/ThreeBus_PIDGOV_GateFlag.dyr",
+    "WPIDHY/ThreeBus_WPIDHY.dyr",
+)
+
+@testset "Speed reference of $(basename(file)) at the reference machine" for file in
+                                                                             GOVERNOR_FILES
+    sys = build_equation_case(machine_genrou())
+    # The machine at the reference bus starts inside the limits of its gate
+    set_active_power!(get_component(ThermalStandard, sys, "generator-102-1"), 1.4)
+    governor = PSY.get_prime_mover(psse_unit(file))
+    replace_parts!(sys, "generator-101-1"; prime_mover = governor)
+    load = only(get_components(StandardLoad, sys))
+    P = 0.9 * get_impedance_active_power(load)
+    speeds = map((ReferenceBus(), ConstantFrequency())) do frequency_reference
+        sim = Simulation(
+            MassMatrixModel,
+            sys,
+            mktempdir(),
+            (0.0, 5.0),
+            LoadChange(0.1, load, :P_ref_impedance, P);
+            frequency_reference,
+        )
+        @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = 0.01) ==
+              PSID.SIMULATION_FINALIZED
+        return get_state_series(read_results(sim), ("generator-101-1", :ω))[2]
+    end
+    @test maximum(abs, speeds[1] - speeds[2]) < 1e-5
+end
