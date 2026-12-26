@@ -2126,3 +2126,16 @@ end
         @test maximum(abs, values[1] - values[2]) < 1e-5
     end
 end
+
+@testset "The warning of an ST6B gives its current limit" begin
+    avr = psse_avr("ST6B/ThreeBus_ST6B.dyr")
+    set_start_limit!(avr)
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    replace_parts!(sys, "generator-102-1"; avr = avr)
+    folder = mktempdir()
+    sim = Simulation(MassMatrixModel, sys, folder, (0.0, 1.0))
+    @test sim.status == PSID.BUILT
+    limit = PSY.get_I_lr(get_test_avr(sim.sys))
+    text = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
+    @test occursin("I_LR parameter was updated from 1.0 to $limit ", text)
+end

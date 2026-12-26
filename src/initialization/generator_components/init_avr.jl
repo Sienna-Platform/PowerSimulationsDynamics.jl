@@ -639,7 +639,7 @@ function initialize_avr!(
     PSY.set_V_ref!(avr, Vref0)
     set_V_ref(dynamic_device, Vref0)
     @warn(
-        "I_LR parameter was updated from $(I_lr) to $(Ifd0) of $(PSY.get_name(dynamic_device)) to have zero current field error."
+        "I_LR parameter was updated from $(I_lr) to $(Ifd0 * 10.0) of $(PSY.get_name(dynamic_device)) to have zero current field error."
     )
     PSY.set_I_lr!(avr, Ifd0 * 10.0)
 
