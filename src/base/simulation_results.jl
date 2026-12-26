@@ -315,9 +315,26 @@ function post_proc_mechanical_torque_series(
     return ts, _set_zero_after_trip!(τm, res, name, ts)
 end
 
+# Series admittance of a branch after an event, over the one of its data
+_admittance_factor(::BranchTrip) = 0.0
+_admittance_factor(pert::BranchImpedanceChange) = 1.0 / pert.multiplier
+
+_is_branch_change(::Perturbation, ::PSY.System, ::PSY.ACBranch) = false
+_is_branch_change(
+    pert::Union{BranchTrip, BranchImpedanceChange},
+    sys::PSY.System,
+    branch::PSY.ACBranch,
+) = PSY.get_component(pert.branch_type, sys, pert.branch_name) === branch
+
+_is_connected(branch::PSY.ACBranch) = PSY.get_available(branch)
+_is_connected(branch::PSY.DiscreteControlledACBranch) =
+    PSY.get_available(branch) &&
+    PSY.get_branch_status(branch) == PSY.DiscreteControlledBranchStatus.CLOSED
+
 """
 Function to compute the current flowing through an AC branch through their series element.
-The current is computed through the `from` bus into the `to` bus.
+The current is computed through the `from` bus into the `to` bus. The ideal transformer of the
+branch is at the `from` bus, so the first voltage is the one of the `from` bus over the tap.
 """
 function post_proc_branch_series(
     res::SimulationResults,
@@ -341,10 +358,45 @@ function post_proc_branch_series(
         post_proc_voltage_series(solution, bus_from_ix, n_buses, dt, unique_timestamps)
     _, V_R_to, V_I_to =
         post_proc_voltage_series(solution, bus_to_ix, n_buses, dt, unique_timestamps)
-    r = PSY.get_r(branch)
-    x = PSY.get_x(branch)
-    I_flow = ((V_R_from + V_I_from * 1im) - (V_R_to + V_I_to * 1im)) ./ (r + x * 1im)
-    return ts, V_R_from, V_I_from, V_R_to, V_I_to, real.(I_flow), imag.(I_flow)
+    V_from = complex.(V_R_from, V_I_from)
+    V_to = complex.(V_R_to, V_I_to)
+    V_from, I_flow =
+        _compute_branch_current(res, branch, ts, V_from, V_to, dt, unique_timestamps)
+    return ts,
+    real.(V_from),
+    imag.(V_from),
+    V_R_to,
+    V_I_to,
+    real.(I_flow),
+    imag.(I_flow)
+end
+
+function _compute_branch_current(res, branch::PSY.ACBranch, ts, V_from, V_to, _, _)
+    z, Y21 = PSY.with_units_base(get_system(res), PSY.UnitSystem.SYSTEM_BASE) do
+        complex(PSY.get_r(branch), PSY.get_x(branch)),
+        ComplexF64(PNM.ybus_branch_entries(branch)[3])
+    end
+    V_from = -Y21 * z * V_from
+    factors = fill(_is_connected(branch) ? 1.0 : 0.0, length(ts))
+    for pert in _get_events(p -> _is_branch_change(p, get_system(res), branch), res)
+        factors[_first_index_after(ts, pert.time):end] .= _admittance_factor(pert)
+    end
+    return V_from, factors .* (V_from .- V_to) ./ z
+end
+
+function _compute_branch_current(
+    res,
+    branch::PSY.DynamicBranch,
+    ts,
+    V_from,
+    V_to,
+    dt,
+    unique_timestamps,
+)
+    name = PSY.get_name(branch)
+    _, I_R = post_proc_state_series(res, (name, :Il_R), dt, unique_timestamps)
+    _, I_I = post_proc_state_series(res, (name, :Il_I), dt, unique_timestamps)
+    return V_from, complex.(I_R, I_I)
 end
 
 """
@@ -676,6 +728,9 @@ specifying a symbol.
 If :from is specified, the power is computed flowing outwards the :from bus.
 If :to is specified, the power is computed flowing into the :to bus.
 
+A dynamic branch uses its current states. A static branch follows its [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref).
+The flow does not follow a [`NetworkSwitch`](@ref).
+
 # Arguments
 
 - `res::SimulationResults` : Simulation Results object that contains the solution
@@ -713,6 +768,9 @@ specifying a symbol.
 
 If :from is specified, the power is computed flowing outwards the :from bus.
 If :to is specified, the power is computed flowing into the :to bus.
+
+A dynamic branch uses its current states. A static branch follows its [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref).
+The flow does not follow a [`NetworkSwitch`](@ref).
 
 # Arguments
 

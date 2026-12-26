@@ -1619,3 +1619,89 @@ end
         ReferenceBus(),
     )
 end
+
+# Replace the line between buses 1 and 3
+function replace_line!(make_branch, sys)
+    line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
+    remove_component!(sys, line)
+    add_component!(sys, make_branch(get_arc(line)))
+    return
+end
+
+const BRANCH_DATA = (
+    name = "branch",
+    available = true,
+    active_power_flow = 0.0,
+    reactive_power_flow = 0.0,
+    r = 0.01,
+    x = 0.12,
+    primary_shunt = 0.0,
+    rating = 2.0,
+)
+
+@testset "Flow series of a $branch_type" for (branch_type, data) in (
+    (Transformer2W, (base_power = 50.0,)),
+    (TapTransformer, (base_power = 100.0, tap = 1.08)),
+    (PhaseShiftingTransformer, (base_power = 100.0, tap = 0.95, α = 0.2)),
+)
+    sys = build_equation_case()
+    replace_line!(arc -> branch_type(; arc, BRANCH_DATA..., data...), sys)
+    # Bus 1 has the branch and one line without charging
+    line = get_component(Line, sys, "BUS 1-BUS 2-i_1")
+    set_b!(line, (from = 0.0, to = 0.0))
+    sim = run_equation_case(sys, BranchTrip(0.1, Line, "BUS 2-BUS 3-i_1"))
+    results = read_results(sim)
+    flow(name) = complex(
+        get_activepower_branch_flow(results, name, :from)[2][1],
+        get_reactivepower_branch_flow(results, name, :from)[2][1],
+    )
+    injection = complex(
+        get_activepower_series(results, "generator-101-1")[2][1],
+        get_reactivepower_series(results, "generator-101-1")[2][1],
+    )
+    @test flow("branch") + flow("BUS 1-BUS 2-i_1") ≈ injection atol = 1e-5
+end
+
+@testset "Flow series of a line after a $change" for (change, make_perturbation, factor) in
+                                                     (
+    ("BranchTrip", name -> BranchTrip(0.1, Line, name), 0.0),
+    ("BranchImpedanceChange", name -> BranchImpedanceChange(0.1, Line, name, 2.0), 0.5),
+)
+    name = "BUS 1-BUS 3-i_1"
+    sys = build_equation_case()
+    results = read_results(run_equation_case(sys, make_perturbation(name)))
+    line = get_component(Line, sys, name)
+    voltage(number) =
+        get_voltage_magnitude_series(results, number)[2] .*
+        cis.(get_voltage_angle_series(results, number)[2])
+    V_from, V_to = voltage(101), voltage(103)
+    I = (V_from - V_to) / complex(get_r(line), get_x(line))
+    times, P = get_activepower_branch_flow(results, name, :from)
+    after = times .> 0.1
+    @test P[.!after] ≈ real.(V_from .* conj.(I))[.!after] atol = 1e-6
+    @test P[after] ≈ factor * real.(V_from .* conj.(I))[after] atol = 1e-6
+end
+
+@testset "Flow series of a line that is not available" begin
+    sys = build_equation_case()
+    set_available!(get_component(Line, sys, "BUS 1-BUS 3-i_1"), false)
+    results = read_results(run_equation_case(sys))
+    @test all(iszero, get_activepower_branch_flow(results, "BUS 1-BUS 3-i_1", :from)[2])
+end
+
+@testset "Flow series of a dynamic line" begin
+    name = "BUS 1-BUS 3-i_1"
+    sys = build_equation_case()
+    load = only(get_components(StandardLoad, sys))
+    results = read_results(run_load_case(sys, LoadChange(0.1, load, :P_ref_impedance, 1.5)))
+    I =
+        complex.(
+            get_state_series(results, (name, :Il_R))[2],
+            get_state_series(results, (name, :Il_I))[2],
+        )
+    V =
+        get_voltage_magnitude_series(results, 101)[2] .*
+        cis.(get_voltage_angle_series(results, 101)[2])
+    P = get_activepower_branch_flow(results, name, :from)[2]
+    @test P ≈ real.(V .* conj.(I)) atol = 1e-6
+end
