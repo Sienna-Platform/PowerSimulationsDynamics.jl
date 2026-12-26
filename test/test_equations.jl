@@ -2830,3 +2830,43 @@ end
     q_cmd = Q_Flag == 0 ? Q - injection : Q
     @test get_state(:q_LL) ≈ q_cmd * (1 - T_ft / T_fv) atol = 1e-6
 end
+
+# Changes the base power of a unit and its model. The power in MW stays.
+function change_base_power!(sys, name, base_power)
+    generator = get_component(ThermalStandard, sys, name)
+    PSY.set_units_base_system!(sys, "DEVICE_BASE")
+    factor = get_base_power(generator) / base_power
+    P, Q = get_active_power(generator) * factor, get_reactive_power(generator) * factor
+    PSY.set_base_power!(generator, base_power)
+    PSY.set_active_power!(generator, P)
+    PSY.set_reactive_power!(generator, Q)
+    return
+end
+
+@testset "Start of IEEEST with input code $input_code on a unit of $base_power MVA" for input_code in
+                                                                                        (
+        3,
+        5,
+    ),
+    base_power in (100.0, 200.0)
+
+    pss = PSY.get_pss(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
+    PSY.set_input_code!(pss, input_code)
+    PSY.set_Ks!(pss, 0.1)
+    # Without this filter, a state is the derivative of the power, which is algebraic.
+    PSY.set_A3!(pss, 0.05)
+    PSY.set_A4!(pss, 0.001)
+    avr = PSY.SEXS(; Ta_Tb = 0.4, Tb = 5.0, K = 20.0, Te = 0.1, V_lim = (-5.0, 5.0))
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    change_base_power!(sys, "generator-102-1", base_power)
+    replace_parts!(sys, "generator-102-1"; avr, pss)
+    sim = run_equation_case(sys)
+    test_power_flow_voltages(sim, sys)
+    results = read_results(sim)
+    @test maximum(abs, get_pss_output_series(results, "generator-102-1")[2]) < 1e-6
+    # At rest, the torque of the turbine is the electric power on the base of the unit.
+    power = get_mechanical_torque_series(results, "generator-102-1")[2]
+    voltage = get_voltage_magnitude_series(results, 102)[2]
+    signal = get_state_series(results, ("generator-102-1", :x_p2))[2]
+    @test signal ≈ (input_code == 3 ? power : voltage) atol = 1e-6
+end
