@@ -12,6 +12,8 @@ that the PowerLoad Model matches the StandardLoad model with only constant power
 raw_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/LOAD/ThreeBusMulti.raw")
 dyr_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/LOAD/ThreeBus_GENROU.dyr")
 
+tspan = (0.0, 2.0)
+
 # Create PowerLoad system
 sys_power = load_case(raw_file, dyr_file)
 
