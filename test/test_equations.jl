@@ -2018,3 +2018,16 @@ end
     @test torque[1:30] ≈ fill(x_a3[1], 30) atol = 1e-6
     @test maximum(abs, torque - x_a3) > 1e-3
 end
+
+@testset "Reactive current limit of RECurrentControlB with an active current of $Ip" for Ip in
+                                                                                         (
+    -0.9,
+    0.0,
+    0.6,
+)
+    control = inner_ctrl_typeB()
+    I_max = PSY.get_I_max(control)
+    limits = PSID.current_limit_logic(control, Val(1), 1.0, Ip, 0.0)
+    Iq_max = sqrt(I_max^2 - max(Ip, 0.0)^2)
+    @test collect(limits) ≈ [0.0, I_max, -Iq_max, Iq_max]
+end

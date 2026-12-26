@@ -125,7 +125,8 @@ function current_limit_logic(
     I_max = PSY.get_I_max(inner_control)
     Ip_max = I_max
     Ip_min = 0.0
-    local_I = I_max^2 - Ip_cmd^2
+    # The converter gives no negative active current, so it takes no room
+    local_I = I_max^2 - max(Ip_cmd, Ip_min)^2
     if local_I < 0
         local_I = 0
     else
