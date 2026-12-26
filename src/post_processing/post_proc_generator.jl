@@ -1188,8 +1188,12 @@ function _mechanical_torque(
     dt::Union{Nothing, Float64},
     unique_timestamps::Bool = true,
 )
-    ts, x_a3 = post_proc_state_series(res, (name, :x_a3), dt, unique_timestamps)
-    return ts, x_a3
+    ts, _ = post_proc_state_series(res, (name, :x_a3), dt, unique_timestamps)
+    # Before the start all is at rest
+    solution = get_solution(res)
+    index = get_global_index(res)[name][:x_a3]
+    delayed_times = max.(ts .- PSY.get_Td(tg), first(solution.t))
+    return ts, [solution(t; idxs = index) for t in delayed_times]
 end
 
 """

@@ -1990,3 +1990,31 @@ end
     series = getter(read_results(sim), unit)[2]
     @test series[end] ≈ get_model_value(sim, unit, var) atol = 1e-6
 end
+
+@testset "Mechanical torque of DEGOV with a delay" begin
+    file = joinpath(TEST_FILES_DIR, "benchmarks/psse/DEGOV/ThreeBus_GAST_simple.dyr")
+    sys = System(joinpath(dirname(file), "ThreeBusMulti.raw"), file)
+    foreach(transform_load_to_constant_impedance, get_components(StandardLoad, sys))
+    governor = PSY.DEGOV(;
+        T1 = 0.0,
+        T2 = 0.0,
+        T3 = 0.0,
+        K = 18.0,
+        T4 = 12.0,
+        T5 = 5.0,
+        T6 = 0.2,
+        Td = 0.3,
+        P_ref = 0.0,
+    )
+    replace_parts!(sys, "generator-102-1"; prime_mover = governor)
+    trip = BranchTrip(0.1, Line, "BUS 1-BUS 2-i_1")
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), trip)
+    solver = MethodOfSteps(Rodas4(; autodiff = false))
+    @test execute!(sim, solver; dtmax = 0.01, saveat = 0.01) == PSID.SIMULATION_FINALIZED
+    results = read_results(sim)
+    times, torque = get_mechanical_torque_series(results, "generator-102-1")
+    x_a3 = get_state_series(results, ("generator-102-1", :x_a3))[2]
+    @test torque[31:end] ≈ x_a3[1:(end - 30)] atol = 1e-6
+    @test torque[1:30] ≈ fill(x_a3[1], 30) atol = 1e-6
+    @test maximum(abs, torque - x_a3) > 1e-3
+end
