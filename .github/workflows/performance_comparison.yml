@@ -7,69 +7,39 @@ jobs:
   comparison:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@latest
-      - uses: actions/checkout@v1
-      - name: Run Perfomance Test Main
+      - uses: julia-actions/cache@v2
+      # Without its times, the table says so, and the branch still runs.
+      - name: Run Performance Test Base
         run: |
-          julia --project=test -e 'using Pkg; Pkg.add(PackageSpec(name="PowerSimulationsDynamics", rev="main")); Pkg.instantiate()'
-          julia --project=test test/performance/performance_test.jl "Main"
-      - name: Run Perfomance Test Branch
+          julia --project=test -e 'using Pkg; Pkg.add(PackageSpec(name="PowerSimulationsDynamics", rev=ENV["GITHUB_BASE_REF"])); Pkg.instantiate()' &&
+          julia --project=test test/performance/performance_test.jl "$GITHUB_BASE_REF" ||
+          echo "| $GITHUB_BASE_REF | FAILED TO TEST |" | tee -a precompile_time.txt >> execute_time.txt
+      - name: Run Performance Test Branch
         run: |
           julia --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
           julia --project=test test/performance/performance_test.jl "This Branch"
-      - name: Read precompile results
-        id: precompile_results
+      - name: Write results
+        if: always()
         run: |
-          body="$(cat precompile_time.txt)"
-          body="${body//'%'/'%25'}"
-          body="${body//$'\n'/'%0A'}"
-          body="${body//$'\r'/'%0D'}"
-          echo "::set-output name=body::$body"
-      - name: Read execute results
-        id: execute_results
-        run: |
-          body="$(cat execute_time.txt)"
-          body="${body//'%'/'%25'}"
-          body="${body//$'\n'/'%0A'}"
-          body="${body//$'\r'/'%0D'}"
-          echo "::set-output name=body::$body"
-      - name: Find Comment
-        uses: peter-evans/find-comment@v1
-        id: fc
-        with:
-          issue-number: ${{ github.event.pull_request.number }}
-          comment-author: 'github-actions[bot]'
-          body-includes: Performance Results
-      - name: Create comment
-        if: steps.fc.outputs.comment-id == ''
-        uses: peter-evans/create-or-update-comment@v1
-        with:
-          issue-number: ${{ github.event.pull_request.number }}
-          body: |
-            Performance Results
-            | Version      | Precompile Time |
-            | :---        |    :----:   |
-            ${{ steps.precompile_results.outputs.body }}
-
-            | Version      | Run Time |
-            | :---        |    :----:   |
-            ${{ steps.execute_results.outputs.body }}
-
-            **ResidualModel and MassMatrixModel performance results should be compared between versions and not between models due to the execution order of the tests**
-      - name: Update comment
-        if: steps.fc.outputs.comment-id != ''
-        uses: peter-evans/create-or-update-comment@v1
-        with:
-          comment-id: ${{ steps.fc.outputs.comment-id }}
-          body: |
-            Performance Results
-            | Version      | Precompile Time |
-            | :---        |    :----:   |
-            ${{ steps.precompile_results.outputs.body }}
-
-            | Version      | Execute Time |
-            | :---        |    :----:   |
-            ${{ steps.execute_results.outputs.body }}
-
-            **ResidualModel and MassMatrixModel performance results should be compared between versions and not between models due to the execution order of the tests**
-          edit-mode: replace
+          {
+            echo "Performance Results"
+            echo
+            echo "| Version | Precompile Time |"
+            echo "| :--- | :----: |"
+            cat precompile_time.txt
+            echo
+            echo "| Version | Run Time |"
+            echo "| :--- | :----: |"
+            cat execute_time.txt
+            echo
+            echo "**ResidualModel and MassMatrixModel performance results should be compared between versions and not between models due to the execution order of the tests**"
+          } > results.md
+          cat results.md >> "$GITHUB_STEP_SUMMARY"
+      # A pull request from a fork cannot write comments.
+      - name: Write comment
+        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment "${{ github.event.pull_request.number }}" --body-file results.md --edit-last --create-if-none
