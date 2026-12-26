@@ -1282,3 +1282,28 @@ end
     sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), trip)
     @test sim.status == PSID.BUILD_FAILED
 end
+
+@testset "NetworkSwitch with dynamic lines: $lines" for lines in ("all", "one")
+    name = "BUS 1-BUS 3-i_1"
+    sys = build_equation_case()
+    if lines == "one"
+        add_component!(sys, DynamicBranch(get_component(Line, sys, name)))
+    end
+    # The network does not change, so nothing moves
+    switch = NetworkSwitch(
+        0.1,
+        PNM.Ybus(build_equation_case(); include_constant_impedance_loads = false),
+    )
+    sim = Simulation(
+        MassMatrixModel,
+        sys,
+        mktempdir(),
+        (0.0, 1.0),
+        switch;
+        all_lines_dynamic = lines == "all",
+    )
+    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
+          PSID.SIMULATION_FINALIZED
+    voltage = get_voltage_magnitude_series(read_results(sim), 103)[2]
+    @test maximum(abs, voltage .- voltage[1]) < 1e-5
+end

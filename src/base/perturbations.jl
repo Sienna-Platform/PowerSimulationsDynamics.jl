@@ -384,32 +384,51 @@ The new Ybus replaces all earlier changes. A later [`BranchTrip`](@ref) or [`Bra
 # Arguments:
 
 - `time::Float64` : Defines when the Network Switch will happen. This time should be inside the time span considered in the Simulation
-- `ybus::SparseArrays.SparseMatrixCSC{Complex, Int}` : Complex admittance matrix
+- `ybus` : Complex admittance matrix, as a `PowerNetworkMatrices.Ybus` of the complete network, or as a `SparseMatrixCSC{Complex{Float32}, Int}` without the dynamic branches
 """
 mutable struct NetworkSwitch <: Perturbation
     time::Float64
     ybus_rectangular::SparseArrays.SparseMatrixCSC{Float32, Int}
+    # A `PNM.Ybus` has the dynamic branches too, and a plain matrix only the static elements
+    has_dynamic_branches::Bool
     function NetworkSwitch(
         time::Float64,
         ybus::SparseArrays.SparseMatrixCSC{Complex{Float32}, Int},
+        has_dynamic_branches = false,
     )
         n_bus = size(ybus)[1]
         sub_nets = PNM.find_subnetworks(ybus, collect(1:n_bus))
         length(sub_nets) > 1 && throw(IS.DataFormatError("Network not connected"))
         # TODO: Improve performance here
         ybus_rect = transform_ybus_to_rectangular(ybus)
-        new(time, ybus_rect)
+        new(time, ybus_rect, has_dynamic_branches)
     end
 end
 
 function NetworkSwitch(time::Float64, ybus::PNM.Ybus)
-    return NetworkSwitch(time, ybus.data)
+    return NetworkSwitch(time, ybus.data, true)
 end
 
-function get_affect(::SimulationInputs, ::PSY.System, pert::NetworkSwitch)
+# Ybus of the static elements, as the one of the simulation
+function _get_static_ybus(pert::NetworkSwitch, inputs::SimulationInputs)
+    ybus = copy(pert.ybus_rectangular)
+    pert.has_dynamic_branches || return ybus
+    for wrapper in get_dynamic_branches(inputs)
+        from, to = get_bus_ix_from(wrapper), get_bus_ix_to(wrapper)
+        if iszero(ybus[from, to]) && iszero(ybus[from, to + get_bus_count(inputs)])
+            @warn "The Ybus of a NetworkSwitch does not have the dynamic branch $(PSY.get_name(wrapper)). The simulation keeps this branch."
+            continue
+        end
+        ybus_update!(ybus, get_branch(wrapper).branch, get_lookup(inputs), -1.0)
+    end
+    return ybus
+end
+
+function get_affect(inputs::SimulationInputs, ::PSY.System, pert::NetworkSwitch)
+    ybus = _get_static_ybus(pert, inputs)
     return (integrator) -> begin
         # TODO: This code can be more performant using SparseMatrix methods
-        for (i, v) in enumerate(pert.ybus_rectangular)
+        for (i, v) in enumerate(ybus)
             @debug "Changing Ybus network"
             integrator.p.ybus_rectangular[i] = v
         end
