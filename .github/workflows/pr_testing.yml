@@ -35,6 +35,8 @@ jobs:
           JULIA_TEST_MAXRSS_MB: '5000'
         with:
           coverage: ${{ matrix.os == 'ubuntu-latest' }}
+          # Less compilation. The jobs of main test the default level.
+          optimize: '1'
       - uses: julia-actions/julia-processcoverage@v1
         if: matrix.os == 'ubuntu-latest'
       - uses: codecov/codecov-action@v4
