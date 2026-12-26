@@ -682,9 +682,6 @@ function mdl_pss_ode!(
         u_2 = u_2 * (Sbase / basepower) * ω
     end
 
-    #Get the generator electrical power output PT
-    PT = inner_vars[τe_var] * ω
-
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, PSY.PSS2C)
 
@@ -735,7 +732,7 @@ function mdl_pss_ode!(
     Vst_min, Vst_max = PSY.get_Vst_lim(pss)
     T12 = PSY.get_T12(pss)
     T13 = PSY.get_T13(pss)
-    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
+    _, PSSON = PSY.get_PSS_Hysteresis_param(pss)
 
     # TODO: Washout Block for compensated frequency is not implemented yet
     # Xcomp = PSY.get_Xcomp
@@ -806,12 +803,6 @@ function mdl_pss_ode!(
     yll_4, dxp18_dt = lead_lag(yll_3, x_p18, 1.0, T12, T13)
 
     VPSS = clamp(yll_4, Vst_min, Vst_max)
-
-    if PT >= PSSON
-        PSY.set_hysteresis_binary_logic!(pss, 1)
-    elseif PT <= PSSOFF
-        PSY.set_hysteresis_binary_logic!(pss, 0)
-    end
 
     # To enable PSS output logic set PSSON >= 0
     # To disable PSS output logic set PSSON < 0

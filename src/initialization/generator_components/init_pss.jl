@@ -547,8 +547,9 @@ function initialize_pss!(
     # TODO: Washout Block for compensated frequency is not implemented yet, so temporarily its state is kept as zero
     x_p19 = 0.0
 
-    # Initialize hysteresis_binary_logic as 1
+    # The output starts on, unless the power is below PSSOFF
     PSY.set_hysteresis_binary_logic!(pss, 1)
+    PSY.set_hysteresis_binary_logic!(pss, _get_output_switch(pss, inner_vars[τe_var] * ω))
 
     #Update Inner Vars
     inner_vars[V_pss_var] = 0.0

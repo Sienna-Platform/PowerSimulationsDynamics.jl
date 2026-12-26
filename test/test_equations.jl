@@ -2222,3 +2222,72 @@ end
     @test execute!(sim, IDA(); abstol = 1e-6, reltol = 1e-6) == PSID.SIMULATION_FINALIZED
     @test PSID.get_initial_conditions(sim) == x0
 end
+
+# A PSS2C at bus 102 that measures a power between 0.8 and 0.8884
+function run_switch_case(PSSON, tolerance)
+    pss = PSS2C(;
+        input_code_1 = 1,
+        remote_bus_control_1 = 0,
+        input_code_2 = 3,
+        remote_bus_control_2 = 0,
+        M_rtf = 5,
+        N_rtf = 1,
+        Tw1 = 1.5,
+        Tw2 = 1.5,
+        T6 = 0.0,
+        Tw3 = 1.5,
+        Tw4 = 0.0,
+        T7 = 1.5,
+        Ks2 = 0.1875,
+        Ks3 = 1.0,
+        T8 = 0.5,
+        T9 = 0.1,
+        Ks1 = 20.0,
+        T1 = 0.6,
+        T2 = 0.045,
+        T3 = 0.6,
+        T4 = 0.045,
+        T10 = 1.0,
+        T11 = 1.0,
+        Vs1_lim = (-2.0, 2.0),
+        Vs2_lim = (-2.0, 2.0),
+        Vst_lim = (-0.1, 0.1),
+        T12 = 1.0,
+        T13 = 1.0,
+        PSS_Hysteresis_param = (0.801, PSSON),
+        Xcomp = 1.0,
+        Tcomp = 1.0,
+    )
+    avr = PSY.SEXS(; Ta_Tb = 0.4, Tb = 5.0, K = 20.0, Te = 0.1, V_lim = (-5.0, 5.0))
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    unit = replace_parts!(sys, "generator-102-1"; avr = avr, pss = pss)
+    step = ControlReferenceChange(0.5, unit, :P_ref, 0.9)
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.5), step)
+    @test execute!(sim, Rodas5P(); abstol = tolerance, reltol = tolerance) ==
+          PSID.SIMULATION_FINALIZED
+    return sim
+end
+
+@testset "Output switch of a PSS2C with a tolerance of $tolerance" for tolerance in
+                                                                       (1e-3, 1e-4, 1e-5)
+    # The output stays off below 0.8904, and it turns on at 0.88
+    for (PSSON, is_on) in ((0.8904, 0), (0.88, 1))
+        sim = run_switch_case(PSSON, tolerance)
+        results = read_results(sim)
+        P = get_activepower_series(results, "generator-102-1")[2]
+        @test (maximum(P) >= PSSON) == is_on
+        switch = PSY.get_pss(PSID.get_dynamic_wrapper(sim, "generator-102-1"))
+        @test PSY.get_hysteresis_binary_logic(switch) == is_on
+        Vf = get_field_voltage_series(results, "generator-102-1")[2]
+        @test (maximum(abs, Vf .- Vf[1]) > 0.1) == is_on
+    end
+end
+
+@testset "Time at which the output of a PSS2C turns on" begin
+    times = collect(0.0:0.01:1.5)
+    Vf = map((1e-6, 1e-8)) do tolerance
+        results = read_results(run_switch_case(0.85, tolerance))
+        return get_field_voltage_series(results, "generator-102-1"; dt = times)[2]
+    end
+    @test maximum(abs, Vf[1] - Vf[2]) < 1e-3
+end

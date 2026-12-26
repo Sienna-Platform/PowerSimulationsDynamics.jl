@@ -285,7 +285,8 @@ _reads_electric_torque(::PSY.PSS) = false
 _reads_electric_torque(pss::PSY.IEEEST) = PSY.get_input_code(pss) == 3
 _reads_electric_torque(pss::Union{PSY.PSS2A, PSY.PSS2B}) =
     PSY.get_input_code_1(pss) == 3 || PSY.get_input_code_2(pss) == 3
-_reads_electric_torque(::PSY.PSS2C) = true
+_reads_electric_torque(pss::PSY.PSS2C) =
+    PSY.get_input_code_1(pss) == 3 || PSY.get_input_code_2(pss) == 3
 
 # The machine runs after its controls, so the controls that read its torque need it first.
 function _update_inner_vars!(

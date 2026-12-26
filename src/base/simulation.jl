@@ -300,26 +300,79 @@ end
 
 function _build_perturbations!(sim::Simulation)
     @info "Attaching Perturbations"
-    if isempty(sim.perturbations)
-        @debug "The simulation has no perturbations"
-        return SciMLBase.CallbackSet(), [0.0]
-    end
     inputs = get_simulation_inputs(sim)
     perturbations = sim.perturbations
     perturbations_count = length(perturbations)
-    callback_vector = Vector{SciMLBase.DiscreteCallback}(undef, perturbations_count)
+    callback_vector = Vector{SciMLBase.DECallback}(undef, perturbations_count)
     tstops = Float64[]
     for (ix, pert) in enumerate(perturbations)
         _add_callback!(tstops, callback_vector, ix, pert, sim, inputs)
     end
     sim.tstops = tstops
     sim.callbacks = callback_vector
+    for wrapper in get_dynamic_injectors(inputs)
+        _has_output_switch(get_device(wrapper)) || continue
+        append!(sim.callbacks, _get_output_switch_callbacks(wrapper, inputs))
+    end
     return
+end
+
+# State of the output of a PSS2C: on from a power of PSSON, off from a power of PSSOFF
+function _get_output_switch(pss::PSY.PSS2C, power::Float64)
+    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
+    power >= PSSON && return 1
+    power <= PSSOFF && return 0
+    return PSY.get_hysteresis_binary_logic(pss)
+end
+
+_has_output_switch(::PSY.DynamicInjection) = false
+_has_output_switch(generator::PSY.DynamicGenerator) =
+    _has_output_switch(PSY.get_pss(generator))
+_has_output_switch(::PSY.PSS) = false
+# A negative PSSON disables the switch.
+_has_output_switch(pss::PSY.PSS2C) = last(PSY.get_PSS_Hysteresis_param(pss)) >= 0.0
+
+function _get_electric_power(wrapper::DynamicWrapper, inputs::SimulationInputs, x)
+    states = x[get_ix_range(wrapper)]
+    bus_ix = get_bus_ix(wrapper)
+    inner_vars = zeros(GEN_INNER_VARS_SIZE)
+    inner_vars[VR_gen_var] = x[bus_ix]
+    inner_vars[VI_gen_var] = x[bus_ix + get_bus_count(inputs)]
+    mdl_machine_ode!(
+        states,
+        similar(states),
+        inner_vars,
+        [0.0],
+        [0.0],
+        wrapper,
+        nothing,
+        0.0,
+    )
+    return inner_vars[τe_var] * x[get_global_index(wrapper)[:ω]]
+end
+
+# The solver finds the time when the power crosses the limit that turns the output. The check
+# after each accepted step turns an output that is wrong after a jump of the power.
+function _get_output_switch_callbacks(wrapper::DynamicWrapper, inputs::SimulationInputs)
+    pss = PSY.get_pss(wrapper)
+    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
+    is_on() = PSY.get_hysteresis_binary_logic(pss) == 1
+    get_power(x) = _get_electric_power(wrapper, inputs, x)
+    distance(x, t, integrator) = get_power(x) - (is_on() ? PSSOFF : PSSON)
+    turn!(integrator) = PSY.set_hysteresis_binary_logic!(pss, is_on() ? 0 : 1)
+    is_wrong(x, t, integrator) =
+        _get_output_switch(pss, get_power(x)) != PSY.get_hysteresis_binary_logic(pss)
+    start!(callback, x, t, integrator) = is_wrong(x, t, integrator) && turn!(integrator)
+    return [
+        # IDA cannot interpolate between the points of its first step after an event.
+        SciMLBase.ContinuousCallback(distance, turn!; interp_points = 0),
+        SciMLBase.DiscreteCallback(is_wrong, turn!; initialize = start!),
+    ]
 end
 
 function _add_callback!(
     tstops::Vector{Float64},
-    callback_vector::Vector{SciMLBase.DiscreteCallback},
+    callback_vector::Vector{SciMLBase.DECallback},
     ix::Int,
     pert::T,
     sim::Simulation,
@@ -535,9 +588,9 @@ function _execute!(sim::Simulation, solver; kwargs...)
     time_log = Dict{Symbol, Any}()
     if get(kwargs, :auto_abstol, false)
         cb = AutoAbstol(true, get(kwargs, :abstol, 1e-9))
-        callbacks = SciMLBase.CallbackSet((), tuple(push!(sim.callbacks, cb)...))
+        callbacks = SciMLBase.CallbackSet(push!(sim.callbacks, cb)...)
     else
-        callbacks = SciMLBase.CallbackSet((), tuple(sim.callbacks...))
+        callbacks = SciMLBase.CallbackSet(sim.callbacks...)
     end
 
     solution,
