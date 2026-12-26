@@ -23,6 +23,7 @@ struct SimulationInputs
     global_state_map::MAPPING_DICT
     global_inner_var_map::Dict{String, Dict}
     delays::Vector
+    operating_point::OperatingPoint
 
     function SimulationInputs(
         sys::PSY.System,
@@ -48,7 +49,8 @@ struct SimulationInputs
         end
 
         TimerOutputs.@timeit BUILD_TIMER "Wrap Dynamic Injectors" begin
-            wrapped_injectors = _wrap_dynamic_injector_data(sys, lookup, injection_start)
+            wrapped_injectors =
+                _wrap_dynamic_injector_data(sys, op, lookup, injection_start)
             delays = get_system_delays(sys)
             var_count = wrapped_injectors[end].ix_range[end]
         end
@@ -60,8 +62,8 @@ struct SimulationInputs
         end
 
         TimerOutputs.@timeit BUILD_TIMER "Wrap Static Injectors" begin
-            wrapped_loads = _wrap_loads(sys, lookup)
-            wrapped_static_injectors = _wrap_static_injectors(sys, lookup)
+            wrapped_loads = _wrap_loads(sys, op, lookup)
+            wrapped_static_injectors = _wrap_static_injectors(sys, op, lookup)
         end
 
         _adjust_states!(
@@ -111,10 +113,12 @@ struct SimulationInputs
             MAPPING_DICT(),
             Dict{String, Dict}(),
             delays,
+            op,
         )
     end
 end
 
+get_operating_point(inputs::SimulationInputs) = inputs.operating_point
 get_dynamic_injectors(inputs::SimulationInputs) = inputs.dynamic_injectors
 get_dynamic_branches(inputs::SimulationInputs) = inputs.dynamic_branches
 get_static_injectors(inputs::SimulationInputs) = inputs.static_injectors
@@ -196,7 +200,8 @@ function _warn_unused_limiters(sys::PSY.System)
 end
 
 _has_flow(::PSY.TwoTerminalHVDC) = true
-_has_flow(line::PSY.TwoTerminalGenericHVDCLine) = !iszero(PSY.get_active_power_flow(line))
+_has_flow(line::PSY.TwoTerminalGenericHVDCLine) =
+    !iszero(PSY.get_active_power_setpoint(line, u"SU"))
 
 # The power flow includes these lines
 function _warn_hvdc_lines(sys::PSY.System)
@@ -208,7 +213,12 @@ function _warn_hvdc_lines(sys::PSY.System)
     return
 end
 
-function _wrap_dynamic_injector_data(sys::PSY.System, lookup, injection_start::Int)
+function _wrap_dynamic_injector_data(
+    sys::PSY.System,
+    op::OperatingPoint,
+    lookup,
+    injection_start::Int,
+)
     injector_data = get_injectors_with_dynamics(sys)
     isempty(injector_data) && error("System doesn't contain any DynamicInjection devices")
     # TODO: Needs a better container that isn't parametrized on an abstract type
@@ -234,6 +244,7 @@ function _wrap_dynamic_injector_data(sys::PSY.System, lookup, injection_start::I
         wrapped_injector[ix] = DynamicWrapper(
             device,
             dynamic_device,
+            op,
             bus_ix,
             ix_range,
             ode_range,
@@ -297,7 +308,11 @@ function _wrap_dynamic_branches(sys::PSY.System, lookup::Dict{Int, Int})
     return wrapped_branches
 end
 
-function _wrap_static_injectors(sys::PSY.System, lookup::Dict{Int, Int})
+function _wrap_static_injectors(
+    sys::PSY.System,
+    op::OperatingPoint,
+    lookup::Dict{Int, Int},
+)
     static_injection_data = get_injection_without_dynamics(sys)
     container = Vector{StaticWrapper}(undef, length(static_injection_data))
     for (ix, ld) in enumerate(static_injection_data)
@@ -306,13 +321,12 @@ function _wrap_static_injectors(sys::PSY.System, lookup::Dict{Int, Int})
         end
         bus_n = PSY.get_number(PSY.get_bus(ld))
         bus_ix = lookup[bus_n]
-        container[ix] = StaticWrapper(ld, bus_ix, PSY.get_base_power(sys))
+        container[ix] = StaticWrapper(ld, op, bus_ix, PSY.get_base_power(sys))
     end
     return container
 end
 
-function _wrap_loads(sys::PSY.System, lookup::Dict{Int, Int})
-    sys_base_power = PSY.get_base_power(sys)
+function _wrap_loads(sys::PSY.System, op::OperatingPoint, lookup::Dict{Int, Int})
     # This needs to change if we implement dynamic load models
     static_loads =
         PSY.get_components(x -> !isa(x, PSY.FixedAdmittance), PSY.ElectricLoad, sys)
@@ -325,20 +339,19 @@ function _wrap_loads(sys::PSY.System, lookup::Dict{Int, Int})
         # Optimize this dictionary push
         push!(get!(map_bus_load, bus, PSY.ElectricLoad[]), ld)
     end
-    return _construct_load_wrapper(lookup, map_bus_load, sys_base_power, sys)
+    return _construct_load_wrapper(op, lookup, map_bus_load)
 end
 
 function _construct_load_wrapper(
+    op::OperatingPoint,
     lookup::Dict{Int, Int},
     map_bus_load::Dict{PSY.Bus, Vector{PSY.ElectricLoad}},
-    sys_base_power,
-    sys::PSY.System,
 )
     container = Vector{StaticLoadWrapper}(undef, length(map_bus_load))
     for (ix, (bus, loads)) in enumerate(map_bus_load)
         bus_n = PSY.get_number(bus)
         bus_ix = lookup[bus_n]
-        container[ix] = StaticLoadWrapper(bus, loads, bus_ix, sys_base_power, sys)
+        container[ix] = StaticLoadWrapper(bus, loads, op, bus_ix)
     end
     return container
 end

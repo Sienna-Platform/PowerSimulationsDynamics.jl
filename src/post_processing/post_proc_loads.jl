@@ -189,7 +189,7 @@ function compute_output_current(
         ts = range(0; stop = solution.t[end], step = dt)
     end
 
-    V0 = sqrt(V_R[1]^2 + V_I[1]^2)
+    V0 = get_load_V_ref(res.operating_point, PSY.get_bus(device))
     V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
     terms = _get_load_term_series(res, device, ts)
     P, Q = terms[:P_power], terms[:Q_power]
@@ -226,7 +226,7 @@ function compute_output_current(
         ts = range(0; stop = solution.t[end], step = dt)
     end
 
-    V0 = sqrt(V_R[1]^2 + V_I[1]^2)
+    V0 = get_load_V_ref(res.operating_point, PSY.get_bus(device))
     V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
     terms = _get_load_term_series(res, device, ts)
     P_power, Q_power = terms[:P_power], terms[:Q_power]

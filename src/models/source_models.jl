@@ -11,8 +11,8 @@ function mdl_source!(
     # TODO: field forwarding
     source = get_device(static_device)
     base_conversion = get_system_base_power(static_device) / PSY.get_base_power(source)
-    R_th = PSY.get_R_th(source) * base_conversion
-    X_th = PSY.get_X_th(source) * base_conversion
+    R_th = PSY.get_R_th(source, u"CU") * base_conversion
+    X_th = PSY.get_X_th(source, u"CU") * base_conversion
     Zmag = R_th^2 + X_th^2
 
     #update current

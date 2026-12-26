@@ -25,8 +25,8 @@ function post_proc_source_voltage_current_series(
     end
 
     base_conversion = PSY.get_base_power(system) / PSY.get_base_power(device)
-    R_th = PSY.get_R_th(device) * base_conversion
-    X_th = PSY.get_X_th(device) * base_conversion
+    R_th = PSY.get_R_th(device, u"CU") * base_conversion
+    X_th = PSY.get_X_th(device, u"CU") * base_conversion
     Z_sq = R_th^2 + X_th^2
 
     bus_ix = get(bus_lookup, PSY.get_number(PSY.get_bus(device)), -1)

@@ -34,8 +34,7 @@ function Simulation(
     file_level,
     frequency_reference,
 ) where {T <: SimulationModel}
-    PSY.set_units_base_system!(sys, "DEVICE_BASE")
-
+    use_constant_power_loads_in_pf || _check_load_models(sys)
     return Simulation{T}(
         BUILD_INCOMPLETE,
         nothing,
@@ -88,7 +87,7 @@ end
         kwargs...,
     end
 
-Builds the simulation object and conducts the indexing process. The initial conditions are stored in the system.
+Builds the simulation object and conducts the indexing process.
 
 # Arguments:
 - `::SimulationModel` : Type of Simulation Model. [`ResidualModel`](@ref) or [`MassMatrixModel`](@ref).
@@ -96,7 +95,7 @@ Builds the simulation object and conducts the indexing process. The initial cond
 - `simulation_folder::String` : Folder directory
 - `tspan::NTuple{2, Float64}` : Time span for simulation
 - `perturbations::Vector{<:Perturbation}` : Vector of Perturbations for the Simulation. Default: No Perturbations
-- `initialize_simulation::Bool` : Runs the initialization routine. If false, simulation runs based on the operating point stored in [`PowerSystems.System`](@extref)
+- `initialize_simulation::Bool` : Default `true`. Runs the initialization routine. If false, the simulation starts from `initial_conditions`, and the power flow only gives the reference values of the devices.
 - `initial_conditions::Vector{Float64}` : Allows the user to pass a vector with the initial condition values desired in the simulation. If initialize_simulation = true, these values are used as a first guess and overwritten.
 - `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. Currently there are two options available:
     - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
@@ -153,7 +152,7 @@ Builds the simulation object and conducts the indexing process. The original sys
 - `simulation_folder::String` : Folder directory
 - `tspan::NTuple{2, Float64}` : Time span for simulation
 - `perturbations::Vector{<:Perturbation}` : Vector of Perturbations for the Simulation. Default: No Perturbations
-- `initialize_simulation::Bool` : Runs the initialization routine. If false, simulation runs based on the operating point stored in [`PowerSystems.System`](@extref)
+- `initialize_simulation::Bool` : Default `true`. Runs the initialization routine. If false, the simulation starts from `initial_conditions`, and the power flow only gives the reference values of the devices.
 - `initial_conditions::Vector{Float64}` : Allows the user to pass a vector with the initial condition values desired in the simulation. If initialize_simulation = true, these values are used as a first guess and overwritten.
 - `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. Currently there are two options available:
     - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
@@ -192,9 +191,8 @@ function Simulation(
     return sim
 end
 
-function reset!(sim::Simulation{T}) where {T <: SimulationModel}
+function reset!(sim::Simulation)
     @info "Rebuilding the simulation after reset"
-    sim.inputs = SimulationInputs(T, get_system(sim), sim.frequency_reference)
     sim.status = BUILD_INCOMPLETE
     sim.initialized = false
     build!(sim)

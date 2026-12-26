@@ -6,29 +6,21 @@ function get_flat_start(inputs::SimulationInputs)
     return initial_conditions
 end
 
-function power_flow_solution!(
+function initialize_voltages!(
     initial_guess::Vector{Float64},
-    sys::PSY.System,
     inputs::SimulationInputs,
+    sys::PSY.System,
 )
-    pf = PF.ACPowerFlow{PF.TrustRegionACPowerFlow}()
-    res = solve_and_save_powerflow!(pf, sys, true)
-    if !res
-        @error("PowerFlow failed to solve")
-        return BUILD_FAILED
-    end
-    bus_size = length(PSY.get_bus_numbers(sys))
-    @debug "Updating bus voltage magnitude and angle to match power flow result"
-    for bus in PSY.get_components(PSY.Bus, sys)
-        bus_n = PSY.get_number(bus)
-        bus_ix = get_lookup(inputs)[bus_n]
-        initial_guess[bus_ix] = PSY.get_magnitude(bus) * cos(PSY.get_angle(bus))
-        initial_guess[bus_ix + bus_size] = PSY.get_magnitude(bus) * sin(PSY.get_angle(bus))
+    op = get_operating_point(inputs)
+    bus_size = get_bus_count(inputs)
+    for bus in PSY.get_components(PSY.ACBus, sys)
+        bus_ix = get_lookup(inputs)[PSY.get_number(bus)]
+        Vm, θ = get_voltage(op, bus)
+        initial_guess[bus_ix] = Vm * cos(θ)
+        initial_guess[bus_ix + bus_size] = Vm * sin(θ)
         @debug "$(PSY.get_name(bus)) V_r = $(initial_guess[bus_ix]), V_i = $(initial_guess[bus_ix + bus_size])"
     end
-    @debug "After PowerFlow returning to device base"
-    PSY.set_units_base_system!(sys, "DEVICE_BASE")
-    return BUILD_INCOMPLETE
+    return
 end
 
 function initialize_static_injection!(inputs::SimulationInputs)
@@ -37,7 +29,7 @@ function initialize_static_injection!(inputs::SimulationInputs)
     if !isempty(static_injection_devices)
         try
             for s in static_injection_devices
-                initialize_static_device!(s)
+                initialize_static_device!(s, get_operating_point(inputs))
             end
         catch e
             bt = catch_backtrace()
@@ -48,10 +40,14 @@ function initialize_static_injection!(inputs::SimulationInputs)
     return BUILD_INCOMPLETE
 end
 
-function _initialization_debug(dynamic_device, static, x0_device::Vector{Float64})
+function _initialization_debug(
+    dynamic_device,
+    static,
+    op::OperatingPoint,
+    x0_device::Vector{Float64},
+)
     residual = similar(x0_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     device!(
         x0_device,
         residual,
@@ -77,6 +73,7 @@ function initialize_dynamic_injection!(
 )
     @debug "Updating Dynamic Injection Component Initial Guess"
     initial_inner_vars = zeros(get_inner_vars_count(inputs))
+    op = get_operating_point(inputs)
     try
         for dynamic_device in get_dynamic_injectors(inputs)
             static = PSY.get_component(
@@ -87,11 +84,11 @@ function initialize_dynamic_injection!(
             @debug "Initializing $(PSY.get_name(dynamic_device)) - $(typeof(dynamic_device.device))"
             n_states = PSY.get_n_states(dynamic_device)
             _inner_vars = @view initial_inner_vars[get_inner_vars_index(dynamic_device)]
-            x0_device = initialize_dynamic_device!(dynamic_device, static, _inner_vars)
+            x0_device = initialize_dynamic_device!(dynamic_device, static, op, _inner_vars)
             @assert length(x0_device) == n_states
             ix_range = get_ix_range(dynamic_device)
             initial_guess[ix_range] = x0_device
-            @debug _initialization_debug(dynamic_device, static, x0_device)
+            @debug _initialization_debug(dynamic_device, static, op, x0_device)
         end
     catch e
         bt = catch_backtrace()
@@ -110,7 +107,7 @@ function initialize_dynamic_branches!(
         for br in get_dynamic_branches(inputs)
             @debug "$(PSY.get_name(br)) -  $(typeof(br))"
             n_states = PSY.get_n_states(br)
-            x0_branch = initialize_dynamic_device!(br)
+            x0_branch = initialize_dynamic_device!(br, get_operating_point(inputs))
             IS.@assert_op length(x0_branch) == n_states
             ix_range = get_ix_range(br)
             initial_guess[ix_range] = x0_branch
@@ -162,9 +159,7 @@ function _calculate_initial_guess!(x0_init::Vector{Float64}, sim::Simulation)
     @assert sim.status == BUILD_INCOMPLETE
     while sim.status == BUILD_INCOMPLETE
         @debug "Start state intialization routine"
-        TimerOutputs.@timeit BUILD_TIMER "Power Flow solution" begin
-            sim.status = power_flow_solution!(sim.x0_init, get_system(sim), inputs)
-        end
+        initialize_voltages!(sim.x0_init, inputs, get_system(sim))
         TimerOutputs.@timeit BUILD_TIMER "Initialize Static Injectors" begin
             sim.status = initialize_static_injection!(inputs)
         end
@@ -248,7 +243,7 @@ function set_operating_point!(
 )
     status = BUILD_INCOMPLETE
     while status == BUILD_INCOMPLETE
-        status = power_flow_solution!(x0_init, system, inputs)
+        initialize_voltages!(x0_init, inputs, system)
         status = initialize_static_injection!(inputs)
         status = initialize_dynamic_injection!(x0_init, inputs, system)
         status = initialize_dynamic_branches!(x0_init, inputs)

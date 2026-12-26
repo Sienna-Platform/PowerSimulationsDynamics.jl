@@ -14,6 +14,7 @@ struct SimulationResults
     setpoints::Dict{String, Dict{String, Float64}}
     global_vars_update_pointers::Dict{Int, Int}
     perturbations::Vector{<:Perturbation}
+    operating_point::OperatingPoint
     function SimulationResults(
         inputs::SimulationInputs,
         system::PSY.System,
@@ -30,6 +31,7 @@ struct SimulationResults
             get_setpoints(inputs),
             get_global_vars_update_pointers(inputs),
             perturbations,
+            get_operating_point(inputs),
         )
     end
 end

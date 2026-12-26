@@ -1,6 +1,7 @@
 function initialize_tg!(
     device_states,
     ::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGFixed, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -22,6 +23,7 @@ end
 function initialize_tg!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGSimple, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -47,6 +49,7 @@ end
 function initialize_tg!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGTypeI, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -116,6 +119,7 @@ end
 function initialize_tg!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGTypeII, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -161,6 +165,7 @@ end
 function initialize_tg!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.GasTG, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -216,6 +221,7 @@ end
 function initialize_tg!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.DEGOV, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -243,6 +249,7 @@ end
 function initialize_tg!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.DEGOV1, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -281,6 +288,7 @@ end
 function initialize_tg!(
     device_states,
     ::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.SteamTurbineGov1, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -342,6 +350,7 @@ end
 function initialize_tg!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.HydroTurbineGov, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -413,6 +422,7 @@ end
 function initialize_tg!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.PIDGOV, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -424,7 +434,7 @@ function initialize_tg!(
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
-    P0, _ = get_start_power(static, dynamic_device)
+    P0, _ = get_model_power(op, static)
     Δω = 0.0
     #Get parameters
     tg = PSY.get_turbine_governor_dynamics(dynamic_device)
@@ -513,6 +523,7 @@ end
 function initialize_tg!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.WPIDHY, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -525,7 +536,7 @@ function initialize_tg!(
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
     τe0 = inner_vars[τe_var]
-    P0, _ = get_start_power(static, dynamic_device)
+    P0, _ = get_model_power(op, static)
 
     #Get parameters
     tg = PSY.get_turbine_governor_dynamics(dynamic_device)

@@ -1,19 +1,20 @@
 function initialize_dynamic_device!(
     dynamic_device::DynamicWrapper{DynG},
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     initial_inner_vars::AbstractVector,
 ) where {DynG <: PSY.DynamicGenerator}
     #Obtain States
     device_states = zeros(PSY.get_n_states(dynamic_device))
 
     #Initialize Machine and Shaft: δ and ω
-    initialize_mach_shaft!(device_states, static, dynamic_device, initial_inner_vars)
+    initialize_mach_shaft!(device_states, static, op, dynamic_device, initial_inner_vars)
     #Initialize extra Shaft states
     initialize_shaft!(device_states, static, dynamic_device, initial_inner_vars)
     #Initialize AVR
     initialize_avr!(device_states, static, dynamic_device, initial_inner_vars)
     #Initialize TG
-    initialize_tg!(device_states, static, dynamic_device, initial_inner_vars)
+    initialize_tg!(device_states, static, op, dynamic_device, initial_inner_vars)
     #Initialize PSS
     initialize_pss!(device_states, static, dynamic_device, initial_inner_vars)
 
@@ -23,13 +24,14 @@ end
 function initialize_dynamic_device!(
     dynamic_device::DynamicWrapper{DynI},
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     initial_inner_vars::AbstractVector,
 ) where {DynI <: PSY.DynamicInverter}
     #Obtain States
     device_states = zeros(PSY.get_n_states(dynamic_device))
 
     #Initialize Machine and Shaft: V and I
-    initialize_filter!(device_states, static, dynamic_device, initial_inner_vars)
+    initialize_filter!(device_states, static, op, dynamic_device, initial_inner_vars)
     #Initialize freq estimator
     initialize_frequency_estimator!(
         device_states,
@@ -42,24 +44,23 @@ function initialize_dynamic_device!(
     #Initialize DCside
     initialize_DCside!(device_states, static, dynamic_device, initial_inner_vars)
     #Initialize Converter
-    initialize_converter!(device_states, static, dynamic_device, initial_inner_vars)
+    initialize_converter!(device_states, static, op, dynamic_device, initial_inner_vars)
     #Initialize InnerLoop
     initialize_inner!(device_states, static, dynamic_device, initial_inner_vars)
     return device_states
 end
 
-function initialize_static_device!(::StaticLoadWrapper)
+function initialize_static_device!(::StaticLoadWrapper, ::OperatingPoint)
     return
 end
 
 function initialize_static_device!(
     device::StaticWrapper{PSY.Source, T},
+    op::OperatingPoint,
 ) where {T <: BusCategory}
     #PowerFlow Data
-    P0 = PSY.get_active_power(device)
-    Q0 = PSY.get_reactive_power(device)
-    Vm = PSY.get_magnitude(PSY.get_bus(device))
-    θ = PSY.get_angle(PSY.get_bus(device))
+    P0, Q0 = get_power(op, device.device)
+    Vm, θ = get_voltage(op, PSY.get_bus(device))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -100,14 +101,14 @@ end
 function initialize_dynamic_device!(
     dynamic_device::DynamicWrapper{PSY.PeriodicVariableSource},
     source::PSY.Source,
+    op::OperatingPoint,
     ::AbstractVector,
 )
     device_states = zeros(PSY.get_n_states(dynamic_device))
 
     #PowerFlow Data
-    P0, Q0 = get_start_power(source, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(source))
-    θ = PSY.get_angle(PSY.get_bus(source))
+    P0, Q0 = get_model_power(op, source)
+    Vm, θ = get_voltage(op, PSY.get_bus(source))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -161,14 +162,12 @@ function initialize_dynamic_device!(
     return device_states
 end
 
-function initialize_dynamic_device!(branch::BranchWrapper)
+function initialize_dynamic_device!(branch::BranchWrapper, op::OperatingPoint)
     device_states = zeros(PSY.get_n_states(branch))
     #PowerFlow Data
     arc = PSY.get_arc(branch)
-    Vm_from = PSY.get_magnitude(PSY.get_from(arc))
-    θ_from = PSY.get_angle(PSY.get_from(arc))
-    Vm_to = PSY.get_magnitude(PSY.get_to(arc))
-    θ_to = PSY.get_angle(PSY.get_to(arc))
+    Vm_from, θ_from = get_voltage(op, PSY.get_from(arc))
+    Vm_to, θ_to = get_voltage(op, PSY.get_to(arc))
     V_R_from = Vm_from * cos(θ_from)
     V_I_from = Vm_from * sin(θ_from)
     V_R_to = Vm_to * cos(θ_to)
@@ -188,6 +187,7 @@ end
 function initialize_dynamic_device!(
     dynamic_wrapper::DynamicWrapper{PSY.SingleCageInductionMachine},
     device::PSY.StaticInjection,
+    op::OperatingPoint,
     ::AbstractVector,
 )
     #Obtain States
@@ -207,16 +207,8 @@ function initialize_dynamic_device!(
     X_aq = PSY.get_X_aq(dynamic_device)
 
     #PowerFlow Data
-    base_conversion = PSY.get_base_power(device) / base_power
-    if isa(device, PSY.StandardLoad)
-        P0 = get_total_p(device) * base_conversion # in pu (motor base)
-        Q0 = get_total_q(device) * base_conversion # in pu (motor base)
-    else
-        P0 = PSY.get_active_power(device) * base_conversion # in pu (motor base)
-        Q0 = PSY.get_reactive_power(device) * base_conversion # in pu (motor base)
-    end
-    Vm = PSY.get_magnitude(PSY.get_bus(device))
-    θ = PSY.get_angle(PSY.get_bus(device))
+    P0, Q0 = get_model_power(op, device) # in pu (motor base)
+    Vm, θ = get_voltage(op, PSY.get_bus(device))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -288,6 +280,7 @@ end
 function initialize_dynamic_device!(
     dynamic_wrapper::DynamicWrapper{PSY.SimplifiedSingleCageInductionMachine},
     device::PSY.StaticInjection,
+    op::OperatingPoint,
     ::AbstractVector,
 )
     #Obtain States
@@ -307,16 +300,8 @@ function initialize_dynamic_device!(
     X_p = PSY.get_X_p(dynamic_device)
 
     #PowerFlow Data
-    base_conversion = PSY.get_base_power(device) / base_power
-    if isa(device, PSY.StandardLoad)
-        P0 = get_total_p(device) * base_conversion # in pu (motor base)
-        Q0 = get_total_q(device) * base_conversion # in pu (motor base)
-    else
-        P0 = PSY.get_active_power(device) * base_conversion # in pu (motor base)
-        Q0 = PSY.get_reactive_power(device) * base_conversion # in pu (motor base)
-    end
-    Vm = PSY.get_magnitude(PSY.get_bus(device))
-    θ = PSY.get_angle(PSY.get_bus(device))
+    P0, Q0 = get_model_power(op, device) # in pu (motor base)
+    Vm, θ = get_voltage(op, PSY.get_bus(device))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -389,6 +374,7 @@ end
 function initialize_dynamic_device!(
     dynamic_wrapper::DynamicWrapper{PSY.CSVGN1},
     device::PSY.StaticInjection,
+    op::OperatingPoint,
     ::AbstractVector,
 )
     Sbase = get_system_base_power(dynamic_wrapper)
@@ -412,9 +398,9 @@ function initialize_dynamic_device!(
     Rbase = Mbase
 
     # PowerFlow Data
-    Q0 = PSY.get_reactive_power(device) * PSY.get_base_power(device) / Sbase # in pu (system base)
+    Q0 = get_power(op, device)[2] * PSY.get_base_power(device) / Sbase # in pu (system base)
     # TODO: V_abs is the voltage magnitude on the high side of generator step-up transformer, if present.
-    V_abs = PSY.get_magnitude(PSY.get_bus(device))
+    V_abs, _ = get_voltage(op, PSY.get_bus(device))
     Y = Q0 / V_abs^2
 
     V_ref0 = V_abs - (Cbase / Sbase - Y) * 1 / K * Sbase / Mbase
@@ -443,6 +429,7 @@ end
 function initialize_dynamic_device!(
     dynamic_wrapper::DynamicWrapper{PSY.ActiveConstantPowerLoad},
     device::PSY.StaticInjection,
+    op::OperatingPoint,
     ::AbstractVector,
 )
     #Obtain States
@@ -461,16 +448,8 @@ function initialize_dynamic_device!(
     base_power = PSY.get_base_power(dynamic_device)
 
     #PowerFlow Data
-    base_conversion = PSY.get_base_power(device) / base_power
-    if isa(device, PSY.StandardLoad)
-        P0 = get_total_p(device) * base_conversion # in pu (motor base)
-        Q0 = get_total_q(device) * base_conversion # in pu (motor base)
-    else
-        P0 = PSY.get_active_power(device) * base_conversion # in pu (motor base)
-        Q0 = PSY.get_reactive_power(device) * base_conversion # in pu (motor base)
-    end
-    Vm = PSY.get_magnitude(PSY.get_bus(device))
-    θ = PSY.get_angle(PSY.get_bus(device))
+    P0, Q0 = get_model_power(op, device) # in pu (motor base)
+    Vm, θ = get_voltage(op, PSY.get_bus(device))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -548,15 +527,15 @@ end
 function initialize_dynamic_device!(
     dynamic_wrapper::DynamicWrapper{PSY.AggregateDistributedGenerationA},
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     initial_inner_vars::AbstractVector,
 )
     device_states = zeros(PSY.get_n_states(dynamic_wrapper))
     dynamic_device = get_device(dynamic_wrapper)
 
     #Get PowerFlow Data
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
 
     V_R = Vm * cos(θ)

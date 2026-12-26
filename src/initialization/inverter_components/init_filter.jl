@@ -1,7 +1,10 @@
 function initialize_filter!(
     device_states,
     static::PSY.StaticInjection,
-    dynamic_device::DynamicWrapper{PSY.DynamicInverter{C, O, IC, DC, P, PSY.LCLFilter, L}},
+    op::OperatingPoint,
+    dynamic_device::DynamicWrapper{
+        PSY.DynamicInverter{C, AP, RP, IC, DC, P, PSY.LCLFilter, L},
+    },
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
@@ -13,9 +16,8 @@ function initialize_filter!(
     L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #PowerFlow Data
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -95,7 +97,10 @@ end
 function initialize_filter!(
     device_states,
     static::PSY.StaticInjection,
-    dynamic_device::DynamicWrapper{PSY.DynamicInverter{C, O, IC, DC, P, PSY.RLFilter, L}},
+    op::OperatingPoint,
+    dynamic_device::DynamicWrapper{
+        PSY.DynamicInverter{C, AP, RP, IC, DC, P, PSY.RLFilter, L},
+    },
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
@@ -107,9 +112,8 @@ function initialize_filter!(
     L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #PowerFlow Data
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)

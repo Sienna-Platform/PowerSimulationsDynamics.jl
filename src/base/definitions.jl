@@ -136,6 +136,8 @@ const SIMULATION_LOG_FILENAME = "power-simulations-dynamics.log"
 
 const ACCEPTED_CONTROL_REFS = [:V_ref, :ω_ref, :P_ref, :Q_ref]
 
+const ZIPLoads = Union{PSY.StandardLoad, PSY.InterruptibleStandardLoad}
+
 const ACCEPTED_LOADCHANGE_REFS = [
     :P_ref,
     :Q_ref,

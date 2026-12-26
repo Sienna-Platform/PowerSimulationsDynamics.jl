@@ -136,6 +136,7 @@ end
 function DynamicWrapper(
     device::T,
     dynamic_device::D,
+    op::OperatingPoint,
     bus_ix::Int,
     ix_range,
     ode_range,
@@ -148,14 +149,7 @@ function DynamicWrapper(
     component_state_mapping, input_port_mapping =
         state_port_mappings(dynamic_device, device_states)
 
-    # Consider the special case when the static device is StandardLoad
-    if isa(device, PSY.StandardLoad)
-        reactive_power = get_total_q(device)
-    else
-        # A SynchronousCondenser has no active power, so `get_start_power` does not work here.
-        base_conversion = PSY.get_base_power(device) / PSY.get_base_power(dynamic_device)
-        reactive_power = PSY.get_reactive_power(device) * base_conversion
-    end
+    _, reactive_power = get_model_power(op, device)
 
     return DynamicWrapper(
         dynamic_device,
@@ -192,6 +186,7 @@ end
 function DynamicWrapper(
     device::PSY.ThermalStandard,
     dynamic_device::PSY.AggregateDistributedGenerationA,
+    op::OperatingPoint,
     bus_ix::Int,
     ix_range,
     ode_range,
@@ -215,7 +210,7 @@ function DynamicWrapper(
         Base.Ref(PSY.get_V_ref(dynamic_device)),
         Base.Ref(_frequency_ref_pu(dynamic_device, sys_base_freq)),
         Base.Ref(PSY.get_P_ref(dynamic_device)),
-        Base.Ref(last(get_start_power(device, dynamic_device))),
+        Base.Ref(last(get_model_power(op, device))),
         inner_var_range,
         ix_range,
         ode_range,
@@ -240,6 +235,7 @@ end
 function DynamicWrapper(
     device::PSY.Source,
     dynamic_device::D,
+    ::OperatingPoint,
     bus_ix::Int,
     ix_range,
     ode_range,
@@ -410,10 +406,12 @@ end
 
 function StaticWrapper(
     device::T,
+    op::OperatingPoint,
     bus_ix::Int,
     sys_base_power::Float64,
 ) where {T <: PSY.Source}
     bus = PSY.get_bus(device)
+    active_power, reactive_power = get_power(op, device)
     return StaticWrapper{T, BUS_MAP[PSY.get_bustype(bus)]}(
         device,
         sys_base_power,
@@ -515,9 +513,8 @@ end
 function StaticLoadWrapper(
     bus::PSY.Bus,
     loads::Vector{PSY.ElectricLoad},
+    op::OperatingPoint,
     bus_ix::Int,
-    sys_base_power::Float64,
-    sys::PSY.System,
 )
     P_power = 0.0
     P_current = 0.0
@@ -553,10 +550,11 @@ function StaticLoadWrapper(
         end
     end
 
+    _, voltage_angle = get_voltage(op, bus)
     return StaticLoadWrapper(
         bus,
-        PSY.get_magnitude(bus),
-        PSY.get_angle(bus),
+        get_load_V_ref(op, bus),
+        voltage_angle,
         P_power,
         P_current,
         P_impedance,

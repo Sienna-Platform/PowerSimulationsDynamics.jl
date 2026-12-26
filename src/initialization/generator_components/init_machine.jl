@@ -5,6 +5,7 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.BaseMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -14,9 +15,8 @@ function initialize_mach_shaft!(
     P <: PSY.PowerSystemStabilizerDynamics,
 }
     #PowerFlow Data
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -78,6 +78,7 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.OneDOneQMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -87,9 +88,8 @@ function initialize_mach_shaft!(
     P <: PSY.PowerSystemStabilizerDynamics,
 }
     #PowerFlow Data
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -164,6 +164,7 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.SauerPaiMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -174,9 +175,8 @@ function initialize_mach_shaft!(
 }
     #PowerFlow Data
 
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -276,6 +276,7 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.MarconatoMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -286,9 +287,8 @@ function initialize_mach_shaft!(
 }
     #PowerFlow Data
 
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -384,6 +384,7 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
         PSY.DynamicGenerator{PSY.SimpleMarconatoMachine, S, A, TG, P},
     },
@@ -396,9 +397,8 @@ function initialize_mach_shaft!(
 }
     #PowerFlow Data
 
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -488,6 +488,7 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
         PSY.DynamicGenerator{PSY.AndersonFouadMachine, S, A, TG, P},
     },
@@ -500,9 +501,8 @@ function initialize_mach_shaft!(
 }
     #PowerFlow Data
 
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -595,6 +595,7 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.SimpleAFMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -605,9 +606,8 @@ function initialize_mach_shaft!(
 }
     #PowerFlow Data
 
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -689,6 +689,7 @@ end
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -700,9 +701,8 @@ function initialize_mach_shaft!(
 }
     #PowerFlow Data
 
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -840,6 +840,7 @@ end
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
         PSY.DynamicGenerator{PSY.SalientPoleQuadratic, S, A, TG, P},
     },
@@ -853,9 +854,8 @@ function initialize_mach_shaft!(
 
     #PowerFlow Data
 
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -966,6 +966,7 @@ end
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
         PSY.DynamicGenerator{PSY.SalientPoleExponential, S, A, TG, P},
     },
@@ -979,9 +980,8 @@ function initialize_mach_shaft!(
 
     #PowerFlow Data
 
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
