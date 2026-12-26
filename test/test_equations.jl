@@ -1491,3 +1491,14 @@ end
     @test abs(get_final_injection(sim, 101)) < 1e-5
     @test abs(get_activepower_series(read_results(sim), get_name(source))[2][end]) < 1e-6
 end
+
+@testset "Internal voltage of a PeriodicVariableSource" begin
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    source = add_periodic_source!(sys, 0.05, 0.02)
+    results = read_results(run_equation_case(sys))
+    times, V = get_state_series(results, (get_name(source), :Vt))
+    θ = get_state_series(results, (get_name(source), :θt))[2]
+    @test V ≈ V[1] .+ 0.05 .* sin.(10pi .* times) atol = 1e-6
+    @test θ ≈ θ[1] .+ 0.02 .* sin.(2pi .* times) atol = 1e-6
+end

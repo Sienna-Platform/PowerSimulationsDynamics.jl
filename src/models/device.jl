@@ -242,7 +242,7 @@ function device!(
     end
 
     ω_θ = PSY.get_internal_angle_frequencies(get_device(dynamic_device))
-    ω_V = PSY.get_internal_angle_frequencies(get_device(dynamic_device))
+    ω_V = PSY.get_internal_voltage_frequencies(get_device(dynamic_device))
 
     dV = 0
     for (ix, A) in
