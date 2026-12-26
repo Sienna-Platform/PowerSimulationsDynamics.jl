@@ -743,10 +743,8 @@ function _field_voltage(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
-    Vf0 = PSY.get_Vf(avr)
     ts, _ = post_proc_state_series(res, (name, :δ), dt, unique_timestamps)
-    Vf = Vf0 * ones(length(ts))
-    return ts, Vf
+    return ts, _get_reference_series(res, name, :V_ref, PSY.get_Vf(avr), ts)
 end
 
 """
@@ -898,7 +896,7 @@ function _field_voltage(
     # Obtain PSS output
     _, Vs = post_proc_pss_output_series(res, name, dt, unique_timestamps)
 
-    V_ref = PSY.get_V_ref(avr)
+    V_ref = _get_reference_series(res, name, :V_ref, PSY.get_V_ref(avr), ts)
 
     #Get parameters
     Tr = PSY.get_Tr(avr)
@@ -918,7 +916,7 @@ function _field_voltage(
 
     Efd = zeros(length(ts))
     for (ix, t) in enumerate(ts)
-        pid_input = V_ref + Vs[ix] - Vm[ix]
+        pid_input = V_ref[ix] + Vs[ix] - Vm[ix]
         pi_out, dx_i = pi_block_nonwindup(pid_input, x_i[ix], K_pa, K_ia, Va_min, Va_max)
         pd_out, dx_d = high_pass_mass_matrix(pid_input, x_d[ix], K_da, T_da)
         Va = pi_out + pd_out
@@ -1063,13 +1061,9 @@ function _mechanical_torque(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
-    # TODO: This will not plot correctly when changing P_ref in a callback
     ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
-    setpoints = get_setpoints(res)
-    P_ref = setpoints[name]["P_ref"]
-    efficiency = PSY.get_efficiency(tg)
-    τm0 = P_ref * efficiency
-    return ts, τm0 * ones(length(ts))
+    P_ref = _get_reference_series(res, name, :P_ref, PSY.get_P_ref(tg), ts)
+    return ts, P_ref * PSY.get_efficiency(tg)
 end
 
 """
@@ -1112,21 +1106,19 @@ function _mechanical_torque(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
-    # TODO: This will not plot correctly when changing P_ref in a callback
     # Get params
-    setpoints = get_setpoints(res)
-    P_ref = setpoints[name]["P_ref"]
-    ω_ref = setpoints[name]["ω_ref"]
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     T1 = PSY.get_T1(tg)
     T2 = PSY.get_T2(tg)
     # Get state results
     ts, xg = post_proc_state_series(res, (name, :xg), dt, unique_timestamps)
     _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    P_ref = _get_reference_series(res, name, :P_ref, PSY.get_P_ref(tg), ts)
+    ω_ref = _get_speed_reference_series(res, name, ts)
     τm = zeros(length(ts))
     for ix in 1:length(ts)
-        y_ll, _ = lead_lag(inv_R * (ω_ref - ω[ix]), xg[ix], 1.0, T1, T2)
-        τm[ix] = y_ll + P_ref
+        y_ll, _ = lead_lag(inv_R * (ω_ref[ix] - ω[ix]), xg[ix], 1.0, T1, T2)
+        τm[ix] = y_ll + P_ref[ix]
     end
     return ts, τm
 end
@@ -1142,10 +1134,7 @@ function _mechanical_torque(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
-    # TODO: This will not plot correctly when changing P_ref in a callback
     # Get params
-    setpoints = get_setpoints(res)
-    P_ref = setpoints[name]["P_ref"]
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     T1 = PSY.get_T1(tg)
     T2 = PSY.get_T2(tg)
@@ -1156,6 +1145,7 @@ function _mechanical_torque(
     ts, x_g1 = post_proc_state_series(res, (name, :x_g1), dt, unique_timestamps)
     _, x_g2 = post_proc_state_series(res, (name, :x_g2), dt, unique_timestamps)
     _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    P_ref = _get_reference_series(res, name, :P_ref, PSY.get_P_ref(tg), ts)
     ref_in = inv_R * (P_ref .- (ω .- 1.0))
     τm = zeros(length(ts))
     for ix in 1:length(ts)
@@ -1233,13 +1223,11 @@ function _mechanical_torque(
     q_nl = PSY.get_q_nl(tg)
     At = PSY.get_At(tg)
     D_T = PSY.get_D_T(tg)
-    setpoints = get_setpoints(res)
-    ω_ref = setpoints[name]["ω_ref"]
     # Get state results
     ts, x_g3 = post_proc_state_series(res, (name, :x_g3), dt, unique_timestamps)
     _, x_g4 = post_proc_state_series(res, (name, :x_g4), dt, unique_timestamps)
     _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
-    Δω = ω .- ω_ref
+    Δω = ω .- _get_speed_reference_series(res, name, ts)
     h = (x_g4 ./ x_g3) .^ 2
     τm = ((x_g4 .- q_nl) .* h * At - D_T * Δω .* x_g3) ./ ω
     return ts, τm
@@ -1262,12 +1250,11 @@ function _mechanical_torque(
     power_gate_openings = PSY.get_power_gate_openings(tg)
     A_tw = PSY.get_A_tw(tg)
     Tw = PSY.get_Tw(tg)
-    setpoints = get_setpoints(res)
-    ω_ref = setpoints[name]["ω_ref"]
     # Get state results
     ts, x_g7 = post_proc_state_series(res, (name, :x_g7), dt, unique_timestamps)
     _, x_g6 = post_proc_state_series(res, (name, :x_g6), dt, unique_timestamps)
     _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    Δω = ω .- _get_speed_reference_series(res, name, ts)
     Pe = similar(x_g7)
     for (ix, x7) in enumerate(x_g7)
         x6 = x_g6[ix]
@@ -1275,7 +1262,7 @@ function _mechanical_torque(
             three_level_gate_to_power_map(x6, gate_openings, power_gate_openings)
         Tz = A_tw * Tw
         ll_out, _ = lead_lag(power_at_gate, x7, 1.0, -Tz, Tz / 2.0)
-        Pe[ix] = ll_out - D_turb * (ω[ix] - ω_ref)
+        Pe[ix] = ll_out - D_turb * Δω[ix]
     end
     τm = Pe ./ ω
     return ts, τm
@@ -1293,13 +1280,12 @@ function _mechanical_torque(
     gate_openings = PSY.get_gate_openings(tg)
     power_gate_openings = PSY.get_power_gate_openings(tg)
     Tw = PSY.get_Tw(tg)
-    setpoints = get_setpoints(res)
-    ω_ref = setpoints[name]["ω_ref"]
 
     # Get state results
     ts, x_g7 = post_proc_state_series(res, (name, :x_g7), dt, unique_timestamps)
     _, x_g6 = post_proc_state_series(res, (name, :x_g6), dt, unique_timestamps)
     _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    Δω = ω .- _get_speed_reference_series(res, name, ts)
     Pm = similar(x_g7)
 
     for (ix, x7) in enumerate(x_g7)
@@ -1307,7 +1293,7 @@ function _mechanical_torque(
         power_at_gate =
             three_level_gate_to_power_map(x6, gate_openings, power_gate_openings)
         ll_out, _ = lead_lag(power_at_gate, x7, 1.0, -Tw, Tw / 2.0)
-        Pm[ix] = ll_out - D * (ω[ix] - ω_ref)
+        Pm[ix] = ll_out - D * Δω[ix]
     end
     τm = Pm ./ ω
     return ts, τm

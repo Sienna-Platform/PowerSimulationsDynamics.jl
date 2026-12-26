@@ -1852,3 +1852,73 @@ end
     end
     @test first_ode ≈ second_ode atol = 1e-12
 end
+
+@testset "Mechanical torque of $name after a change of $signal" for (name, governor) in (
+        ("TGFixed", tg_none()),
+        ("TGTypeII", tg_type2()),
+        (
+            "SteamTurbineGov1",
+            PSY.get_prime_mover(psse_unit("TGOV1/ThreeBus_TGOV1.dyr")),
+        ),
+        (
+            "HydroTurbineGov",
+            PSY.get_prime_mover(psse_unit("HYGOV/ThreeBus_HYGOV.dyr")),
+        ),
+        (basename.(GOVERNOR_FILES) .=> PSY.get_prime_mover.(psse_unit.(GOVERNOR_FILES)))...,
+    ), signal in (:P_ref, :ω_ref)
+    sys = build_equation_case(machine_genrou())
+    unit = replace_parts!(sys, "generator-102-1"; prime_mover = governor)
+    start = get_setpoints(Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0)))
+    value = 1.02 * start["generator-102-1"][String(signal)]
+    sim = run_equation_case(sys, ControlReferenceChange(0.1, unit, signal, value))
+    results = read_results(sim)
+    times, torque = get_mechanical_torque_series(results, "generator-102-1")
+    @test torque[end] ≈ get_model_value(sim, "generator-102-1", PSID.τm_var) atol = 1e-6
+    before = times .<= 0.1
+    @test torque[before] ≈ fill(0.8, count(before)) atol = 1e-6
+end
+
+@testset "Field voltage of $name after a change of V_ref" for (name, avr, value) in (
+    ("AVRFixed", avr_fixed(), 2.5),
+    ("ST6B", psse_avr("ST6B/ThreeBus_ST6B.dyr"), 1.03),
+)
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    set_start_limit!(avr)
+    unit = replace_parts!(sys, "generator-102-1"; avr)
+    sim = run_equation_case(sys, ControlReferenceChange(0.1, unit, :V_ref, value))
+    results = read_results(sim)
+    times, Vf = get_field_voltage_series(results, "generator-102-1")
+    @test Vf[end] ≈ get_model_value(sim, "generator-102-1", PSID.Vf_var) atol = 1e-6
+    before = times .<= 0.1
+    @test maximum(abs, Vf[before] .- Vf[1]) < 1e-6
+end
+
+function replace_with_inverter!(sys, name; parts...)
+    generator = get_component(ThermalStandard, sys, name)
+    remove_component!(sys, get_dynamic_injector(generator))
+    inverter = DynamicInverter(;
+        name = name,
+        ω_ref = 1.0,
+        converter = converter_high_power(),
+        inner_control = inner_control(),
+        dc_source = dc_source_hv(),
+        freq_estimator = no_pll(),
+        filter = filt(),
+        parts...,
+    )
+    add_component!(sys, inverter, generator)
+    return inverter
+end
+
+@testset "Frequency of $name after a change of $signal" for (name, outer) in (
+        ("a droop inverter", outer_control_droop()),
+        ("an oscillator inverter", outer_voc()),
+    ), (signal, value) in ((:P_ref, 0.6), (:Q_ref, 0.3))
+    sys = build_equation_case()
+    replace_with_inverter!(sys, "generator-102-1"; outer_control = outer)
+    unit = get_component(DynamicInverter, sys, "generator-102-1")
+    sim = run_equation_case(sys, ControlReferenceChange(0.1, unit, signal, value))
+    ω = get_frequency_series(read_results(sim), "generator-102-1")[2]
+    @test ω[1] ≈ 1.0 atol = 1e-6
+    @test ω[end] ≈ get_model_value(sim, "generator-102-1", PSID.ω_oc_var) atol = 1e-6
+end

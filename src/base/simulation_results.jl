@@ -53,6 +53,30 @@ function _first_index_after(ts, time::Float64)
     return ix <= length(ts) && ts[ix] == time ? ix + 1 : ix
 end
 
+_is_reference_change(::Perturbation, ::String, ::Symbol) = false
+_is_reference_change(pert::ControlReferenceChange, name::String, signal::Symbol) =
+    PSY.get_name(pert.device) == name && pert.signal == signal
+
+# Reference `signal` of a unit at the times `ts`, with its ControlReferenceChange
+function _get_reference_series(
+    res::SimulationResults,
+    name::String,
+    signal::Symbol,
+    start_value::Float64,
+    ts,
+)
+    series = fill(start_value, length(ts))
+    for pert in _get_events(pert -> _is_reference_change(pert, name, signal), res)
+        series[_first_index_after(ts, pert.time):end] .= pert.ref_value
+    end
+    return series
+end
+
+function _get_speed_reference_series(res::SimulationResults, name::String, ts)
+    unit = PSY.get_component(PSY.DynamicInjection, get_system(res), name)
+    return _get_reference_series(res, name, :ω_ref, PSY.get_ω_ref(unit), ts)
+end
+
 _is_trip(::Perturbation, ::String) = false
 _is_trip(pert::GeneratorTrip, name::String) = PSY.get_name(pert.device) == name
 
