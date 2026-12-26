@@ -682,6 +682,9 @@ function initialize_avr!(
     if SW1_Flag == 1
         error("Source from generator terminal voltage not supported.")
     end
+    if SW1_Flag < 1
+        @warn "The ST8C of $(PSY.get_name(dynamic_device)) has SW1_Flag = $SW1_Flag, the source from the terminal voltage. The simulation does not support this source and uses the constant source K_p."
+    end
     K_pr = PSY.get_K_pr(avr)
     K_ir = PSY.get_K_ir(avr)
     Vpi_min, Vpi_max = PSY.get_Vpi_lim(avr)

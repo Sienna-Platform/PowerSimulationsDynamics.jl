@@ -2372,3 +2372,19 @@ end
     @test isempty(get_input_warnings(sys, text))
     @test length(get_input_warnings(sys, text; frame = ConstantFrequency())) == expected
 end
+
+@testset "Warning for the source of an ST8C with SW1_Flag = $flag" for (flag, expected) in
+                                                                       (
+    (0, true),
+    (2, false),
+)
+    avr = psse_avr("ST8C/ThreeBus_ST8C.dyr")
+    PSY.set_SW1_Flag!(avr, flag)
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    replace_parts!(sys, "generator-102-1"; avr = avr)
+    folder = mktempdir()
+    sim = Simulation(MassMatrixModel, sys, folder, (0.0, 1.0))
+    @test sim.status == PSID.BUILT
+    text = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
+    @test occursin("ST8C of generator-102-1 has SW1_Flag = 0", text) == expected
+end
