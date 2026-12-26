@@ -1782,6 +1782,32 @@ function pss_with_torque()
     return pss
 end
 
+# Derivatives of the unit at 102 from two evaluations at one point
+function evaluate_twice(inputs)
+    unit = PSID.get_dynamic_wrapper(inputs, "generator-102-1")
+    # Any operating point is good, but the speed and the gates need values larger than zero
+    states = collect(range(0.5, 1.0; length = length(PSID.get_ix_range(unit))))
+    inner_vars = zeros(PSID.GEN_INNER_VARS_SIZE)
+    # The second evaluation has the inner variables of the first one
+    return map(1:2) do _
+        ode = zero(states)
+        PSID.device!(
+            states,
+            ode,
+            1.0,
+            0.1,
+            [0.0],
+            [0.0],
+            [1.0],
+            inner_vars,
+            unit,
+            nothing,
+            0.0,
+        )
+        return ode
+    end
+end
+
 @testset "The electric torque comes before $name" for (name, parts) in (
         (
             "DEGOV1",
@@ -1809,28 +1835,7 @@ end
     sys = build_equation_case(machine; avr = avr_none())
     replace_parts!(sys, "generator-102-1"; parts...)
     inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
-    unit = PSID.get_dynamic_wrapper(inputs, "generator-102-1")
-    # Any operating point is good, but the speed and the gates need values larger than zero
-    states = collect(range(0.5, 1.0; length = length(PSID.get_ix_range(unit))))
-    inner_vars = zeros(PSID.GEN_INNER_VARS_SIZE)
-    # The second evaluation has the inner variables of the first one
-    first_ode, second_ode = map(1:2) do _
-        ode = zero(states)
-        PSID.device!(
-            states,
-            ode,
-            1.0,
-            0.1,
-            [0.0],
-            [0.0],
-            [1.0],
-            inner_vars,
-            unit,
-            nothing,
-            0.0,
-        )
-        return ode
-    end
+    first_ode, second_ode = evaluate_twice(inputs)
     @test first_ode ≈ second_ode atol = 1e-12
 end
 
@@ -2215,40 +2220,42 @@ end
 end
 
 # A PSS2C at bus 102 that measures a power between 0.8 and 0.8884
+build_switch_pss(PSSOFF, PSSON; input_code_2 = 3) = PSS2C(;
+    input_code_1 = 1,
+    remote_bus_control_1 = 0,
+    input_code_2 = input_code_2,
+    remote_bus_control_2 = 0,
+    M_rtf = 5,
+    N_rtf = 1,
+    Tw1 = 1.5,
+    Tw2 = 1.5,
+    T6 = 0.0,
+    Tw3 = 1.5,
+    Tw4 = 0.0,
+    T7 = 1.5,
+    Ks2 = 0.1875,
+    Ks3 = 1.0,
+    T8 = 0.5,
+    T9 = 0.1,
+    Ks1 = 20.0,
+    T1 = 0.6,
+    T2 = 0.045,
+    T3 = 0.6,
+    T4 = 0.045,
+    T10 = 1.0,
+    T11 = 1.0,
+    Vs1_lim = (-2.0, 2.0),
+    Vs2_lim = (-2.0, 2.0),
+    Vst_lim = (-0.1, 0.1),
+    T12 = 1.0,
+    T13 = 1.0,
+    PSS_Hysteresis_param = (PSSOFF, PSSON),
+    Xcomp = 1.0,
+    Tcomp = 1.0,
+)
+
 function build_switch_case(PSSON; PSSOFF = 0.801, model = MassMatrixModel)
-    pss = PSS2C(;
-        input_code_1 = 1,
-        remote_bus_control_1 = 0,
-        input_code_2 = 3,
-        remote_bus_control_2 = 0,
-        M_rtf = 5,
-        N_rtf = 1,
-        Tw1 = 1.5,
-        Tw2 = 1.5,
-        T6 = 0.0,
-        Tw3 = 1.5,
-        Tw4 = 0.0,
-        T7 = 1.5,
-        Ks2 = 0.1875,
-        Ks3 = 1.0,
-        T8 = 0.5,
-        T9 = 0.1,
-        Ks1 = 20.0,
-        T1 = 0.6,
-        T2 = 0.045,
-        T3 = 0.6,
-        T4 = 0.045,
-        T10 = 1.0,
-        T11 = 1.0,
-        Vs1_lim = (-2.0, 2.0),
-        Vs2_lim = (-2.0, 2.0),
-        Vst_lim = (-0.1, 0.1),
-        T12 = 1.0,
-        T13 = 1.0,
-        PSS_Hysteresis_param = (PSSOFF, PSSON),
-        Xcomp = 1.0,
-        Tcomp = 1.0,
-    )
+    pss = build_switch_pss(PSSOFF, PSSON)
     avr = PSY.SEXS(; Ta_Tb = 0.4, Tb = 5.0, K = 20.0, Te = 0.1, V_lim = (-5.0, 5.0))
     sys = build_equation_case(machine_genrou(); avr = avr_type1())
     unit = replace_parts!(sys, "generator-102-1"; avr = avr, pss = pss)
@@ -2765,4 +2772,18 @@ end
     end
     add_component!(sys, load)
     test_power_flow_voltages(run_equation_case(sys), sys)
+end
+
+@testset "The output of a PSS2C with equal limits uses the present torque" begin
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    replace_parts!(
+        sys,
+        "generator-102-1";
+        machine = machine_oneDoneQ(),
+        avr = PSY.SEXS(; Ta_Tb = 0.4, Tb = 5.0, K = 20.0, Te = 0.1, V_lim = (-50.0, 50.0)),
+        pss = build_switch_pss(0.0, 0.0; input_code_2 = 1),
+    )
+    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    first_ode, second_ode = evaluate_twice(inputs)
+    @test first_ode ≈ second_ode atol = 1e-12
 end
