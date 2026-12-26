@@ -1556,3 +1556,45 @@ end
     P = get_activepower_series(read_results(sim), "unit")[2]
     @test maximum(abs, P .- 0.2) < 1e-6
 end
+
+@testset "$source_type at a bus that is not the reference bus" for source_type in
+                                                                   (
+    Source,
+    PeriodicVariableSource,
+)
+    sys = build_equation_case()
+    source = Source(;
+        name = "source",
+        available = true,
+        active_power = 0.0,
+        reactive_power = 0.0,
+        bus = get_component(ACBus, sys, "BUS 3"),
+        R_th = 0.0,
+        X_th = 0.1,
+        base_power = 100.0,
+        active_power_limits = (min = -10.0, max = 10.0),
+        reactive_power_limits = (min = -10.0, max = 10.0),
+    )
+    add_component!(sys, source)
+    source_type == Source || add_periodic_source!(sys, 0.0, 0.0)
+    change = ControlReferenceChange(
+        0.1,
+        get_component(DynamicGenerator, sys, "generator-102-1"),
+        :P_ref,
+        1.0,
+    )
+    speeds = map((ReferenceBus(), ConstantFrequency())) do frequency_reference
+        sim = Simulation(
+            MassMatrixModel,
+            sys,
+            mktempdir(),
+            (0.0, 3.0),
+            change;
+            frequency_reference,
+        )
+        @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = 0.01) ==
+              PSID.SIMULATION_FINALIZED
+        return get_state_series(read_results(sim), ("generator-101-1", :ω))[2]
+    end
+    @test maximum(abs, speeds[1] - speeds[2]) < 1e-6
+end
