@@ -1120,6 +1120,11 @@ function device!(
     h,
     t,
 ) where {T <: ACCEPTED_REAL_TYPES}
+    if get_connection_status(dynamic_device) < 1.0
+        output_ode .= zero(T)
+        return
+    end
+
     Freq_Flag = PSY.get_Freq_Flag(get_device(dynamic_device))
     _mdl_ode_AggregateDistributedGenerationA!(
         device_states,

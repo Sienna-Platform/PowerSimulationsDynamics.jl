@@ -1432,3 +1432,34 @@ end
     @test ω[1] ≈ 1.0 atol = 1e-6
     @test all(iszero, ω[times .> 0.1])
 end
+
+# Power that all units and loads inject at a bus, from the voltages at the end and the Ybus
+function get_final_injection(sim, bus_number)
+    results = read_results(sim)
+    ybus = PNM.Ybus(sim.sys; include_constant_impedance_loads = false)
+    lookup = PNM.get_bus_lookup(ybus)
+    V = zeros(ComplexF64, length(lookup))
+    for (number, ix) in lookup
+        V[ix] =
+            get_voltage_magnitude_series(results, number)[2][end] *
+            cis(get_voltage_angle_series(results, number)[2][end])
+    end
+    ix = lookup[bus_number]
+    return V[ix] * conj((ybus.data * V)[ix])
+end
+
+@testset "Trip of a DERA with Freq_Flag = $freq_flag" for freq_flag in (0, 1)
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    add_dera!(sys, "unit"; freq_flag)
+    trip = GeneratorTrip(0.1, get_component(AggregateDistributedGenerationA, sys, "unit"))
+    sim = run_equation_case(sys, trip)
+    results = read_results(sim)
+    injection = complex(
+        get_activepower_series(results, "generator-102-1")[2][end],
+        get_reactivepower_series(results, "generator-102-1")[2][end],
+    )
+    @test injection ≈ get_final_injection(sim, 102) atol = 1e-5
+    @test abs(get_activepower_series(results, "unit")[2][end]) < 1e-6
+    @test abs(get_reactivepower_series(results, "unit")[2][end]) < 1e-6
+end
