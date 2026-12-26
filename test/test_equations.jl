@@ -2139,3 +2139,16 @@ end
     text = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
     @test occursin("I_LR parameter was updated from 1.0 to $limit ", text)
 end
+
+@testset "ESAC1A without the lag of the voltage sensor" begin
+    avr = psse_avr("AC1A/ThreeBus_ESAC1A.dyr")
+    PSY.set_Tr!(avr, 0.0)
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    unit = replace_parts!(sys, "generator-102-1"; avr = avr)
+    sim = run_equation_case(sys, ControlReferenceChange(0.1, unit, :V_ref, 1.05))
+    results = read_results(sim)
+    Vm = get_state_series(results, ("generator-102-1", :Vm))[2]
+    V = get_voltage_magnitude_series(results, 102)[2]
+    @test maximum(V) - minimum(V) > 1e-3
+    @test Vm ≈ V atol = 1e-6
+end
