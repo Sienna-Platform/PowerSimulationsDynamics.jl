@@ -183,6 +183,7 @@ A multiplier of zero is an error.
   - The series of a unit are zero after its trip.
   - The damping of a state in [`small_signal_analysis`](@ref) is that of the mode in which the state takes part the most.
   - A run does not change the initial conditions of the simulation.
+  - The states follow the names of the units, and of the dynamic lines. In 0.16 the order could change between sessions, so do not use a saved vector of 0.16 as `initial_conditions`.
 
 ### Corrected Models
 

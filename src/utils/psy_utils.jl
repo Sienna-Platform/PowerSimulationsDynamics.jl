@@ -30,8 +30,11 @@ function _warn_offline_units(sys::PSY.System)
     return
 end
 
+# The order of the types in a `System` can be different in each session. The states follow the order
+# of the units, so sort them by name.
 function get_injectors_with_dynamics(sys::PSY.System)
-    return PSY.get_components(x -> _filter_function(x), PSY.StaticInjection, sys)
+    units = collect(PSY.get_components(_filter_function, PSY.StaticInjection, sys))
+    return sort!(units; by = PSY.get_name)
 end
 
 function get_injection_without_dynamics(sys::PSY.System)
@@ -49,8 +52,8 @@ _is_line(::PSY.ACBranch) = false
 _is_line(::PSY.Line) = true
 
 """
-Available lines of `sys` that the simulation models with current states: the ones in `names`, and
-all lines when requested.
+Available lines of `sys` that the simulation models with current states, sorted by name: the ones
+in `names`, and all lines when requested.
 """
 function get_dynamic_branches(
     sys::PSY.System,
@@ -76,7 +79,7 @@ function get_dynamic_branches(
             ),
         )
     end
-    return collect(PSY.Line, branches)
+    return sort!(collect(PSY.Line, branches); by = PSY.get_name)
 end
 
 # Real form `[G B; -B G]` of the transpose of `ybus`. `network_model` reads it by columns, and

@@ -2963,10 +2963,10 @@ end
     @test Q_ref * dynamic / 100.0 ≈ Q atol = 1e-6
 end
 
-# The system of `sim` with a SynchronousCondenser in place of the unit at 102
-function replace_with_condenser(sim, base_power)
+# The system of `sim` with a SynchronousCondenser in place of the unit `name`
+function replace_with_condenser(sim, base_power, name = "generator-102-1")
     sys = deepcopy(sim.sys)
-    unit = get_component(ThermalStandard, sys, "generator-102-1")
+    unit = get_component(ThermalStandard, sys, name)
     model = get_dynamic_injector(unit)
     remove_component!(sys, model)
     remove_component!(sys, unit)
@@ -3008,6 +3008,21 @@ end
           PSID.SIMULATION_FINALIZED
     voltages = [get_voltage_magnitude_series(read_results(s), 102)[2] for s in (start, sim)]
     @test voltages[1] ≈ voltages[2] atol = 1e-6
+end
+
+# A System keeps its types in an order that can change. For one of the two systems, that order is not
+# the order of the names.
+@testset "Order of the units with a SynchronousCondenser at $bus" for bus in (101, 102)
+    start = run_equation_case(build_equation_case())
+    sys = replace_with_condenser(start, 100.0, "generator-$bus-1")
+    @test get_name.(PSID.get_injectors_with_dynamics(sys)) ==
+          ["generator-101-1", "generator-102-1"]
+end
+
+@testset "Order of the dynamic lines" begin
+    lines = PSID.get_dynamic_branches(build_equation_case(), String[], true, false)
+    @test length(lines) > 1
+    @test issorted(get_name.(lines))
 end
 
 get_model_ybus(sys) =
