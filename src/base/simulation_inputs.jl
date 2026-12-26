@@ -28,6 +28,7 @@ struct SimulationInputs
         sys::PSY.System,
         ::T,
     ) where {T <: Union{ConstantFrequency, ReferenceBus}}
+        _warn_hvdc_lines(sys)
         n_buses = get_n_buses(sys)
         Ybus, lookup = _get_ybus(sys)
 
@@ -163,6 +164,14 @@ function SimulationInputs(
     frequency_reference::Union{ConstantFrequency, ReferenceBus},
 )
     return SimulationInputs(sys, frequency_reference)
+end
+
+# The power flow includes these lines
+function _warn_hvdc_lines(sys::PSY.System)
+    lines = PSY.get_components(PSY.get_available, PSY.TwoTerminalHVDC, sys)
+    isempty(lines) && return
+    @warn "The simulation has no model of HVDC lines, so it does not have the power of $(join(PSY.get_name.(lines), ", ")) and starts away from the power flow. Set these lines to unavailable, and add their power as a load at each end."
+    return
 end
 
 function _wrap_dynamic_injector_data(sys::PSY.System, lookup, injection_start::Int)

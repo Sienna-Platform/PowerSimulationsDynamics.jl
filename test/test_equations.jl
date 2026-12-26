@@ -1598,3 +1598,24 @@ end
     end
     @test maximum(abs, speeds[1] - speeds[2]) < 1e-6
 end
+
+@testset "A HVDC line gives a warning" begin
+    sys = build_equation_case()
+    line = TwoTerminalGenericHVDCLine(;
+        name = "dc-line",
+        available = true,
+        active_power_flow = 0.3,
+        arc = get_component(Arc, sys, "BUS 1 -> BUS 3"),
+        active_power_limits_from = (min = -1.0, max = 1.0),
+        active_power_limits_to = (min = -1.0, max = 1.0),
+        reactive_power_limits_from = (min = -1.0, max = 1.0),
+        reactive_power_limits_to = (min = -1.0, max = 1.0),
+        loss = LinearCurve(0.0),
+    )
+    add_component!(sys, line)
+    @test_logs (:warn, r"dc-line") match_mode = :any PSID.SimulationInputs(
+        MassMatrixModel,
+        sys,
+        ReferenceBus(),
+    )
+end
