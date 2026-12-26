@@ -13,7 +13,7 @@ Assumes the including scope defines `const PSY = PowerSystems` (or `import Power
 =#
 
 """
-    mutable struct SEXSGE <: PSY.AVR
+    mutable struct SEXSGE <: PSY.ExcitationSystemDynamics
 
 GE Simplified Excitation System (SEXS_GE). Relative to `SEXS` it adds:
   * a voltage transducer lag `Tr`           -> state `Vm`
@@ -22,7 +22,7 @@ GE Simplified Excitation System (SEXS_GE). Relative to `SEXS` it adds:
 
 States (all differential): `Vm, Vr, Vi, Vf`.
 """
-mutable struct SEXSGE <: PSY.AVR
+mutable struct SEXSGE <: PSY.ExcitationSystemDynamics
     "Ratio of lead and lag time constants, Ta/Tb"
     Ta_Tb::Float64
     "Lag time constant, Tb (s)"
@@ -50,7 +50,7 @@ mutable struct SEXSGE <: PSY.AVR
     "(**Do not modify.**) SEXSGE has 4 states"
     n_states::Int
     "(**Do not modify.**) SEXSGE has 4 differential states"
-    states_types::Vector{PSY.StateTypes}
+    states_types::Vector{PSY.StateTypes.Value}
     "(**Do not modify.**) PowerSystems.jl internal reference"
     internal::PSY.InfrastructureSystemsInternal
 end

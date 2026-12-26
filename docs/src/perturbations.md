@@ -82,6 +82,8 @@ three_fault = [ns2, ns3]
 
 that can be passed as a perturbation argument in the Simulation construction.
 
+**Note:** If the simulation uses [Dynamic Branches](@ref), the new admittance matrix must leave them out.
+
 ### Example 3: [`BranchTrip`](@ref)
 
 Consider the following 2 bus system defined by:
@@ -125,6 +127,8 @@ A Branch Trip of Circuit 2 at time ``t = 1.0`` seconds, can be implemented as:
 ```julia
 b_trip = BranchTrip(1.0, Line, "Circuit2")
 ```
+
+**Note:** [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref) give an error for [Dynamic Branches](@ref) and three-winding transformers.
 
 **Note:** Islanding is currently not supported in `PowerSimulationsDynamics.jl`. If a [`BranchTrip`](@ref) isolates a generation unit, the system may diverge due to the isolated generator.
 

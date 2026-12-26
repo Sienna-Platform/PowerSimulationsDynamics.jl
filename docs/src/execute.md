@@ -26,7 +26,7 @@ Results can be explored using:
 results = read_results(sim)
 ```
 
-Similarly, a [`MassMatrixModel`](@ref) can be executed using `Rodas4` solver.
+Similarly, a [`MassMatrixModel`](@ref) can be executed using `Rodas5P` solver.
 
 ```julia
 using OrdinaryDiffEq
@@ -37,7 +37,7 @@ sim2 = Simulation(
     (0.0, 20.0),
     perturbation,
 )
-execute!(sim2, Rodas4())
+execute!(sim2, Rodas5P())
 ```
 
 ## Exploring the Solution

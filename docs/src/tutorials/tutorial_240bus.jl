@@ -19,6 +19,10 @@ using OrdinaryDiffEq
 #     examples in the documentation and tutorials. Normally you would pass your local files
 #     to create the system data instead of calling the function [`PowerSystemCaseBuilder.build_system`](@extref).
 #
+# !!! warning
+#     `PowerSystemCaseBuilder.jl` does not have this system for the current version of
+#     `PowerSystems.jl` yet, so this page shows the code without its output.
+#
 # ## Load the system and transform load data
 #
 # To load the system we use `PowerSystemCaseBuilder.jl`:
@@ -67,7 +71,7 @@ res_ida = read_results(sim_ida)
 v1101_ida = get_voltage_magnitude_series(res_ida, 1101);
 plot(v1101_ida)
 
-# ## Run the simulation using Rodas4()
+# ## Run the simulation using Rodas5P()
 #
 # In this case, we will use a [`MassMatrixModel`](@ref) formulation, for more details about the
 # formulation checkout the [Models](@ref) section
@@ -81,7 +85,7 @@ sim_rodas = Simulation(
     console_level = Logging.Info,
 )
 
-# We will now run the simulation using OrdinaryDiffEq.jl solver Rodas4() by specifying the
+# We will now run the simulation using OrdinaryDiffEq.jl solver Rodas5P() by specifying the
 # tolerance we want for the simulation. In our experience with this solver, solution times
 # are faster when supplying information about the atol and rtol values as we can see in the
 # example. The solver will also work with a specified dtmax but take a significantly longer
@@ -91,7 +95,7 @@ sim_rodas = Simulation(
 
 execute!(
     sim_rodas,
-    Rodas4();
+    Rodas5P();
     saveat = 0.01,
     abstol = 1e-6,
     reltol = 1e-6,

@@ -7,10 +7,11 @@
 #
 # This tutorial presents a simulation of a three-bus system, with an infinite bus (represented
 # as a voltage source behind an impedance) at bus 1, a one d- one q- machine on bus 2 and an
-# inverter of 19 states, as a virtual synchronous machine at bus 3. The perturbation will be
-# the trip of two of the three circuits (triplicating its resistance and impedance) of the
-# line that connects bus 1 and bus 3. This case also consider a dynamic line model for
-# connection between buses 2 and 3. We will compare it against a system without dynamic lines.
+# inverter of 19 states, as a virtual synchronous machine at bus 3. The perturbation triples the
+# resistance and reactance of the line that connects bus 1 and bus 3, as when two of its three
+# circuits trip. We will compare two models of the line between buses 2 and 3: a static line,
+# which is part of the admittance matrix, and a dynamic line, whose current follows
+# differential equations. See [Dynamic Branches](@ref).
 #
 # It is recommended to check the OMIB tutorial first, since that includes more details and
 # explanations on all definitions and functions.
@@ -19,7 +20,6 @@
 
 using PowerSimulationsDynamics
 using PowerSystems
-using PowerNetworkMatrices
 using PowerSystemCaseBuilder
 using Sundials
 using Plots
@@ -33,36 +33,23 @@ using Plots
 #
 # Load the system using `PowerSystemCaseBuilder.jl`:
 
-threebus_sys = build_system(PSIDSystems, "Three Bus Dynamic data Example System")
+threebus_sys = build_system(PSIDTestSystems, "psid_test_threebus_machine_vsm")
 
-# In addition, we will create a new copy of the system on which we will simulate the same
-# case, but will consider dynamic lines:
+# The infinite bus has no generator that gives its voltage, so we set it for the power flow:
 
-threebus_sys_dyn = deepcopy(threebus_sys);
+ref_bus = first(get_components(x -> get_bustype(x) == ACBusTypes.REF, ACBus, threebus_sys))
+set_voltage_setpoint!(ref_bus, 1.02)
 
-# ### Step 3: Create the fault and simulation on the Static Lines system
+# ### Step 3: Create the fault and simulation with static lines
 #
-# First, we construct the perturbation, by properly computing the new Ybus on the system:
+# First, we construct the perturbation:
 
-#Make a copy of the original system
-sys2 = deepcopy(threebus_sys)
-#Triplicates the impedance of the line named "BUS 1-BUS 3-i_1"
-fault_branches = get_components(ACBranch, sys2)
-for br in fault_branches
-    if get_name(br) == "BUS 1-BUS 3-i_1"
-        br.r = 3 * br.r
-        br.x = 3 * br.x
-        b_new = (from = br.b.from / 3, to = br.b.to / 3)
-        br.b = b_new
-    end
-end
-#Obtain the new Ybus, without the loads, because the simulation has its own model of them
-Ybus_fault = Ybus(sys2; include_constant_impedance_loads = false).data
-#Define Fault: Change of YBus
-Ybus_change = NetworkSwitch(
+fault = BranchImpedanceChange(
     1.0, #change at t = 1.0
-    Ybus_fault, #New YBus
-);
+    Line, #type of branch
+    "BUS 1-BUS 3-i_1", #name of the branch
+    3.0, #multiplier of the series impedance
+)
 
 # Now, we construct the simulation:
 
@@ -75,7 +62,7 @@ sim = Simulation(
     threebus_sys, #system
     pwd(), #folder to output results
     tspan, #time span
-    Ybus_change, #Type of perturbation
+    fault, #Type of perturbation
 )
 
 # We can obtain the initial conditions as:
@@ -83,7 +70,7 @@ sim = Simulation(
 #Print the initial states. It also give the symbols used to describe those states.
 show_states_initial_value(sim)
 
-# ### Step 4: Run the simulation of the Static Lines System
+# ### Step 4: Run the simulation with static lines
 
 #Run the simulation
 execute!(
@@ -101,56 +88,23 @@ zoom = [
     (ix, s) in enumerate(series2[1]) if (s > 0.90 && s < 1.6)
 ];
 
-# ### Step 3.1: Create the fault and simulation on the Dynamic Lines system
+# ### Step 6: Create the simulation with a dynamic line
 #
-# An important aspect to consider is that DynamicLines must not be considered in the
-# computation of the Ybus. First we construct the Dynamic Line, by finding the Line named
-# "BUS 2-BUS 3-i_1", and then adding it to the system.
+# The keyword `dynamic_branches` takes the names of the branches to model with differential
+# equations. The system does not change, so we use the same system and the same perturbation:
 
-## get component return the Branch on threebus_sys_dyn named "BUS 2-BUS 3-i_1"
-dyn_branch = DynamicBranch(get_component(Line, threebus_sys_dyn, "BUS 2-BUS 3-i_1"))
-## Adding a dynamic line will immediately remove the static line from the system.
-add_component!(threebus_sys_dyn, dyn_branch)
-
-# Similarly, we construct the Ybus fault by creating a copy of the original system, but
-# removing the Line "BUS 2-BUS 3-i_1" to avoid considering it in the Ybus:
-
-#Make a copy of the original system
-sys3 = deepcopy(threebus_sys);
-#Remove Line "BUS 2-BUS 3-i_1"
-remove_component!(Line, sys3, "BUS 2-BUS 3-i_1")
-#Triplicates the impedance of the line named "BUS 1-BUS 2-i_1"
-fault_branches2 = get_components(Line, sys3)
-for br in fault_branches2
-    if get_name(br) == "BUS 1-BUS 3-i_1"
-        br.r = 3 * br.r
-        br.x = 3 * br.x
-        b_new = (from = br.b.from / 3, to = br.b.to / 3)
-        br.b = b_new
-    end
-end
-#Obtain the new Ybus
-Ybus_fault_dyn = Ybus(sys3; include_constant_impedance_loads = false).data
-#Define Fault: Change of YBus
-Ybus_change_dyn = NetworkSwitch(
-    1.0, #change at t = 1.0
-    Ybus_fault_dyn, #New YBus
-)
-
-# ### Step 4.1: Run the simulation of the Dynamic Lines System
-#
-# Now, we construct the simulation:
-
-## Define [`Simulation`](@ref)
 sim_dyn = Simulation(
     ResidualModel, #Type of model used
-    threebus_sys_dyn, #system
+    threebus_sys, #system
     pwd(), #folder to output results
-    (0.0, 30.0), #time span
-    Ybus_change_dyn, #Type of perturbation
+    tspan, #time span
+    fault; #Type of perturbation
+    dynamic_branches = ["BUS 2-BUS 3-i_1"],
 )
 
+# To model all the lines with differential equations, use `all_lines_dynamic = true`.
 #
+# ### Step 7: Run the simulation with a dynamic line
 
 ## Run the simulation
 execute!(
@@ -159,12 +113,11 @@ execute!(
     dtmax = 0.02, #Maximum step size
 )
 
-# We can obtain the initial conditions as:
+# The initial conditions now include the current of the dynamic line:
 
-#Print the initial states. It also give the symbols used to describe those states.
 show_states_initial_value(sim_dyn)
 
-# ### Step 5.1: Store the solution
+# ### Step 8: Store the solution
 
 results_dyn = read_results(sim_dyn)
 series2_dyn = get_voltage_magnitude_series(results_dyn, 102);
@@ -173,9 +126,9 @@ zoom_dyn = [
     (ix, s) in enumerate(series2_dyn[1]) if (s > 0.90 && s < 1.6)
 ];
 
-# ### Step 6.1: Compare the solutions
+# ### Step 9: Compare the solutions
 #
-# We can observe the effect of Dynamic Lines
+# We can observe the effect of the dynamic line:
 
 plot(series2_dyn; label = "V_gen_dyn");
 plot!(series2; label = "V_gen_st", xlabel = "Time [s]", ylabel = "Voltage [pu]")

@@ -116,13 +116,14 @@ storage = EnergyReservoirStorage(;
     storage_level_limits = (min = 0.05, max = 1.0),
     initial_storage_capacity_level = 0.5,
     rating = 1.0,
-    active_power = 0.6,
+    active_power_setpoint = 0.6,
     input_active_power_limits = (min = 0.0, max = 1.0),
     output_active_power_limits = (min = 0.0, max = 1.0),
     efficiency = (in = 0.80, out = 0.90),
-    reactive_power = 0.16,
+    reactive_power_setpoint = 0.16,
     reactive_power_limits = (min = -1.0, max = 1.0),
     base_power = 25.0,
+    input_basis = u"CU",
 )
 
 add_component!(sys, storage)
@@ -139,11 +140,12 @@ res["bus_results"]
 
 inverter = DynamicInverter(;
     name = get_name(storage),
-    ω_ref = 1.0, # ω_ref,
+    frequency_ref = 60.0, # Hz
     converter = AverageConverter(; rated_voltage = 138.0, rated_current = 100.0),
-    outer_control = OuterControl(
-        VirtualInertia(; Ta = 2.0, kd = 400.0, kω = 20.0),
-        ReactivePowerDroop(; kq = 0.2, ωf = 1000.0),
+    active_power_control = VirtualInertia(; Ta = 2.0, kd = 400.0, k_frequency = 20.0),
+    reactive_power_control = ReactivePowerDroop(;
+        kq = 0.2,
+        reactive_power_filter_frequency = 1000.0 / (2 * pi), #Cut-off frequency in Hz
     ),
     inner_control = VoltageModeControl(;
         kpv = 0.59,     #Voltage controller proportional gain
@@ -154,14 +156,14 @@ inverter = DynamicInverter(;
         kpc = 1.27,     #Current controller proportional gain
         kic = 14.3,     #Current controller integral gain
         kffi = 0.0,     #Binary variable enabling the current feed-forward in output of current controllers
-        ωad = 50.0,     #Active damping low pass filter cut-off frequency
+        active_damping_filter_frequency = 50.0 / (2 * pi),     #Active damping low pass filter cut-off frequency in Hz
         kad = 0.2,
     ),
     dc_source = FixedDCSource(; voltage = 600.0),
-    freq_estimator = KauraPLL(;
-        ω_lp = 500.0, #Cut-off frequency for LowPass filter of PLL filter.
+    reference_frame_rotation = KauraPLL(;
+        frequency_lp = 500.0 / (2 * pi), #Cut-off frequency in Hz for LowPass filter of PLL filter.
         kp_pll = 0.084,  #PLL proportional gain
-        ki_pll = 4.69   #PLL integral gain
+        ki_pll = 4.69,   #PLL integral gain
     ),
     filter = LCLFilter(; lf = 0.08, rf = 0.003, cf = 0.074, lg = 0.2, rg = 0.01),
 )
