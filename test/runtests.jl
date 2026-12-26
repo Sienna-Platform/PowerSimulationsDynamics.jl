@@ -1,10 +1,6 @@
-# Each test_*.jl runs in a worker process of ParallelTestRunner, in its own module. The files
-# share only `includes.jl`.
-#
-#   julia --project=test test/runtests.jl                 # all files, one job for each core
-#   julia --project=test test/runtests.jl test_case57     # files whose name starts like this
-#   julia --project=test test/runtests.jl --jobs=2        # number of jobs
-#   julia --project=test test/runtests.jl --list          # names of the files
+# Each test_*.jl runs in a worker process, in its own module with only `includes.jl`.
+# An argument selects all the names that start with it: `runtests.jl test_case57 --jobs=2`.
+# `--list` shows the names.
 
 using PowerSimulationsDynamics
 using ParallelTestRunner
@@ -25,14 +21,24 @@ for file in readdir(TEST_DIR)
     name = splitext(file)[1]
     parts = get(PARTS, name, 1)
     for part in 1:parts
-        testsuite[parts == 1 ? name : "$(name)_$part"] =
+        # No file name has a slash, so a file cannot replace a part.
+        testsuite[parts == 1 ? name : "$name/$part"] =
             :(run_test_file($(joinpath(TEST_DIR, file)), $part, $parts))
     end
 end
 
+args = parse_args(ARGS)
+unknown = filter(args.positionals) do arg
+    return !any(startswith(lstrip(arg, '!')), keys(testsuite))
+end
+isempty(unknown) || error(
+    "No test starts with $(join(unknown, ", ")). The tests are:\n" *
+    join(sort!(collect(keys(testsuite))), "\n"),
+)
+
 runtests(
     PowerSimulationsDynamics,
-    ARGS;
+    args;
     testsuite,
     init_code = :(include($(joinpath(TEST_DIR, "includes.jl")))),
     # The threads of Accelerate can block a worker on macOS.
