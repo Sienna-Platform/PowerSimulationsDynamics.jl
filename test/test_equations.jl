@@ -2607,3 +2607,15 @@ end
         @test result.damping[machine][:ω] ≈ -real(λ) / abs(λ)
     end
 end
+
+@testset "$(nameof(perturbation)) of a load that is not available" for perturbation in
+                                                                       (
+    LoadTrip,
+    LoadChange,
+)
+    sys = build_equation_case()
+    load = add_load_at_103!(sys, "load", 0.3, 0.1)
+    set_available!(load, false)
+    data = perturbation == LoadChange ? (:P_ref_power, 0.5) : ()
+    run_equation_case(sys, perturbation(0.1, load, data...))
+end

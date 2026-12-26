@@ -770,7 +770,7 @@ function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadChange)
     ld = _get_simulation_load(sys, pert.device)
     if !PSY.get_available(ld)
         @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
-        return
+        return Returns(nothing)
     end
     term = get(_load_signals(ld), pert.signal, nothing)
     if isnothing(term)
@@ -842,7 +842,7 @@ function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadTrip)
     ld = _get_simulation_load(sys, pert.device)
     if !PSY.get_available(ld)
         @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
-        return
+        return Returns(nothing)
     end
     base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(sys)
     return (integrator) -> begin
