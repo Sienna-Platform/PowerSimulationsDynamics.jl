@@ -80,7 +80,7 @@ function compute_output_current(
     end
 
     # Get states
-    θ = atan.(V_I ./ V_R)
+    θ = atan.(V_I, V_R)
     ts, Ip = post_proc_state_series(res, (name, :Ip), dt, unique_timestamps)
     ts, Iq = post_proc_state_series(res, (name, :Iq), dt, unique_timestamps)
     _, Mult = post_proc_state_series(res, (name, :Mult), dt, unique_timestamps)

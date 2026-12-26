@@ -1267,7 +1267,7 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     output_ode[7] = dIp_dt
 
     #Calculate output current
-    θ = atan(voltage_i / voltage_r)
+    θ = atan(voltage_i, voltage_r)
     Iq_neg = -Iq
     I_r = real(complex(Ip_limited, Iq_neg) * exp(im * θ))
     I_i = imag(complex(Ip_limited, Iq_neg) * exp(im * θ))
@@ -1428,7 +1428,7 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     output_ode[10] = dIp_dt
 
     #Calculate output current
-    θ = atan(voltage_i / voltage_r)
+    θ = atan(voltage_i, voltage_r)
     Iq_neg = -Iq
     I_r = real(complex(Ip_limited, Iq_neg) * exp(im * θ))
     I_i = imag(complex(Ip_limited, Iq_neg) * exp(im * θ))

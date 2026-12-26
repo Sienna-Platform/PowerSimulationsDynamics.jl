@@ -1542,3 +1542,17 @@ end
         cis(get_voltage_angle_series(results, 101)[2][end])
     @test V * conj(I) ≈ get_final_injection(sim, 101) atol = 1e-5
 end
+
+@testset "DERA with Freq_Flag = $freq_flag at a bus angle of $angle rad" for freq_flag in
+                                                                             (0, 1),
+    angle in (0.0, 2.0, -2.5)
+
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    foreach(bus -> set_angle!(bus, angle), get_components(ACBus, sys))
+    add_dera!(sys, "unit"; freq_flag)
+    sim = run_equation_case(sys)
+    test_power_flow_voltages(sim, sys)
+    P = get_activepower_series(read_results(sim), "unit")[2]
+    @test maximum(abs, P .- 0.2) < 1e-6
+end
