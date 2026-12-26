@@ -56,8 +56,8 @@ for br in fault_branches
         br.b = b_new
     end
 end
-#Obtain the new Ybus
-Ybus_fault = Ybus(sys2).data
+#Obtain the new Ybus, without the loads, because the simulation has its own model of them
+Ybus_fault = Ybus(sys2; include_constant_impedance_loads = false).data
 #Define Fault: Change of YBus
 Ybus_change = NetworkSwitch(
     1.0, #change at t = 1.0
@@ -130,7 +130,7 @@ for br in fault_branches2
     end
 end
 #Obtain the new Ybus
-Ybus_fault_dyn = Ybus(sys3).data
+Ybus_fault_dyn = Ybus(sys3; include_constant_impedance_loads = false).data
 #Define Fault: Change of YBus
 Ybus_change_dyn = NetworkSwitch(
     1.0, #change at t = 1.0

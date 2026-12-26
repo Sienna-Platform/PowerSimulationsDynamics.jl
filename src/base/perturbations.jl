@@ -661,7 +661,7 @@ A LoadChange allows to change the active or reactive power setpoint from a load.
 - `signal::Symbol` : determines which reference setpoint will be modified. The accepted signals are:
     - `:P_ref`: Modifies the active power reference setpoint.
     - `:Q_ref`: Modifies the reactive power reference setpoint.
-- `ref_value::Float64` : User defined value for setpoint reference.
+- `ref_value::Float64` : User defined value for setpoint reference. It is in per unit of the base power of the load, also when the System has other units.
 """
 mutable struct LoadChange <: Perturbation
     time::Float64
