@@ -384,7 +384,7 @@ The new Ybus replaces all earlier changes. A later [`BranchTrip`](@ref) or [`Bra
 # Arguments:
 
 - `time::Float64` : Defines when the Network Switch will happen. This time should be inside the time span considered in the Simulation
-- `ybus` : Complex admittance matrix, as a `PowerNetworkMatrices.Ybus` or a `SparseMatrixCSC{Complex{Float32}, Int}`. It must not have the dynamic branches and the constant impedance loads (`include_constant_impedance_loads = false`), because the simulation has its own model of them. A warning tells if it has them, but not for a branch if the switch also changes a static branch between the same buses
+- `ybus` : Complex admittance matrix, as a `PowerNetworkMatrices.Ybus` or a `SparseMatrixCSC{Complex{Float32}, Int}`. It must not have the dynamic branches and the constant impedance loads (`include_constant_impedance_loads = false`), because the simulation has its own model of them. A warning tells if it has them, but not for a branch if the switch also changes a static branch between the same buses, and not for a load if the switch also adds a shunt, such as a fault, at its bus
 """
 mutable struct NetworkSwitch <: Perturbation
     time::Float64
@@ -428,21 +428,28 @@ function _warn_double_branches(change, inputs::SimulationInputs)
     return
 end
 
-# The simulation has its own model of the loads, so they are twice in the network when the new Ybus
-# has them. Then its change at the bus is the admittance of the load.
+# The simulation has its own model of the loads. A line without a tap changes the sum of a row of
+# the Ybus only by its shunts, so the sum tells if the new Ybus has the loads of the bus too.
 function _warn_double_loads(change, inputs::SimulationInputs, sys::PSY.System)
     n_buses = get_bus_count(inputs)
+    loads = zeros(ComplexF64, n_buses)
+    names = fill("", n_buses)
     for load in PSY.get_available_components(PSY.StandardLoad, sys)
         P, Q = PSY.get_impedance_active_power(load), PSY.get_impedance_reactive_power(load)
         ix = get_lookup(inputs)[PSY.get_number(PSY.get_bus(load))]
-        # Columns of the bus: real part, and imaginary part of the transposed matrix
-        Y = complex(change[ix, ix], change[ix, ix + n_buses])
-        ratio = PSY.get_base_power(load) / PSY.get_base_power(sys)
-        if !iszero(complex(P, Q)) && isapprox(Y, complex(P, -Q) * ratio; rtol = 1e-3)
-            @warn "The Ybus of a NetworkSwitch has the constant impedance load of bus $(PSY.get_name(PSY.get_bus(load))), so the load acts twice after the switch. Build the PowerNetworkMatrices.Ybus with include_constant_impedance_loads = false."
-            return
-        end
+        loads[ix] += complex(P, -Q) * PSY.get_base_power(load) / PSY.get_base_power(sys)
+        names[ix] = PSY.get_name(PSY.get_bus(load))
     end
+    # The matrix is transposed: the columns of a bus are the real and the imaginary part of its row
+    sums = vec(sum(change[1:n_buses, :]; dims = 1))
+    is_double = map(enumerate(loads)) do (ix, load)
+        G, B = sums[ix], sums[ix + n_buses]
+        iszero(real(load)) &&
+            return !iszero(load) && isapprox(B, imag(load); rtol = 1e-3)
+        return isapprox(G, real(load); rtol = 1e-3)
+    end
+    any(is_double) || return
+    @warn "The Ybus of a NetworkSwitch has the constant impedance loads of $(join(names[is_double], ", ")), so they act twice after the switch. Build the PowerNetworkMatrices.Ybus with include_constant_impedance_loads = false."
     return
 end
 

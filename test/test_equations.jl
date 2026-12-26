@@ -2542,3 +2542,43 @@ end
     @test_logs (:warn, r"circuit.*twice") match_mode = :any affect(ybus.data)
     @test_logs min_level = Logging.Warn affect(switch_ybus(static_sys, "circuit"))
 end
+
+@testset "Warning for a NetworkSwitch with the constant impedance loads, $name" for (
+    name,
+    loads,
+    change!,
+) in (
+    ("no change", 1, identity),
+    ("two loads", 2, identity),
+    (
+        "changed line",
+        1,
+        sys -> set_x!(get_component(Line, sys, LINE_23), 0.5),
+    ),
+    (
+        "line trip",
+        2,
+        sys -> remove_component!(sys, get_component(Line, sys, LINE_23)),
+    ),
+)
+    sys = build_equation_case()
+    set_b!(get_component(Line, sys, LINE_23), (from = 0.05, to = 0.05))
+    if loads == 2
+        load = StandardLoad(;
+            name = "second",
+            available = true,
+            bus = get_component(ACBus, sys, "BUS 3"),
+            base_power = 50.0,
+            impedance_active_power = 0.4,
+            impedance_reactive_power = 0.1,
+        )
+        add_component!(sys, load)
+    end
+    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    changed = deepcopy(sys)
+    change!(changed)
+    affect(; kwargs...) =
+        PSID.get_affect(inputs, sys, NetworkSwitch(0.1, PNM.Ybus(changed; kwargs...)))
+    @test_logs (:warn, r"BUS 3.*twice") match_mode = :any affect()
+    @test_logs min_level = Logging.Warn affect(; include_constant_impedance_loads = false)
+end
