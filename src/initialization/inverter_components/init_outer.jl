@@ -4,7 +4,8 @@ function initialize_outer!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
+            PSY.VirtualInertia,
+            PSY.ReactivePowerDroop,
             IC,
             DC,
             P,
@@ -17,15 +18,15 @@ function initialize_outer!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
+        OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
     )
     Vr_filter = device_states[external_ix[1]]
     Vi_filter = device_states[external_ix[2]]
@@ -45,7 +46,7 @@ function initialize_outer!(
     #Update states
     outer_ix = get_local_state_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
+        OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
     )
     outer_states = @view device_states[outer_ix]
     outer_states[1] = θ0_oc #θ_oc
@@ -58,7 +59,7 @@ function initialize_outer!(
     #Update Q_ref. Initialization assumes q_ref = q_elec_out of PF solution
     set_P_ref(dynamic_device, p_elec_out)
     PSY.set_P_ref!(
-        PSY.get_active_power_control(PSY.get_outer_control(dynamic_device)),
+        get_active_power_control(get_outer_control(dynamic_device)),
         p_elec_out,
     )
     set_Q_ref(dynamic_device, q_elec_out)
@@ -71,7 +72,8 @@ function initialize_outer!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
+            PSY.ActivePowerDroop,
+            PSY.ReactivePowerDroop,
             IC,
             DC,
             P,
@@ -84,15 +86,15 @@ function initialize_outer!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
+        OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
     )
     Vr_filter = device_states[external_ix[1]]
     Vi_filter = device_states[external_ix[2]]
@@ -112,7 +114,7 @@ function initialize_outer!(
     #Update states
     outer_ix = get_local_state_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
+        OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
     )
     outer_states = @view device_states[outer_ix]
     outer_states[1] = θ0_oc #θ_oc
@@ -125,7 +127,7 @@ function initialize_outer!(
     #Update Q_ref. Initialization assumes q_ref = q_elec_out of PF solution
     set_P_ref(dynamic_device, p_elec_out)
     PSY.set_P_ref!(
-        PSY.get_active_power_control(PSY.get_outer_control(dynamic_device)),
+        get_active_power_control(get_outer_control(dynamic_device)),
         p_elec_out,
     )
     set_Q_ref(dynamic_device, q_elec_out)
@@ -137,7 +139,8 @@ function initialize_outer!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
+            PSY.ActiveVirtualOscillator,
+            PSY.ReactiveVirtualOscillator,
             IC,
             DC,
             P,
@@ -150,15 +153,15 @@ function initialize_outer!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
+        OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
     )
     Vr_filter = device_states[external_ix[1]]
     Vi_filter = device_states[external_ix[2]]
@@ -178,7 +181,7 @@ function initialize_outer!(
     #Update states
     outer_ix = get_local_state_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
+        OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
     )
     outer_states = @view device_states[outer_ix]
     outer_states[1] = θ0_oc #θ_oc
@@ -190,7 +193,7 @@ function initialize_outer!(
     #Update Q_ref. Initialization assumes q_ref = q_elec_out of PF solution
     set_P_ref(dynamic_device, p_elec_out)
     PSY.set_P_ref!(
-        PSY.get_active_power_control(PSY.get_outer_control(dynamic_device)),
+        get_active_power_control(get_outer_control(dynamic_device)),
         p_elec_out,
     )
     set_Q_ref(dynamic_device, q_elec_out)
@@ -202,7 +205,8 @@ function initialize_outer!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+            PSY.ActivePowerPI,
+            PSY.ReactivePowerPI,
             IC,
             DC,
             P,
@@ -215,15 +219,15 @@ function initialize_outer!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+        OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
     )
     Vr_filter = device_states[external_ix[1]]
     Vi_filter = device_states[external_ix[2]]
@@ -239,10 +243,10 @@ function initialize_outer!(
     q_elec_out = -Ii_filter * Vr_filter + Ir_filter * Vi_filter
 
     #Get Outer Controller parameters
-    outer_control = PSY.get_outer_control(dynamic_device)
-    active_power_control = PSY.get_active_power_control(outer_control)
+    outer_control = get_outer_control(dynamic_device)
+    active_power_control = get_active_power_control(outer_control)
     Ki_p = PSY.get_Ki_p(active_power_control) #Integral Gain
-    reactive_power_control = PSY.get_reactive_power_control(outer_control)
+    reactive_power_control = get_reactive_power_control(outer_control)
     Ki_q = PSY.get_Ki_q(reactive_power_control) #Integral Gain
 
     #Update inner_vars
@@ -250,7 +254,7 @@ function initialize_outer!(
     #Update states
     outer_ix = get_local_state_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+        OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
     )
     outer_states = @view device_states[outer_ix]
     outer_states[1] = I_dq_cnv[d] / Ki_p #σp_oc
@@ -266,12 +270,12 @@ function initialize_outer!(
     #Update Q_ref. Initialization assumes q_ref = q_elec_out from PF solution
     set_P_ref(dynamic_device, p_elec_out)
     PSY.set_P_ref!(
-        PSY.get_active_power_control(PSY.get_outer_control(dynamic_device)),
+        get_active_power_control(get_outer_control(dynamic_device)),
         p_elec_out,
     )
     set_Q_ref(dynamic_device, q_elec_out)
     PSY.set_Q_ref!(
-        PSY.get_reactive_power_control(PSY.get_outer_control(dynamic_device)),
+        get_reactive_power_control(get_outer_control(dynamic_device)),
         q_elec_out,
     )
     return
@@ -283,10 +287,8 @@ function initialize_outer!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{
-                PSY.ActiveRenewableControllerAB,
-                PSY.ReactiveRenewableControllerAB,
-            },
+            PSY.ActiveRenewableControllerAB,
+            PSY.ReactiveRenewableControllerAB,
             IC,
             DC,
             P,
@@ -299,9 +301,9 @@ function initialize_outer!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     # Read inner vars
     Vr_filter = inner_vars[Vr_filter_var]
@@ -323,29 +325,29 @@ function initialize_outer!(
     PSY.set_Q_ref!(PSY.get_converter(dynamic_device), q_elec_out)
     set_Q_ref(dynamic_device, q_elec_out)
     PSY.set_Q_ref!(
-        PSY.get_reactive_power_control(PSY.get_outer_control(dynamic_device)),
+        get_reactive_power_control(get_outer_control(dynamic_device)),
         q_elec_out,
     )
     PSY.set_P_ref!(
-        PSY.get_active_power_control(PSY.get_outer_control(dynamic_device)),
+        get_active_power_control(get_outer_control(dynamic_device)),
         p_elec_out,
     )
     set_P_ref(dynamic_device, p_elec_out)
     # The plant controller starts at rest only with its own regulated voltage as the reference
     V_ref = _compensated_voltage(
-        PSY.get_reactive_power_control(PSY.get_outer_control(dynamic_device)),
+        get_reactive_power_control(get_outer_control(dynamic_device)),
         inner_vars,
     )
     PSY.set_V_ref!(
-        PSY.get_reactive_power_control(PSY.get_outer_control(dynamic_device)),
+        get_reactive_power_control(get_outer_control(dynamic_device)),
         V_ref,
     )
     set_V_ref(dynamic_device, V_ref)
 
     #Get Outer Controller parameters
     q_ref = get_Q_ref(dynamic_device)
-    outer_control = PSY.get_outer_control(dynamic_device)
-    active_power_control = PSY.get_active_power_control(outer_control)
+    outer_control = get_outer_control(dynamic_device)
+    active_power_control = get_active_power_control(outer_control)
     Freq_Flag = PSY.get_Freq_Flag(active_power_control) #Frequency Flag
 
     #Set state counter for variable number of states due to flags
@@ -357,7 +359,7 @@ function initialize_outer!(
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(
         dynamic_device,
-        PSY.OuterControl{
+        OuterControl{
             PSY.ActiveRenewableControllerAB,
             PSY.ReactiveRenewableControllerAB,
         },
@@ -383,7 +385,7 @@ function initialize_outer!(
         state_ct += 1
     end
 
-    reactive_power_control = PSY.get_reactive_power_control(outer_control)
+    reactive_power_control = get_reactive_power_control(outer_control)
     # Note: Monitoring power from other branch not supported.
     Ref_Flag = PSY.get_Ref_Flag(reactive_power_control)
     PF_Flag = PSY.get_PF_Flag(reactive_power_control)

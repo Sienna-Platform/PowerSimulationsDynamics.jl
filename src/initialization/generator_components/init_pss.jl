@@ -1,9 +1,9 @@
 # Output of a stabilizer at the start
-_start_signal(::PSY.PSS) = 0.0
+_start_signal(::PSY.PowerSystemStabilizerDynamics) = 0.0
 _start_signal(pss::PSY.PSSFixed) = PSY.get_V_pss(pss)
 
 # True if the exciter adds the signal of the stabilizer to its voltage reference
-_adds_to_V_ref(::PSY.AVR) = true
+_adds_to_V_ref(::PSY.ExcitationSystemDynamics) = true
 _adds_to_V_ref(::Union{PSY.AVRFixed, PSY.AVRSimple}) = false
 _adds_to_V_ref(avr::PSY.ESST1A) = PSY.get_PSS_flags(avr) == 1
 
@@ -12,11 +12,16 @@ function initialize_pss!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSSFixed}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
-    V_pss = _start_signal(PSY.get_pss(dynamic_device))
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
+    V_pss = _start_signal(PSY.get_power_system_stabilizer_dynamics(dynamic_device))
     inner_vars[V_pss_var] = V_pss
     # The exciter started without this signal at its voltage reference
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     if _adds_to_V_ref(avr)
         V_ref = get_V_ref(dynamic_device) - V_pss
         PSY.set_V_ref!(avr, V_ref)
@@ -30,9 +35,14 @@ function initialize_pss!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.IEEEST}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     input_code = PSY.get_input_code(pss)
     #Remote bus control not supported
 
@@ -139,9 +149,14 @@ function initialize_pss!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.STAB1}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
 
     #Obtain PSS States
     pss_ix = get_local_state_ix(dynamic_device, typeof(pss))
@@ -170,9 +185,14 @@ function initialize_pss!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSS2A}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
     #Obtain external states inputs for component
@@ -290,9 +310,14 @@ function initialize_pss!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSS2B}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
     #Obtain external states inputs for component
@@ -423,9 +448,14 @@ function initialize_pss!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSS2C}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
     #Obtain external states inputs for component

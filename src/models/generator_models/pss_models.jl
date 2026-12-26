@@ -2,7 +2,7 @@ function mass_matrix_pss_entries!(
     _,
     ::P,
     global_index::Base.ImmutableDict{Symbol, Int64},
-) where {P <: PSY.PSS}
+) where {P <: PSY.PowerSystemStabilizerDynamics}
     @debug "Using default mass matrix entries $P"
 end
 
@@ -29,9 +29,15 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Get PSS
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, typeof(pss))
     ω = device_states[external_ix[1]]
@@ -44,7 +50,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     # TODO: Frequency Input for PSS not properly supported yet"
     return ω_sys - 1.0
 end
@@ -55,7 +67,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     return inner_vars[τe_var]
 end
 
@@ -65,7 +83,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     P_ref = get_P_ref(device)
     return inner_vars[τm_var] - P_ref
 end
@@ -76,7 +100,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     V_R = inner_vars[VR_gen_var]
     V_I = inner_vars[VI_gen_var]
     return sqrt(V_R^2 + V_I^2)
@@ -88,7 +118,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     error(
         "Derivative of voltage input in PSS at $(PSY.get_name(dynamic_device)) not supported",
     )
@@ -100,7 +136,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     error(
         "Compensated frequency in PSS at $(PSY.get_name(dynamic_device)) not supported",
     )
@@ -118,10 +160,16 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSSFixed}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Update V_pss on inner vars
-    inner_vars[V_pss_var] = PSY.get_V_pss(PSY.get_pss(dynamic_device))
+    inner_vars[V_pss_var] =
+        PSY.get_V_pss(PSY.get_power_system_stabilizer_dynamics(dynamic_device))
 
     return
 end
@@ -134,10 +182,15 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.IEEEST}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
     #Get Input Signal
@@ -233,10 +286,15 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.STAB1}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
 
     # Get Input Signal - only speed deviation for STAB1
     external_ix = get_input_port_ix(dynamic_device, PSY.STAB1)
@@ -290,10 +348,15 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSS2A}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
     #Obtain external states inputs for component
@@ -457,10 +520,15 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSS2B}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
     #Obtain external states inputs for component
@@ -635,10 +703,15 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSS2C}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
     #Obtain external states inputs for component

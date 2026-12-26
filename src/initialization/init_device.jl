@@ -67,8 +67,8 @@ function initialize_static_device!(
     I = conj(S0 / V)
     I_R = real(I)
     I_I = imag(I)
-    R_th = PSY.get_R_th(device.device)
-    X_th = PSY.get_X_th(device.device)
+    R_th = PSY.get_R_th(device.device, u"CU")
+    X_th = PSY.get_X_th(device.device, u"CU")
     Zmag = R_th^2 + X_th^2
 
     function f!(out, x)
@@ -89,9 +89,9 @@ function initialize_static_device!(
         #Update terminal voltages
         V_internal = sqrt(sol_x0[1]^2 + sol_x0[2]^2)
         θ_internal = atan(sol_x0[2], sol_x0[1])
-        PSY.set_internal_voltage!(device.device, V_internal)
+        PSY.set_internal_voltage!(device.device, V_internal * u"CU")
         PSY.set_internal_angle!(device.device, θ_internal)
-        set_V_ref(device, PSY.get_internal_voltage(device.device))
+        set_V_ref(device, PSY.get_internal_voltage(device.device, u"CU"))
         set_θ_ref(device, PSY.get_internal_angle(device.device))
     end
     return
@@ -279,7 +279,7 @@ function initialize_dynamic_device!(
         # update τ_ref and B_sh
         PSY.set_B_shunt!(dynamic_device, sol_x0[3]) # B_sh
         #set_B_shunt(dynamic_device, sol_x0[3]) # B_sh
-        PSY.set_τ_ref!(dynamic_device, sol_x0[9]) # τ_m0
+        PSY.set_torque_ref!(dynamic_device, sol_x0[9]) # τ_m0
         set_P_ref(dynamic_wrapper, sol_x0[9]) # τ_m0
     end
     return device_states
@@ -380,7 +380,7 @@ function initialize_dynamic_device!(
         # update τ_ref and B_sh
         PSY.set_B_shunt!(dynamic_device, sol_x0[5]) # B_sh
         #set_B_shunt(dynamic_device, sol_x0[5]) # B_sh
-        PSY.set_τ_ref!(dynamic_device, sol_x0[11]) # τ_m0
+        PSY.set_torque_ref!(dynamic_device, sol_x0[11]) # τ_m0
         set_P_ref(dynamic_wrapper, sol_x0[11]) # τ_m0
     end
     return device_states
@@ -408,8 +408,6 @@ function initialize_dynamic_device!(
     Vmax = PSY.get_Vmax(dynamic_device)
     Vmin = PSY.get_Vmin(dynamic_device)
     Cbase = PSY.get_CBase(dynamic_device)
-    # FIXME: base_power is changed to system's base_power when a CSVGN1 is attached to a Source using add_component!()
-    # Temporarily, to avoid that, set_dynamic_injector!() could be used
     Mbase = PSY.get_base_power(dynamic_device)
     Rbase = Mbase
 

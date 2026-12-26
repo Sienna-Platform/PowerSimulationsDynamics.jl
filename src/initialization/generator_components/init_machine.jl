@@ -7,7 +7,12 @@ function initialize_mach_shaft!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.BaseMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
     P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
@@ -19,7 +24,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     #Assumption of Classical Machine: Xq = Xd_p
     Xd_p = PSY.get_Xd_p(machine)
@@ -75,7 +80,12 @@ function initialize_mach_shaft!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.OneDOneQMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
     P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
@@ -87,7 +97,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -156,7 +166,12 @@ function initialize_mach_shaft!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.SauerPaiMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
 
     P0, Q0 = get_start_power(static, dynamic_device)
@@ -169,7 +184,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -263,7 +278,12 @@ function initialize_mach_shaft!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.MarconatoMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
 
     P0, Q0 = get_start_power(static, dynamic_device)
@@ -276,7 +296,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -368,7 +388,12 @@ function initialize_mach_shaft!(
         PSY.DynamicGenerator{PSY.SimpleMarconatoMachine, S, A, TG, P},
     },
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
 
     P0, Q0 = get_start_power(static, dynamic_device)
@@ -381,7 +406,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -467,7 +492,12 @@ function initialize_mach_shaft!(
         PSY.DynamicGenerator{PSY.AndersonFouadMachine, S, A, TG, P},
     },
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
 
     P0, Q0 = get_start_power(static, dynamic_device)
@@ -480,7 +510,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -567,7 +597,12 @@ function initialize_mach_shaft!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.SimpleAFMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
 
     P0, Q0 = get_start_power(static, dynamic_device)
@@ -580,7 +615,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -659,9 +694,9 @@ function initialize_mach_shaft!(
 ) where {
     M <: Union{PSY.RoundRotorQuadratic, PSY.RoundRotorExponential},
     S <: PSY.Shaft,
-    A <: PSY.AVR,
-    TG <: PSY.TurbineGov,
-    P <: PSY.PSS,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
 }
     #PowerFlow Data
 
@@ -675,7 +710,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Td0_p = PSY.get_Td0_p(machine)
     Td0_pp = PSY.get_Td0_pp(machine)
@@ -809,7 +844,12 @@ function initialize_mach_shaft!(
         PSY.DynamicGenerator{PSY.SalientPoleQuadratic, S, A, TG, P},
     },
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #PowerFlow Data
 
@@ -823,7 +863,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Td0_p = PSY.get_Td0_p(machine)
     Td0_pp = PSY.get_Td0_pp(machine)
@@ -930,7 +970,12 @@ function initialize_mach_shaft!(
         PSY.DynamicGenerator{PSY.SalientPoleExponential, S, A, TG, P},
     },
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #PowerFlow Data
 
@@ -944,7 +989,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Td0_p = PSY.get_Td0_p(machine)
     Td0_pp = PSY.get_Td0_pp(machine)

@@ -2,16 +2,17 @@ function initialize_inner!(
     device_states,
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.VoltageModeControl, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.VoltageModeControl, DC, P, F, L},
     },
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
@@ -47,7 +48,7 @@ function initialize_inner!(
     kic = PSY.get_kic(inner_control)
     kffv = PSY.get_kffv(inner_control)
     lf = PSY.get_lf(filter)
-    ωad = PSY.get_ωad(inner_control)
+    ωad = 2 * π * PSY.get_active_damping_filter_frequency(inner_control)
     kad = PSY.get_kad(inner_control)
 
     function f!(out, x)
@@ -111,19 +112,19 @@ function initialize_inner!(
         sol_x0 = sol.zero
         #Update angle:
         inner_vars[θ_oc_var] = sol_x0[1]
-        outer_ix = get_local_state_ix(dynamic_device, O)
+        outer_ix = get_local_state_ix(dynamic_device, OuterControl)
         outer_states = @view device_states[outer_ix]
         #Assumes that angle is in second position
         outer_states[1] = sol_x0[1]
         inner_vars[θ_oc_var] = sol_x0[1]
         set_V_ref(dynamic_device, sol_x0[2])
         PSY.set_V_ref!(
-            PSY.get_reactive_power_control(PSY.get_outer_control(dynamic_device)),
+            get_reactive_power_control(get_outer_control(dynamic_device)),
             sol_x0[2],
         )
         inner_vars[V_oc_var] = sol_x0[2]
         # Update state if OuterControl is VOC
-        if O <: PSY.OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator}
+        if AP <: PSY.ActiveVirtualOscillator && RP <: PSY.ReactiveVirtualOscillator
             outer_states[2] = sol_x0[2]
         end
         #Update Converter modulation
@@ -147,16 +148,17 @@ function initialize_inner!(
     device_states,
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.CurrentModeControl, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.CurrentModeControl, DC, P, F, L},
     },
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
@@ -233,16 +235,17 @@ function initialize_inner!(
     device_states,
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.RECurrentControlB, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.RECurrentControlB, DC, P, F, L},
     },
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     # Obtain inner variables for component
     Vr_filter = inner_vars[Vr_filter_var]

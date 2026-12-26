@@ -6,7 +6,7 @@ function mass_matrix_avr_entries!(
     mass_matrix,
     avr::T,
     global_index::Base.ImmutableDict{Symbol, Int64},
-) where {T <: PSY.AVR}
+) where {T <: PSY.ExcitationSystemDynamics}
     @debug "Using default mass matrix entries $T"
     return
 end
@@ -97,7 +97,12 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.AVRFixed, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Update Vf voltage on inner vars. In AVRFixed, Vf = V_ref
     inner_vars[Vf_var] = get_V_ref(dynamic_device)
@@ -112,7 +117,12 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.AVRSimple, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     V_ref = get_V_ref(dynamic_device)
@@ -128,7 +138,7 @@ function mdl_avr_ode!(
     V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
 
     #Get Parameters
-    Kv = PSY.get_Kv(PSY.get_avr(dynamic_device))
+    Kv = PSY.get_Kv(PSY.get_excitation_system_dynamics(dynamic_device))
 
     #Compute ODEs
     output_ode[local_ix[1]] = Kv * (V_ref - V_th)
@@ -146,7 +156,12 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.AVRTypeI, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     V0_ref = get_V_ref(dynamic_device)
@@ -166,7 +181,7 @@ function mdl_avr_ode!(
     Vs = inner_vars[V_pss_var]
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ka = PSY.get_Ka(avr)
     Ke = PSY.get_Ke(avr)
     Kf = PSY.get_Kf(avr)
@@ -206,7 +221,12 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.AVRTypeII, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     V0_ref = get_V_ref(dynamic_device)
@@ -226,7 +246,7 @@ function mdl_avr_ode!(
     Vs = inner_vars[V_pss_var]
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     K0 = PSY.get_K0(avr)
     T1 = PSY.get_T1(avr)
     T2 = PSY.get_T2(avr)
@@ -268,13 +288,18 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESAC1A, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     V_ref = get_V_ref(dynamic_device)
 
     #Obtain avr
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, typeof(avr))
@@ -344,7 +369,12 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.SEXS, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain references
     V0_ref = get_V_ref(dynamic_device)
 
@@ -361,7 +391,7 @@ function mdl_avr_ode!(
     Vs = inner_vars[V_pss_var]
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ta_Tb = PSY.get_Ta_Tb(avr)
     Tb = PSY.get_Tb(avr)
     Ta = Tb * Ta_Tb
@@ -391,7 +421,12 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.SCRX, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     V0_ref = get_V_ref(dynamic_device)
@@ -410,7 +445,7 @@ function mdl_avr_ode!(
     Ifd = inner_vars[Xad_Ifd_var] # read Lad Ifd
 
     #Get parameters << keep
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ta_Tb = PSY.get_Ta_Tb(avr) # Ta/Tb
     Tb = PSY.get_Tb(avr)
     Ta = Tb * Ta_Tb
@@ -453,7 +488,12 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.EXST1, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     V0_ref = get_V_ref(dynamic_device)
@@ -474,7 +514,7 @@ function mdl_avr_ode!(
     Ifd = inner_vars[Xad_Ifd_var] # machine's field current in exciter base 
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Tr = PSY.get_Tr(avr)
     Vi_min, Vi_max = PSY.get_Vi_lim(avr)
     Tc = PSY.get_Tc(avr)
@@ -515,13 +555,18 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.EXAC1, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     V_ref = get_V_ref(dynamic_device)
 
     #Obtain avr
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, typeof(avr))
@@ -588,7 +633,12 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESST1A, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     V0_ref = get_V_ref(dynamic_device)
@@ -610,7 +660,7 @@ function mdl_avr_ode!(
     Ifd = inner_vars[Xad_Ifd_var] # machine's field current in exciter base 
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     UEL = PSY.get_UEL_flags(avr)
     VOS = PSY.get_PSS_flags(avr)
     Tr = PSY.get_Tr(avr)
@@ -671,13 +721,18 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ST6B, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     V_ref = get_V_ref(dynamic_device)
 
     #Obtain avr
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, typeof(avr))
@@ -742,7 +797,12 @@ function mdl_avr_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ST8C, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     V_ref = get_V_ref(dynamic_device)
@@ -764,7 +824,7 @@ function mdl_avr_ode!(
     Ifd = inner_vars[Xad_Ifd_var] # machine's field current in exciter base 
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     SW1_Flag = PSY.get_SW1_Flag(avr)
     if SW1_Flag == 1
         error("Source from generator terminal voltage not supported.")

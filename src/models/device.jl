@@ -7,10 +7,26 @@ function device_mass_matrix_entries!(
     dynamic_device::DynamicWrapper{DynG},
 ) where {DynG <: PSY.DynamicGenerator}
     global_index = get_global_index(dynamic_device)
-    mass_matrix_tg_entries!(mass_matrix, PSY.get_prime_mover(dynamic_device), global_index)
-    mass_matrix_pss_entries!(mass_matrix, PSY.get_pss(dynamic_device), global_index)
-    mass_matrix_avr_entries!(mass_matrix, PSY.get_avr(dynamic_device), global_index)
-    mass_matrix_machine_entries!(mass_matrix, PSY.get_machine(dynamic_device), global_index)
+    mass_matrix_tg_entries!(
+        mass_matrix,
+        PSY.get_turbine_governor_dynamics(dynamic_device),
+        global_index,
+    )
+    mass_matrix_pss_entries!(
+        mass_matrix,
+        PSY.get_power_system_stabilizer_dynamics(dynamic_device),
+        global_index,
+    )
+    mass_matrix_avr_entries!(
+        mass_matrix,
+        PSY.get_excitation_system_dynamics(dynamic_device),
+        global_index,
+    )
+    mass_matrix_machine_entries!(
+        mass_matrix,
+        PSY.get_synchronous_machine_dynamics(dynamic_device),
+        global_index,
+    )
     mass_matrix_shaft_entries!(mass_matrix, PSY.get_shaft(dynamic_device), global_index)
     return
 end
@@ -107,12 +123,12 @@ function device_mass_matrix_entries!(
     )
     mass_matrix_freq_estimator_entries!(
         mass_matrix,
-        PSY.get_freq_estimator(dynamic_device),
+        PSY.get_reference_frame_rotation(dynamic_device),
         global_index,
     )
     mass_matrix_outer_entries!(
         mass_matrix,
-        PSY.get_outer_control(dynamic_device),
+        get_outer_control(dynamic_device),
         global_index,
     )
     mass_matrix_inner_entries!(
@@ -277,11 +293,11 @@ function device!(
 end
 
 # Controls that read the electric torque of the machine
-_reads_electric_torque(::PSY.TurbineGov) = false
+_reads_electric_torque(::PSY.TurbineGovernorDynamics) = false
 _reads_electric_torque(tg::PSY.DEGOV1) = PSY.get_droop_flag(tg) == 1
 _reads_electric_torque(::PSY.WPIDHY) = true
 _reads_electric_torque(tg::PSY.PIDGOV) = PSY.get_feedback_flag(tg) == 0
-_reads_electric_torque(::PSY.PSS) = false
+_reads_electric_torque(::PSY.PowerSystemStabilizerDynamics) = false
 _reads_electric_torque(pss::PSY.IEEEST) = PSY.get_input_code(pss) == 3
 _reads_electric_torque(pss::Union{PSY.PSS2A, PSY.PSS2B}) =
     PSY.get_input_code_1(pss) == 3 || PSY.get_input_code_2(pss) == 3
@@ -298,14 +314,14 @@ function _update_inner_vars!(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
 ) where {
-    M <: PSY.Machine,
+    M <: PSY.SynchronousMachineDynamics,
     S <: PSY.Shaft,
-    A <: PSY.AVR,
-    TG <: PSY.TurbineGov,
-    P <: PSY.PSS,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
 }
-    if _reads_electric_torque(PSY.get_prime_mover(dynamic_device)) ||
-       _reads_electric_torque(PSY.get_pss(dynamic_device))
+    if _reads_electric_torque(PSY.get_turbine_governor_dynamics(dynamic_device)) ||
+       _reads_electric_torque(PSY.get_power_system_stabilizer_dynamics(dynamic_device))
         current = zeros(eltype(inner_vars), 2)
         mdl_machine_ode!(
             device_states,
@@ -330,12 +346,12 @@ function _update_inner_vars!(
 ) where {
     M <: Union{PSY.RoundRotorQuadratic, PSY.RoundRotorExponential},
     S <: PSY.Shaft,
-    A <: PSY.AVR,
-    TG <: PSY.TurbineGov,
-    P <: PSY.PSS,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
 }
     #Obtain indices for component w/r to device
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     local_ix = get_local_state_ix(dynamic_device, M)
 
     #Define internal states for component
@@ -395,9 +411,14 @@ function _update_inner_vars!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicGenerator{PSY.SalientPoleQuadratic, S, A, TG, P},
     },
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain indices for component w/r to device
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     local_ix = get_local_state_ix(dynamic_device, typeof(machine))
 
     #Define internal states for component
@@ -452,9 +473,14 @@ function _update_inner_vars!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicGenerator{PSY.SalientPoleExponential, S, A, TG, P},
     },
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain indices for component w/r to device
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     local_ix = get_local_state_ix(dynamic_device, typeof(machine))
 
     #Define internal states for component
@@ -508,15 +534,16 @@ function _update_inner_vars!(
     ::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     ::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    dynamic_device::DynamicWrapper{PSY.DynamicInverter{C, O, IC, DC, P, F, L}},
+    dynamic_device::DynamicWrapper{PSY.DynamicInverter{C, AP, RP, IC, DC, P, F, L}},
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     return
 end
@@ -529,7 +556,8 @@ function _update_inner_vars!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             PSY.RenewableEnergyConverterTypeA,
-            O,
+            AP,
+            RP,
             IC,
             DC,
             P,
@@ -538,11 +566,12 @@ function _update_inner_vars!(
         },
     },
 ) where {
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    P <: PSY.ReferenceFrameRotation,
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     V_R = inner_vars[Vr_inv_var]
     V_I = inner_vars[Vi_inv_var]
@@ -650,7 +679,8 @@ function _update_inner_vars!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             PSY.RenewableEnergyVoltageConverterTypeA,
-            O,
+            AP,
+            RP,
             IC,
             DC,
             P,
@@ -659,11 +689,12 @@ function _update_inner_vars!(
         },
     },
 ) where {
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    P <: PSY.ReferenceFrameRotation,
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     filter_ix = get_local_state_ix(dynamic_device, PSY.LCLFilter)
     filter_states = @view device_states[filter_ix]
@@ -754,7 +785,7 @@ function device!(
     H = PSY.get_H(dynamic_device)
     base_power = PSY.get_base_power(dynamic_device)
     B_sh = PSY.get_B_shunt(dynamic_device)
-    τ_m0 = PSY.get_τ_ref(dynamic_device)
+    τ_m0 = PSY.get_torque_ref(dynamic_device)
     X_ad = PSY.get_X_ad(dynamic_device)
     X_aq = PSY.get_X_aq(dynamic_device)
 
@@ -835,7 +866,7 @@ function device!(
     H = PSY.get_H(dynamic_device)
     base_power = PSY.get_base_power(dynamic_device)
     B_sh = PSY.get_B_shunt(dynamic_device)
-    τ_m0 = PSY.get_τ_ref(dynamic_device)
+    τ_m0 = PSY.get_torque_ref(dynamic_device)
     X_rr = PSY.get_X_rr(dynamic_device)
     X_p = PSY.get_X_p(dynamic_device)
 
@@ -1192,7 +1223,7 @@ end
 function _mdl_ode_AggregateDistributedGenerationA!(
     device_states::AbstractArray{T},
     output_ode::AbstractArray{T},
-    ::Val{0},
+    ::Val{false},
     voltage_r::T,
     voltage_i::T,
     current_r::AbstractArray{T},
@@ -1319,7 +1350,7 @@ const LIMIT_APPROACH_TIME = 3e-4
 function _mdl_ode_AggregateDistributedGenerationA!(
     device_states::AbstractArray{T},
     output_ode::AbstractArray{T},
-    ::Val{1},
+    ::Val{true},
     voltage_r::T,
     voltage_i::T,
     current_r::AbstractArray{T},

@@ -62,21 +62,22 @@ _set_start_values!(device::DynamicWrapper, control::PSY.RECurrentControlB, x0) =
 function _mdl_ode_RE_inner_controller_B!(
     inner_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    ::Val{0},
+    ::Val{false},
     inner_control::PSY.RECurrentControlB,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.RECurrentControlB, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.RECurrentControlB, DC, P, F, L},
     },
     inner_vars::AbstractVector,
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Obtain inner variables for component
     V_t = sqrt(inner_vars[Vr_filter_var]^2 + inner_vars[Vi_filter_var]^2)
@@ -115,21 +116,22 @@ end
 function _mdl_ode_RE_inner_controller_B!(
     inner_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    ::Val{1},
+    ::Val{true},
     inner_control::PSY.RECurrentControlB,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.RECurrentControlB, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.RECurrentControlB, DC, P, F, L},
     },
     inner_vars::AbstractVector,
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Obtain inner variables for component
     V_t = sqrt(inner_vars[Vr_filter_var]^2 + inner_vars[Vi_filter_var]^2)
@@ -180,7 +182,8 @@ function mdl_inner_ode!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            O,
+            AP,
+            RP,
             PSY.VoltageModeControl,
             DC,
             P,
@@ -192,11 +195,12 @@ function mdl_inner_ode!(
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
@@ -229,7 +233,7 @@ function mdl_inner_ode!(
     kic = PSY.get_kic(inner_control)
     kffv = PSY.get_kffv(inner_control)
     lf = PSY.get_lf(filter)
-    ωad = PSY.get_ωad(inner_control)
+    ωad = 2 * π * PSY.get_active_damping_filter_frequency(inner_control)
     kad = PSY.get_kad(inner_control)
 
     #Obtain indices for component w/r to device
@@ -267,7 +271,7 @@ function mdl_inner_ode!(
     Iq_cnv_ref = Iq_pi + cf * ω_oc * V_dq_filter[d] + kffi * I_dq_filter[q]
 
     #Get limiter and apply output current limiting
-    limiter = PSY.get_limiter(dynamic_device)
+    limiter = PSY.get_current_limitation(dynamic_device)
     Id_cnv_ref2, Iq_cnv_ref2 = limit_output_current(limiter, Id_cnv_ref, Iq_cnv_ref)
 
     ## SRF Current Control ##
@@ -304,7 +308,8 @@ function mdl_inner_ode!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            O,
+            AP,
+            RP,
             PSY.VoltageModeControl,
             DC,
             P,
@@ -316,9 +321,10 @@ function mdl_inner_ode!(
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
     L <: Union{PSY.HybridOutputCurrentLimiter, PSY.SaturationOutputCurrentLimiter},
 }
@@ -353,7 +359,7 @@ function mdl_inner_ode!(
     kic = PSY.get_kic(inner_control)
     kffv = PSY.get_kffv(inner_control)
     lf = PSY.get_lf(filter)
-    ωad = PSY.get_ωad(inner_control)
+    ωad = 2 * π * PSY.get_active_damping_filter_frequency(inner_control)
     kad = PSY.get_kad(inner_control)
 
     #Obtain indices for component w/r to device
@@ -392,7 +398,7 @@ function mdl_inner_ode!(
         Prop_q + (kiv * Integral_q) + cf * ω_oc * V_dq_filter[d] + kffi * I_dq_filter[q]
 
     #Get limiter and apply output current limiting
-    limiter = PSY.get_limiter(dynamic_device)
+    limiter = PSY.get_current_limitation(dynamic_device)
     Id_cnv_ref2, Iq_cnv_ref2, Del_Vv_d, Del_Vv_q =
         limit_output_current(limiter, Id_cnv_ref, Iq_cnv_ref, ω_oc)
 
@@ -436,17 +442,18 @@ function mdl_inner_ode!(
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.CurrentModeControl, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.CurrentModeControl, DC, P, F, L},
     },
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
@@ -510,17 +517,18 @@ function mdl_inner_ode!(
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.RECurrentControlB, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.RECurrentControlB, DC, P, F, L},
     },
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Get Current Controller parameters
     inner_control = PSY.get_inner_control(dynamic_device)

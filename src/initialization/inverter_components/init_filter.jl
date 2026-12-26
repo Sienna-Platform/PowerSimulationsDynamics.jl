@@ -5,11 +5,12 @@ function initialize_filter!(
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    P <: PSY.ReferenceFrameRotation,
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #PowerFlow Data
     P0, Q0 = get_start_power(static, dynamic_device)
@@ -98,11 +99,12 @@ function initialize_filter!(
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    P <: PSY.ReferenceFrameRotation,
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #PowerFlow Data
     P0, Q0 = get_start_power(static, dynamic_device)

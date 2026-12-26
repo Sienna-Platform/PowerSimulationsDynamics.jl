@@ -74,7 +74,13 @@ end
 
 function _get_speed_reference_series(res::SimulationResults, name::String, ts)
     unit = PSY.get_component(PSY.DynamicInjection, get_system(res), name)
-    return _get_reference_series(res, name, :ω_ref, PSY.get_ω_ref(unit), ts)
+    return _get_reference_series(
+        res,
+        name,
+        :ω_ref,
+        _frequency_ref_pu(unit, PSY.get_frequency(get_system(res))),
+        ts,
+    )
 end
 
 _is_trip(::Perturbation, ::String) = false

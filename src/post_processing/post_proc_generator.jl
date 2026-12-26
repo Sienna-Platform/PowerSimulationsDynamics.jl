@@ -35,7 +35,7 @@ function compute_output_current(
     sys = get_system(res)
 
     #Get machine
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     Sbase = PSY.get_base_power(sys)
     basepower = PSY.get_base_power(dynamic_device)
     base_power_ratio = basepower / Sbase
@@ -163,7 +163,7 @@ function compute_field_current(
     sys = get_system(res)
 
     #Get machine
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     return _field_current(
         machine,
         PSY.get_name(dynamic_device),
@@ -188,7 +188,7 @@ function compute_field_voltage(
 ) where {G <: PSY.DynamicGenerator}
 
     #Get AVR
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     return _field_voltage(avr, PSY.get_name(dynamic_device), res, dt, unique_timestamps)
 end
 
@@ -205,7 +205,7 @@ function compute_pss_output(
 ) where {G <: PSY.DynamicGenerator}
 
     #Get PSS
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     return _pss_output(pss, PSY.get_name(dynamic_device), res, dt, unique_timestamps)
 end
 
@@ -222,7 +222,7 @@ function compute_mechanical_torque(
 ) where {G <: PSY.DynamicGenerator}
 
     #Get TG
-    tg = PSY.get_prime_mover(dynamic_device)
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     return _mechanical_torque(tg, PSY.get_name(dynamic_device), res, dt, unique_timestamps)
 end
 
@@ -556,7 +556,7 @@ function _field_current(
     res::SimulationResults,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
-) where {M <: PSY.Machine}
+) where {M <: PSY.SynchronousMachineDynamics}
     @warn("Field current is not supported in the machine type $(M). Returning zeros.")
     ts, _ = post_proc_state_series(res, (name, :δ), dt, unique_timestamps)
     I_fd = zeros(length(ts))
@@ -728,7 +728,7 @@ function _field_voltage(
     res::SimulationResults,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
-) where {A <: PSY.AVR}
+) where {A <: PSY.ExcitationSystemDynamics}
     return post_proc_state_series(res, (name, :Vf), dt, unique_timestamps)
 end
 

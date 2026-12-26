@@ -37,10 +37,10 @@ _measures_frame_speed(::PSY.DynamicInjection) = false
 _measures_frame_speed(dera::PSY.AggregateDistributedGenerationA) =
     PSY.get_Freq_Flag(dera) == 1 && _has_droop(dera)
 _measures_frame_speed(generator::PSY.DynamicGenerator) =
-    _measures_frame_speed(PSY.get_pss(generator))
+    _measures_frame_speed(PSY.get_power_system_stabilizer_dynamics(generator))
 _measures_frame_speed(inverter::PSY.DynamicInverter) =
-    _measures_frame_speed(PSY.get_active_power_control(PSY.get_outer_control(inverter)))
-_measures_frame_speed(::PSY.PSS) = false
+    _measures_frame_speed(PSY.get_active_power_control(inverter))
+_measures_frame_speed(::PSY.PowerSystemStabilizerDynamics) = false
 _measures_frame_speed(pss::PSY.IEEEST) = PSY.get_input_code(pss) == 2
 _measures_frame_speed(pss::Union{PSY.PSS2A, PSY.PSS2B, PSY.PSS2C}) =
     PSY.get_input_code_1(pss) == 2 || PSY.get_input_code_2(pss) == 2

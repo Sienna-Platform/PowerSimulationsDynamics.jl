@@ -130,7 +130,7 @@ function Simulation!(
 
     build!(sim; kwargs...)
     if get(kwargs, :system_to_file, false)
-        PSY.to_json(system, joinpath(simulation_folder, "initialized_system.json"))
+        PSY.to_file(system, joinpath(simulation_folder, "initialized_system.json"))
     end
     return sim
 end
@@ -187,7 +187,7 @@ function Simulation(
     )
     build!(sim; kwargs...)
     if get(kwargs, :system_to_file, false)
-        PSY.to_json(system, joinpath(simulation_folder, "input_system.json"))
+        PSY.to_file(system, joinpath(simulation_folder, "input_system.json"))
     end
     return sim
 end
@@ -328,8 +328,8 @@ end
 
 _has_output_switch(::PSY.DynamicInjection) = false
 _has_output_switch(generator::PSY.DynamicGenerator) =
-    _has_output_switch(PSY.get_pss(generator))
-_has_output_switch(::PSY.PSS) = false
+    _has_output_switch(PSY.get_power_system_stabilizer_dynamics(generator))
+_has_output_switch(::PSY.PowerSystemStabilizerDynamics) = false
 # A negative PSSON disables the switch. It needs its state only between two different limits.
 function _has_output_switch(pss::PSY.PSS2C)
     PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
@@ -357,7 +357,7 @@ end
 
 # Turn the output after an accepted step, so a trial step of the solver cannot turn it.
 function _get_output_switch_callback(wrapper::DynamicWrapper, inputs::SimulationInputs)
-    pss = PSY.get_pss(wrapper)
+    pss = PSY.get_power_system_stabilizer_dynamics(wrapper)
     present() = PSY.get_hysteresis_binary_logic(pss)
     get_switch(x) =
         _get_output_switch(pss, _get_electric_power(wrapper, inputs, x), present())
@@ -371,7 +371,7 @@ end
 # at the start of a simulation.
 function _with_output_switches(f, inputs::SimulationInputs, x::Vector{Float64})
     wrappers = filter(_has_output_switch ∘ get_device, get_dynamic_injectors(inputs))
-    stabilizers = PSY.get_pss.(wrappers)
+    stabilizers = PSY.get_power_system_stabilizer_dynamics.(wrappers)
     present = PSY.get_hysteresis_binary_logic.(stabilizers)
     try
         for (wrapper, pss) in zip(wrappers, stabilizers)

@@ -1,23 +1,39 @@
+"""
+Active and reactive power controls of an inverter, which the outer control models solve together.
+"""
+struct OuterControl{A <: PSY.ActivePowerControl, R <: PSY.ReactivePowerControl} <:
+       PSY.DynamicInverterComponent
+    active_power_control::A
+    reactive_power_control::R
+end
+
+get_active_power_control(c::OuterControl) = c.active_power_control
+get_reactive_power_control(c::OuterControl) = c.reactive_power_control
+PSY.get_states(c::OuterControl) =
+    vcat(PSY.get_states(c.active_power_control), PSY.get_states(c.reactive_power_control))
+PSY.get_n_states(c::OuterControl) =
+    PSY.get_n_states(c.active_power_control) + PSY.get_n_states(c.reactive_power_control)
+
 function Ports(states::Vector{Symbol}, inner::Vector)
     return Dict(:states => states, :inner => Int.(inner))
 end
 
 #### AVR Ports ####
-function Ports(::PSY.AVR)
+function Ports(::PSY.ExcitationSystemDynamics)
     state_input = Vector{Symbol}()
     inner_input = [V_pss_var, VI_gen_var, VR_gen_var]
     return Ports(state_input, inner_input)
 end
 
 #### Machine Ports ####
-function Ports(::PSY.Machine)
+function Ports(::PSY.SynchronousMachineDynamics)
     state_input = [:δ, :ω, :Vf]
     inner_input = [VI_gen_var, VR_gen_var]
     return Ports(state_input, inner_input)
 end
 
 #### PSS Ports ####
-function Ports(::PSY.PSS)
+function Ports(::PSY.PowerSystemStabilizerDynamics)
     state_input = [:ω]
     inner_input = [τe_var, VR_gen_var]
     return Ports(state_input, inner_input)
@@ -31,7 +47,7 @@ function Ports(::PSY.Shaft)
 end
 
 #### Turbine Governor Ports ####
-function Ports(::PSY.TurbineGov)
+function Ports(::PSY.TurbineGovernorDynamics)
     state_input = [:ω]
     inner_input = Vector{Int}()
     return Ports(state_input, inner_input)
@@ -72,7 +88,7 @@ end
 
 #### Freq. Estimator Ports ####
 
-function Ports(::PSY.FrequencyEstimator)
+function Ports(::PSY.ReferenceFrameRotation)
     state_input = [:vr_filter, :vi_filter, :θ_oc]
     #TODO: Move PLL to PCC, i.e. move v_cap (D'Arco v_o), to inner inputs
     inner_input = [Vr_filter_var, Vi_filter_var, θ_oc_var, ω_freq_estimator_var]
@@ -80,7 +96,7 @@ function Ports(::PSY.FrequencyEstimator)
 end
 
 #### Outer Control Ports ####
-function Ports(::PSY.OuterControl)
+function Ports(::OuterControl)
     state_input =
         [:vr_filter, :vi_filter, :ir_filter, :ii_filter, :ir_cnv, :ii_cnv, :Vt_filt]
     inner_input = [Vr_filter_var, Vi_filter_var, ω_freq_estimator_var]

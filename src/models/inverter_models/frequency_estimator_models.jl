@@ -2,7 +2,7 @@ function mass_matrix_freq_estimator_entries!(
     mass_matrix,
     freq_estimator::P,
     global_index::Base.ImmutableDict{Symbol, Int64},
-) where {P <: PSY.FrequencyEstimator}
+) where {P <: PSY.ReferenceFrameRotation}
     @debug "Using default mass matrix entries $P"
 end
 
@@ -11,16 +11,19 @@ function mdl_freq_estimator_ode!(
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
-    dynamic_device::DynamicWrapper{PSY.DynamicInverter{C, O, IC, DC, PSY.KauraPLL, F, L}},
+    dynamic_device::DynamicWrapper{
+        PSY.DynamicInverter{C, AP, RP, IC, DC, PSY.KauraPLL, F, L},
+    },
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
@@ -29,8 +32,8 @@ function mdl_freq_estimator_ode!(
     Vi_filter = device_states[external_ix[2]]
 
     #Get parameters
-    pll_control = PSY.get_freq_estimator(dynamic_device)
-    ω_lp = PSY.get_ω_lp(pll_control)
+    pll_control = PSY.get_reference_frame_rotation(dynamic_device)
+    ω_lp = 2 * π * PSY.get_frequency_lp(pll_control)
     kp_pll = PSY.get_kp_pll(pll_control)
     ki_pll = PSY.get_ki_pll(pll_control)
     f0 = get_system_base_frequency(dynamic_device)
@@ -78,17 +81,18 @@ function mdl_freq_estimator_ode!(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, IC, DC, PSY.ReducedOrderPLL, F, L},
+        PSY.DynamicInverter{C, AP, RP, IC, DC, PSY.ReducedOrderPLL, F, L},
     },
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
@@ -97,8 +101,8 @@ function mdl_freq_estimator_ode!(
     Vi_filter = device_states[external_ix[2]]
 
     #Get parameters
-    pll_control = PSY.get_freq_estimator(dynamic_device)
-    ω_lp = PSY.get_ω_lp(pll_control)
+    pll_control = PSY.get_reference_frame_rotation(dynamic_device)
+    ω_lp = 2 * π * PSY.get_frequency_lp(pll_control)
     kp_pll = PSY.get_kp_pll(pll_control)
     ki_pll = PSY.get_ki_pll(pll_control)
     f0 = get_system_base_frequency(dynamic_device)
@@ -141,21 +145,22 @@ function mdl_freq_estimator_ode!(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, IC, DC, PSY.FixedFrequency, F, L},
+        PSY.DynamicInverter{C, AP, RP, IC, DC, PSY.FixedFrequency, F, L},
     },
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Get parameters
-    pll_control = PSY.get_freq_estimator(dynamic_device)
+    pll_control = PSY.get_reference_frame_rotation(dynamic_device)
     frequency = PSY.get_frequency(pll_control)
 
     #Update inner_vars

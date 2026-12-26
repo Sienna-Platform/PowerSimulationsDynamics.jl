@@ -34,7 +34,7 @@ function post_proc_source_voltage_current_series(
     ts, Vb_R, Vb_I =
         post_proc_voltage_series(solution, bus_ix, n_buses, dt, unique_timestamps)
 
-    Vt_sim = fill(PSY.get_internal_voltage(device), length(ts))
+    Vt_sim = fill(PSY.get_internal_voltage(device, u"CU"), length(ts))
     θt_sim = fill(PSY.get_internal_angle(device), length(ts))
     for change in _get_events(pert -> _is_source_change(pert, name), res)
         setpoint = change.signal == :V_ref ? Vt_sim : θt_sim

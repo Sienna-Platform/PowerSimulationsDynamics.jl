@@ -216,7 +216,7 @@ end
 
 function small_signal_analysis(::Type{T}, system::PSY.System) where {T <: SimulationModel}
     simulation_system = deepcopy(system)
-    inputs = SimulationInputs(T, simulation_system, ReferenceBus)
+    inputs = SimulationInputs(T, simulation_system, ReferenceBus())
     x0_init = get_flat_start(inputs)
     set_operating_point!(x0_init, inputs, system)
     return _small_signal_analysis(T, inputs, x0_init)

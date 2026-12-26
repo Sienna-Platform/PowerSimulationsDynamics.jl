@@ -116,12 +116,12 @@ _apply_event!(terms, pert::LoadChange, ixs, base_power_conversion::Float64) =
         pert.ref_value * base_power_conversion
 
 # Terms of a load at the times `ts` in per unit on the system base, with its LoadChange and
-# LoadTrip. The System must have the units of the system base.
+# LoadTrip.
 function _get_load_term_series(res::SimulationResults, ld::PSY.ElectricLoad, ts)
     base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(get_system(res))
     connected = PSY.get_available(ld)
     terms = Dict(
-        term => fill(connected ? value : 0.0, length(ts)) for
+        term => fill(connected ? value * base_power_conversion : 0.0, length(ts)) for
         (term, value) in _load_terms(ld)
     )
     for pert in _get_events(pert -> _is_load_event(pert, ld), res)
@@ -145,8 +145,6 @@ function compute_output_current(
 )
     #TODO: We should dispatch this using the ZipLoad model that we have, but that would
     #      require to properly have access to it in the SimResults.
-    settings_unit_cache = deepcopy(res.system.units_settings.unit_system)
-    PSY.set_units_base_system!(res.system, "SYSTEM_BASE")
     solution = res.solution
     if dt === nothing
         ix_t = unique(i -> solution.t[i], eachindex(solution.t))
@@ -166,7 +164,6 @@ function compute_output_current(
     I_R = (P .* V_R + Q .* V_I) ./ V_mag .^ 2
     I_I = (P .* V_I - Q .* V_R) ./ V_mag .^ 2
 
-    PSY.set_units_base_system!(res.system, settings_unit_cache)
     return ts, I_R, I_I
 end
 
@@ -184,8 +181,6 @@ function compute_output_current(
 )
     #TODO: We should dispatch this using the ZipLoad model that we have, but that would
     #      require to properly have access to it in the SimResults.
-    settings_unit_cache = deepcopy(res.system.units_settings.unit_system)
-    PSY.set_units_base_system!(res.system, "SYSTEM_BASE")
     solution = res.solution
     if dt === nothing
         ix_t = unique(i -> solution.t[i], eachindex(solution.t))
@@ -198,15 +193,14 @@ function compute_output_current(
     V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
     terms = _get_load_term_series(res, device, ts)
     P, Q = terms[:P_power], terms[:Q_power]
-    α = PSY.get_α(device)
-    β = PSY.get_β(device)
+    α = PSY.get_alpha(device)
+    β = PSY.get_beta(device)
 
     I_R =
         P .* V_R .* (V_mag .^ (α - 2.0) ./ V0^α) + Q .* V_I .* (V_mag .^ (β - 2.0) ./ V0^β)
     I_I =
         P .* V_I .* (V_mag .^ (α - 2.0) ./ V0^α) - Q .* V_R .* (V_mag .^ (β - 2.0) ./ V0^β)
 
-    PSY.set_units_base_system!(res.system, settings_unit_cache)
     return ts, I_R, I_I
 end
 
@@ -224,8 +218,6 @@ function compute_output_current(
 )
     #TODO: We should dispatch this using the ZipLoad model that we have, but that would
     #      require to properly have access to it in the SimResults.
-    settings_unit_cache = deepcopy(res.system.units_settings.unit_system)
-    PSY.set_units_base_system!(res.system, "SYSTEM_BASE")
     solution = res.solution
     if dt === nothing
         ix_t = unique(i -> solution.t[i], eachindex(solution.t))
@@ -251,6 +243,5 @@ function compute_output_current(
     I_R = I_R_power + I_R_current + I_R_impedance
     I_I = I_I_power + I_I_current + I_I_impedance
 
-    PSY.set_units_base_system!(res.system, settings_unit_cache)
     return ts, I_R, I_I
 end

@@ -90,8 +90,8 @@ function compute_frequency(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 ) where {G <: PSY.DynamicInverter}
-    outer_control = PSY.get_outer_control(dyn_device)
-    frequency_estimator = PSY.get_freq_estimator(dyn_device)
+    outer_control = get_outer_control(dyn_device)
+    frequency_estimator = PSY.get_reference_frame_rotation(dyn_device)
     return _frequency(
         outer_control,
         frequency_estimator,
@@ -108,14 +108,14 @@ Function to obtain the frequency time series of a virtual inertia grid forming i
 
 """
 function _frequency(
-    ::PSY.OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
+    ::OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
     ::F,
     name::String,
     res::SimulationResults,
     dynamic_device::G,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
-) where {F <: PSY.FrequencyEstimator, G <: PSY.DynamicInverter}
+) where {F <: PSY.ReferenceFrameRotation, G <: PSY.DynamicInverter}
     ts, ω = post_proc_state_series(res, (name, :ω_oc), dt, unique_timestamps)
     return ts, ω
 end
@@ -125,15 +125,15 @@ Function to obtain the frequency time series of a droop grid forming inverter ou
 
 """
 function _frequency(
-    outer_control::PSY.OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
+    outer_control::OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
     ::F,
     name::String,
     res::SimulationResults,
     dynamic_device::G,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
-) where {F <: PSY.FrequencyEstimator, G <: PSY.DynamicInverter}
-    active_power_control = PSY.get_active_power_control(outer_control)
+) where {F <: PSY.ReferenceFrameRotation, G <: PSY.DynamicInverter}
+    active_power_control = get_active_power_control(outer_control)
     ts, p_oc = post_proc_state_series(res, (name, :p_oc), dt, unique_timestamps)
     P_ref =
         _get_reference_series(res, name, :P_ref, PSY.get_P_ref(active_power_control), ts)
@@ -157,7 +157,7 @@ Function to obtain the frequency time series of a VOC grid forming inverter out 
 
 """
 function _frequency(
-    outer_control::PSY.OuterControl{
+    outer_control::OuterControl{
         PSY.ActiveVirtualOscillator,
         PSY.ReactiveVirtualOscillator,
     },
@@ -167,10 +167,10 @@ function _frequency(
     dynamic_device::G,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
-) where {F <: PSY.FrequencyEstimator, G <: PSY.DynamicInverter}
-    active_power_control = PSY.get_active_power_control(outer_control)
+) where {F <: PSY.ReferenceFrameRotation, G <: PSY.DynamicInverter}
+    active_power_control = get_active_power_control(outer_control)
     k1 = PSY.get_k1(active_power_control)
-    ψ = PSY.get_ψ(active_power_control)
+    ψ = PSY.get_psi(active_power_control)
     γ = ψ - pi / 2
     ts, E_oc = post_proc_state_series(res, (name, :E_oc), dt, unique_timestamps)
     p_elec_out, q_elec_out = _get_filter_power(res, name, dt, unique_timestamps)
@@ -192,7 +192,7 @@ Function to obtain the frequency time series of a grid-following inverter with R
 
 """
 function _frequency(
-    ::PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+    ::OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
     freq_estimator::PSY.ReducedOrderPLL,
     name::String,
     res::SimulationResults,
@@ -214,7 +214,7 @@ Function to obtain the frequency time series of a grid-following inverter with K
 
 """
 function _frequency(
-    ::PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+    ::OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
     freq_estimator::PSY.KauraPLL,
     name::String,
     res::SimulationResults,

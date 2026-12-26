@@ -3,8 +3,13 @@ function initialize_tg!(
     ::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGFixed, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
-    tg = PSY.get_prime_mover(dynamic_device)
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     τm0 = inner_vars[τm_var]
     eff = PSY.get_efficiency(tg)
     P_ref = τm0 / eff
@@ -19,12 +24,17 @@ function initialize_tg!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGSimple, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
     #Set Parameters
-    tg = PSY.get_prime_mover(dynamic_device)
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
 
     PSY.set_P_ref!(tg, τm0)
     set_P_ref(dynamic_device, τm0)
@@ -39,12 +49,17 @@ function initialize_tg!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGTypeI, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
     #Get Parameters
-    tg = PSY.get_prime_mover(dynamic_device)
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     Tc = PSY.get_Tc(tg)
     T3 = PSY.get_T3(tg)
@@ -103,12 +118,17 @@ function initialize_tg!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGTypeII, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
     #Get parameters
-    tg = PSY.get_prime_mover(dynamic_device)
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     T1 = PSY.get_T1(tg)
     T2 = PSY.get_T2(tg)
@@ -143,13 +163,18 @@ function initialize_tg!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.GasTG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
     Δω = 0.0
     #Get parameters
-    tg = PSY.get_prime_mover(dynamic_device)
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     D_turb = PSY.get_D_turb(tg)
     AT = PSY.get_AT(tg)
@@ -193,8 +218,13 @@ function initialize_tg!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.DEGOV, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
-    tg = PSY.get_prime_mover(dynamic_device)
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
     PSY.set_P_ref!(tg, τm0)
@@ -215,8 +245,13 @@ function initialize_tg!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.DEGOV1, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
-    tg = PSY.get_prime_mover(dynamic_device)
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     droop_flag = PSY.get_droop_flag(tg)
     R = PSY.get_R(tg)
     #Get mechanical torque to SyncMach
@@ -248,13 +283,18 @@ function initialize_tg!(
     ::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.SteamTurbineGov1, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
     Δω = 0.0
     #Get parameters
-    tg = PSY.get_prime_mover(dynamic_device)
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     T1 = PSY.get_T1(tg)
     T2 = PSY.get_T2(tg)
@@ -304,15 +344,20 @@ function initialize_tg!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.HydroTurbineGov, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
     Δω = 0.0
     #Get parameters
-    tg = PSY.get_prime_mover(dynamic_device)
-    R = PSY.get_R(tg)
-    r = PSY.get_r(tg)
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
+    R = PSY.get_R_BIG(tg)
+    r = PSY.get_R_SMALL(tg)
     Tr = PSY.get_Tr(tg)
     #Gate velocity limits not implemented
     #VELM = PSY.get_VELM(tg)
@@ -370,14 +415,19 @@ function initialize_tg!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.PIDGOV, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
     P0, _ = get_start_power(static, dynamic_device)
     Δω = 0.0
     #Get parameters
-    tg = PSY.get_prime_mover(dynamic_device)
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     feedback_flag = PSY.get_feedback_flag(tg)
     Rperm = PSY.get_Rperm(tg)
     Kp = PSY.get_Kp(tg)
@@ -465,7 +515,12 @@ function initialize_tg!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.WPIDHY, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
@@ -473,7 +528,7 @@ function initialize_tg!(
     P0, _ = get_start_power(static, dynamic_device)
 
     #Get parameters
-    tg = PSY.get_prime_mover(dynamic_device)
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     reg = PSY.get_reg(tg)
     Kp = PSY.get_Kp(tg)
     Ki = PSY.get_Ki(tg)

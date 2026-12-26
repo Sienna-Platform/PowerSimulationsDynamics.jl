@@ -1,21 +1,24 @@
 function initialize_frequency_estimator!(
     device_states,
     static::PSY.StaticInjection,
-    dynamic_device::DynamicWrapper{PSY.DynamicInverter{C, O, IC, DC, PSY.KauraPLL, F, L}},
+    dynamic_device::DynamicWrapper{
+        PSY.DynamicInverter{C, AP, RP, IC, DC, PSY.KauraPLL, F, L},
+    },
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     Vr_filter = inner_vars[Vr_filter_var]
     Vi_filter = inner_vars[Vi_filter_var]
 
     #Get parameters
-    pll_control = PSY.get_freq_estimator(dynamic_device)
+    pll_control = PSY.get_reference_frame_rotation(dynamic_device)
     kp_pll = PSY.get_kp_pll(pll_control)
     ki_pll = PSY.get_ki_pll(pll_control)
 
@@ -67,22 +70,23 @@ function initialize_frequency_estimator!(
     device_states,
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, IC, DC, PSY.ReducedOrderPLL, F, L},
+        PSY.DynamicInverter{C, AP, RP, IC, DC, PSY.ReducedOrderPLL, F, L},
     },
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     Vr_filter = inner_vars[Vr_filter_var]
     Vi_filter = inner_vars[Vi_filter_var]
 
     #Get parameters
-    pll_control = PSY.get_freq_estimator(dynamic_device)
+    pll_control = PSY.get_reference_frame_rotation(dynamic_device)
     kp_pll = PSY.get_kp_pll(pll_control)
     ki_pll = PSY.get_ki_pll(pll_control)
 
@@ -130,19 +134,20 @@ function initialize_frequency_estimator!(
     device_states,
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, IC, DC, PSY.FixedFrequency, F, L},
+        PSY.DynamicInverter{C, AP, RP, IC, DC, PSY.FixedFrequency, F, L},
     },
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Get parameters
-    pll_control = PSY.get_freq_estimator(dynamic_device)
+    pll_control = PSY.get_reference_frame_rotation(dynamic_device)
     frequency = PSY.get_frequency(pll_control)
 
     #Update guess of frequency estimator

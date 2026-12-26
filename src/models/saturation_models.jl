@@ -92,7 +92,7 @@ end
 
 function current_limit_logic(
     inner_control::PSY.RECurrentControlB,
-    ::Val{0}, #PQ_Flag = 0: Q Priority
+    ::Val{false}, #PQ_Flag = 0: Q Priority
     Vt_filt::X,
     Ip_cmd::X,
     Iq_cmd::X,
@@ -117,7 +117,7 @@ end
 
 function current_limit_logic(
     inner_control::PSY.RECurrentControlB,
-    ::Val{1}, #PQ_Flag = 1: P Priority
+    ::Val{true}, #PQ_Flag = 1: P Priority
     Vt_filt::X,
     Ip_cmd::X,
     Iq_cmd::X,

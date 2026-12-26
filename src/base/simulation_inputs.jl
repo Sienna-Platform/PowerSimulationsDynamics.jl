@@ -29,6 +29,7 @@ struct SimulationInputs
         ::T,
     ) where {T <: Union{ConstantFrequency, ReferenceBus}}
         _warn_hvdc_lines(sys)
+        _warn_offline_units(sys)
         _warn_unused_limiters(sys)
         n_buses = get_n_buses(sys)
         Ybus, lookup = _get_ybus(sys)
@@ -169,25 +170,25 @@ function SimulationInputs(
     return SimulationInputs(sys, frequency_reference)
 end
 
-# The power flow includes these lines
 _has_unused_limiter(::PSY.DynamicInjection) = false
 # Only VoltageModeControl has a reference for the limiter to act on.
 _has_unused_limiter(
     ::PSY.DynamicInverter{
         <:PSY.Converter,
-        <:PSY.OuterControl,
+        <:PSY.ActivePowerControl,
+        <:PSY.ReactivePowerControl,
         <:Union{PSY.CurrentModeControl, PSY.RECurrentControlB},
         <:PSY.DCSource,
-        <:PSY.FrequencyEstimator,
+        <:PSY.ReferenceFrameRotation,
         <:PSY.Filter,
-        <:PSY.OutputCurrentLimiter,
+        <:PSY.CurrentLimitation,
     },
 ) = true
 
 function _warn_unused_limiters(sys::PSY.System)
     for device in PSY.get_dynamic_injector.(get_injectors_with_dynamics(sys))
         _has_unused_limiter(device) || continue
-        limiter = nameof(typeof(PSY.get_limiter(device)))
+        limiter = nameof(typeof(PSY.get_current_limitation(device)))
         inner_control = nameof(typeof(PSY.get_inner_control(device)))
         @warn "$(PSY.get_name(device)) has a $limiter, but the model of its $inner_control has no current limiter, so the simulation ignores it. Its current can go above the limit."
     end
@@ -197,6 +198,7 @@ end
 _has_flow(::PSY.TwoTerminalHVDC) = true
 _has_flow(line::PSY.TwoTerminalGenericHVDCLine) = !iszero(PSY.get_active_power_flow(line))
 
+# The power flow includes these lines
 function _warn_hvdc_lines(sys::PSY.System)
     lines = PSY.get_components(PSY.TwoTerminalHVDC, sys) do line
         return PSY.get_available(line) && _has_flow(line)

@@ -39,16 +39,19 @@ function mdl_filter_ode!(
     current_i::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
-    dynamic_device::DynamicWrapper{PSY.DynamicInverter{C, O, IC, DC, P, PSY.LCLFilter, L}},
+    dynamic_device::DynamicWrapper{
+        PSY.DynamicInverter{C, AP, RP, IC, DC, P, PSY.LCLFilter, L},
+    },
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    P <: PSY.ReferenceFrameRotation,
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #external_ix = get_input_port_ix(dynamic_device, PSY.LCLFilter)
@@ -123,16 +126,19 @@ function mdl_filter_ode!(
     current_i::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
-    dynamic_device::DynamicWrapper{PSY.DynamicInverter{C, O, IC, DC, P, PSY.RLFilter, L}},
+    dynamic_device::DynamicWrapper{
+        PSY.DynamicInverter{C, AP, RP, IC, DC, P, PSY.RLFilter, L},
+    },
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    P <: PSY.ReferenceFrameRotation,
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Obtain inner variables for component
     basepower = PSY.get_base_power(dynamic_device)
