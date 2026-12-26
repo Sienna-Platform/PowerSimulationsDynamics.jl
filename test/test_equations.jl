@@ -2584,6 +2584,7 @@ end
         add_component!(sys, load)
     end
     inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    set_units_base_system!(sys, "DEVICE_BASE")
     changed = deepcopy(sys)
     change!(changed)
     affect(; kwargs...) =
@@ -2593,7 +2594,7 @@ end
 end
 
 @testset "Damping of the states of the electromechanical mode" begin
-    sys = build_equation_case(machine_oneDoneQ())
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
     result =
         small_signal_analysis(Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0)))
     is_swing(λ) = 2π < imag(λ) < 6π
@@ -2613,4 +2614,23 @@ end
     set_available!(load, false)
     data = perturbation == LoadChange ? (:P_ref_power, 0.5) : ()
     run_equation_case(sys, perturbation(0.1, load, data...))
+end
+
+@testset "A LoadChange of a load of 50 MVA without initialization" begin
+    sys = build_equation_case(machine_oneDoneQ())
+    load = add_load_at_103!(sys, "load", 0.6, 0.2; base_power = 50.0)
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
+    @test sim.status == PSID.BUILT
+    sim = Simulation(
+        MassMatrixModel,
+        sim.sys,
+        mktempdir(),
+        (0.0, 1.0),
+        LoadChange(0.1, load, :P_ref_power, 0.4);
+        initialize_simulation = false,
+        initial_conditions = copy(PSID.get_initial_conditions(sim)),
+    )
+    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
+          PSID.SIMULATION_FINALIZED
+    @test only(PSID.get_static_loads(sim.inputs)).P_power ≈ 0.2
 end

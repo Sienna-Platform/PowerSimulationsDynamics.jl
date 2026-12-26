@@ -220,6 +220,8 @@ end
 function _build_inputs!(sim::Simulation{T}) where {T <: SimulationModel}
     simulation_system = get_system(sim)
     sim.inputs = SimulationInputs(T, simulation_system, sim.frequency_reference)
+    # The Ybus sets the units to SYSTEM_BASE
+    PSY.set_units_base_system!(simulation_system, "DEVICE_BASE")
     @debug "Simulation Inputs Created"
     return
 end
