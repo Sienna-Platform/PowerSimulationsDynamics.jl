@@ -2202,3 +2202,13 @@ end
         @test iszero(PSY.get_V_ref0(control))
     end
 end
+
+@testset "Damping of a state is the damping of its largest mode" begin
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    result =
+        small_signal_analysis(Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0)))
+    for (name, factors) in result.participation_factors, (state, factor) in factors
+        λ = result.eigenvalues[argmax(factor)]
+        @test result.damping[name][state] ≈ -real(λ) / abs(λ) nans = true
+    end
+end

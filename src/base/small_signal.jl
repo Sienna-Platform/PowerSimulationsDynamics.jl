@@ -120,16 +120,16 @@ function _get_eigenvalues(reduced_jacobian::AbstractArray{Float64}, multimachine
     return eigen_vals, R_eigen_vect
 end
 
+# Damping of the eigenvalue in which each state takes part the most
 function _get_damping(
     eigen_vals::Vector{Complex{Float64}},
-    jac_index::Dict{String, Dict{Symbol, Int}},
+    participation_factors::Dict{String, Dict{Symbol, Array{Float64}}},
 )
     damping_results = Dict{String, Dict{Symbol, Float64}}()
-    for (device_name, device_index) in jac_index
+    for (device_name, device_factors) in participation_factors
         damping_results[device_name] = Dict{Symbol, Float64}()
-        for (state, ix) in device_index
-            isnothing(ix) && continue
-            eigen_val = eigen_vals[ix]
+        for (state, factors) in device_factors
+            eigen_val = eigen_vals[argmax(factors)]
             damping_results[device_name][state] =
                 -1 * real(eigen_val) / sqrt(real(eigen_val)^2 + imag(eigen_val)^2)
         end
@@ -166,9 +166,9 @@ function _small_signal_analysis(
     jac_index = _make_reduced_jacobian_index(global_index, diff_states)
     reduced_jacobian = _reduce_jacobian(jacobian, diff_states, mass_matrix, global_index)
     eigen_vals, R_eigen_vect = _get_eigenvalues(reduced_jacobian, multimachine)
-    damping = _get_damping(eigen_vals, jac_index)
     stable = _determine_stability(eigen_vals)
     participation_factors = _get_participation_factors(R_eigen_vect, jac_index)
+    damping = _get_damping(eigen_vals, participation_factors)
     return SmallSignalOutput(
         reduced_jacobian,
         eigen_vals,
