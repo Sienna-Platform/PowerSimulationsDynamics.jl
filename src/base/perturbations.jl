@@ -669,7 +669,7 @@ function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadChange)
             if signal ∈ [:P_ref, :P_ref_power]
                 P_change = (ref_value - P_old) * base_power_conversion
             elseif signal ∈ [:Q_ref, :Q_ref_power]
-                Q_change = ref_value - Q_old * base_power_conversion
+                Q_change = (ref_value - Q_old) * base_power_conversion
             else
                 error(
                     "Signal is not accepted for Constant PowerLoad. Please specify the correct signal type.",

@@ -1136,3 +1136,46 @@ end
         @test difference < tolerance
     end
 end
+
+function add_load_at_103!(sys, name, P, Q; base_power = 100.0, load_type = PowerLoad)
+    coefficients = load_type == ExponentialLoad ? (; α = 1.5, β = 1.5) : (;)
+    load = load_type(;
+        name = name,
+        available = true,
+        bus = get_component(ACBus, sys, "BUS 3"),
+        active_power = P,
+        reactive_power = Q,
+        base_power = base_power,
+        max_active_power = 2.0,
+        max_reactive_power = 2.0,
+        coefficients...,
+    )
+    add_component!(sys, load)
+    return load
+end
+
+# The dynamic lines keep the voltages continuous at a change of a constant power load
+function run_load_case(sys, perturbations...)
+    sim = Simulation(
+        MassMatrixModel,
+        sys,
+        mktempdir(),
+        (0.0, 1.0),
+        collect(PSID.Perturbation, perturbations);
+        all_lines_dynamic = true,
+    )
+    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = 0.01) ==
+          PSID.SIMULATION_FINALIZED
+    return sim
+end
+
+@testset "LoadChange of the reactive power of a load with another base power" begin
+    voltages = map(((100.0, 1.0), (50.0, 2.0))) do (base_power, factor)
+        sys = build_equation_case(machine_oneDoneQ())
+        load = add_load_at_103!(sys, "load", 0.3 * factor, 0.1 * factor; base_power)
+        PSY.set_units_base_system!(sys, "DEVICE_BASE")
+        sim = run_load_case(sys, LoadChange(0.1, load, :Q_ref_power, 0.2 * factor))
+        return get_voltage_magnitude_series(read_results(sim), 103)[2]
+    end
+    @test maximum(abs, voltages[1] - voltages[2]) < 1e-6
+end
