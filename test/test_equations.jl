@@ -1794,3 +1794,61 @@ const GOVERNOR_FILES = (
     end
     @test maximum(abs, speeds[1] - speeds[2]) < 1e-5
 end
+
+function pss_with_torque()
+    pss = PSY.get_pss(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
+    PSY.set_input_code!(pss, 3)
+    return pss
+end
+
+@testset "The electric torque comes before $name" for (name, parts) in (
+        (
+            "DEGOV1",
+            (
+                prime_mover = PSY.get_prime_mover(
+                    psse_unit("DEGOV1/ThreeBus_DEGOV1_nodelay_flag1.dyr"),
+                ),
+            ),
+        ),
+        ("PIDGOV", (prime_mover = PSY.get_prime_mover(psse_unit(GOVERNOR_FILES[1])),)),
+        ("WPIDHY", (prime_mover = PSY.get_prime_mover(psse_unit(GOVERNOR_FILES[3])),)),
+        ("IEEEST", (pss = pss_with_torque(),)),
+    ),
+    machine in (
+        machine_classic(),
+        machine_oneDoneQ(),
+        machine_marconato(),
+        machine_simple_marconato(),
+        machine_sauerpai(),
+        machine_anderson(),
+    )
+
+    # A BaseMachine accepts no stabilizer
+    name == "IEEEST" && machine isa BaseMachine && continue
+    sys = build_equation_case(machine; avr = avr_none())
+    replace_parts!(sys, "generator-102-1"; parts...)
+    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    unit = PSID.get_dynamic_wrapper(inputs, "generator-102-1")
+    # Any operating point is good, but the speed and the gates need values larger than zero
+    states = collect(range(0.5, 1.0; length = length(PSID.get_ix_range(unit))))
+    inner_vars = zeros(PSID.GEN_INNER_VARS_SIZE)
+    # The second evaluation has the inner variables of the first one
+    first_ode, second_ode = map(1:2) do _
+        ode = zero(states)
+        PSID.device!(
+            states,
+            ode,
+            1.0,
+            0.1,
+            [0.0],
+            [0.0],
+            [1.0],
+            inner_vars,
+            unit,
+            nothing,
+            0.0,
+        )
+        return ode
+    end
+    @test first_ode ≈ second_ode atol = 1e-12
+end

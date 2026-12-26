@@ -276,13 +276,45 @@ function device!(
     return
 end
 
+# Controls that read the electric torque of the machine
+_reads_electric_torque(::PSY.TurbineGov) = false
+_reads_electric_torque(tg::PSY.DEGOV1) = PSY.get_droop_flag(tg) == 1
+_reads_electric_torque(::PSY.WPIDHY) = true
+_reads_electric_torque(tg::PSY.PIDGOV) = PSY.get_feedback_flag(tg) == 0
+_reads_electric_torque(::PSY.PSS) = false
+_reads_electric_torque(pss::PSY.IEEEST) = PSY.get_input_code(pss) == 3
+_reads_electric_torque(pss::Union{PSY.PSS2A, PSY.PSS2B}) =
+    PSY.get_input_code_1(pss) == 3 || PSY.get_input_code_2(pss) == 3
+_reads_electric_torque(::PSY.PSS2C) = true
+
+# The machine runs after its controls, so the controls that read its torque need it first.
 function _update_inner_vars!(
-    ::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    ::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
-    ::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.Machine,
+    S <: PSY.Shaft,
+    A <: PSY.AVR,
+    TG <: PSY.TurbineGov,
+    P <: PSY.PSS,
+}
+    if _reads_electric_torque(PSY.get_prime_mover(dynamic_device)) ||
+       _reads_electric_torque(PSY.get_pss(dynamic_device))
+        current = zeros(eltype(inner_vars), 2)
+        mdl_machine_ode!(
+            device_states,
+            output_ode,
+            inner_vars,
+            view(current, 1:1),
+            view(current, 2:2),
+            dynamic_device,
+            nothing,
+            0.0,
+        )
+    end
     return
 end
 
