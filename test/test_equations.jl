@@ -2152,3 +2152,21 @@ end
     @test maximum(V) - minimum(V) > 1e-3
     @test Vm ≈ V atol = 1e-6
 end
+
+@testset "$name with a lead and without its lag" for (name, avr) in (
+    ("ESAC1A", psse_avr("AC1A/ThreeBus_ESAC1A.dyr")),
+    (
+        "EXAC1",
+        psse_avr("EXAC1/TVC_System.dyr"; raw = "TVC_System_32.raw", name = "generator-2-1"),
+    ),
+)
+    PSY.set_Tb!(avr, 0.0)
+    PSY.set_Tc!(avr, 1.0)
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    replace_parts!(sys, "generator-102-1"; avr = avr)
+    folder = mktempdir()
+    sim = Simulation(MassMatrixModel, sys, folder, (0.0, 1.0))
+    @test sim.status == PSID.BUILD_FAILED
+    text = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
+    @test occursin("AVR of generator-102-1 has Tc = 1.0 with Tb = 0", text)
+end
