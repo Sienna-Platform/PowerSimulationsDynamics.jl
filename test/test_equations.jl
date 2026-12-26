@@ -1935,3 +1935,58 @@ end
     ω = get_frequency_series(read_results(sim), "generator-102-1")[2][end]
     @test torque ≈ (0.79 - PSY.get_D(governor) * (ω - 1.0)) / ω atol = 1e-6
 end
+
+function esst1a_at_limit()
+    avr = esst1a_with_flag(1)
+    PSY.set_Vr_lim!(avr, (min = 0.0, max = 3.2))
+    return avr
+end
+
+# The stabilizer has no output above 1.033, between the last voltages of buses 101 and 102
+function pss_with_voltage_limit()
+    pss = PSY.get_pss(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
+    PSY.set_Vcl!(pss, 0.5)
+    PSY.set_Vcu!(pss, 1.033)
+    return pss
+end
+
+@testset "Terminal voltage of $name in a unit with another name" for (
+    name,
+    parts,
+    getter,
+    var,
+) in (
+    (
+        "SCRX",
+        (avr = psse_avr("SCRX/ThreeBus_SCRX_withSwitch.dyr"),),
+        get_field_voltage_series,
+        PSID.Vf_var,
+    ),
+    ("ESST1A", (avr = esst1a_at_limit(),), get_field_voltage_series, PSID.Vf_var),
+    (
+        "IEEEST",
+        (
+            avr = psse_avr("IEEEST/ThreeBus_IEEEST.dyr"),
+            pss = pss_with_voltage_limit(),
+        ),
+        get_pss_output_series,
+        PSID.V_pss_var,
+    ),
+)
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    unit = "unit-101-a"
+    generator = get_component(ThermalStandard, sys, "generator-102-1")
+    dynamic_generator = get_dynamic_injector(generator)
+    remove_component!(sys, dynamic_generator)
+    set_name!(sys, generator, unit)
+    set_name!(dynamic_generator, unit)
+    add_component!(sys, dynamic_generator, generator)
+    replace_parts!(sys, unit; parts...)
+    load = only(get_components(StandardLoad, sys))
+    step = LoadChange(0.9, load, :P_ref_impedance, 1.4)
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), step)
+    @test execute!(sim, Rodas5P(); abstol = 1e-6, reltol = 1e-6) ==
+          PSID.SIMULATION_FINALIZED
+    series = getter(read_results(sim), unit)[2]
+    @test series[end] ≈ get_model_value(sim, unit, var) atol = 1e-6
+end

@@ -766,6 +766,11 @@ function _field_voltage(
     return ts, Vf
 end
 
+function _get_terminal_voltage(res::SimulationResults, name::String, dt, unique_timestamps)
+    _, V_R, V_I, _, _ = post_proc_voltage_current_series(res, name, dt, unique_timestamps)
+    return hypot.(V_R, V_I)
+end
+
 """
 Function to obtain the field voltage time series of a Dynamic Generator with avr SCRX.
 
@@ -780,9 +785,7 @@ function _field_voltage(
     ts, Vr2 = post_proc_state_series(res, (name, :Vr2), dt, unique_timestamps)
     _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
     V_min, V_max = PSY.get_Efd_lim(avr)
-    bus_str = split(name, "-")[2]
-    bus_num = parse(Int, bus_str)
-    _, Vm = get_voltage_magnitude_series(res, bus_num; dt = dt)
+    Vm = _get_terminal_voltage(res, name, dt, unique_timestamps)
     switch = PSY.get_switch(avr)
     rc_rfd = PSY.get_rc_rfd(avr)
     mult = switch == 0 ? Vm : ones(length(Vm))
@@ -831,9 +834,7 @@ function _field_voltage(
     I_lr = PSY.get_I_lr(avr)
 
     # Obtain machine's terminal voltage
-    bus_str = split(name, "-")[2]
-    bus_num = parse(Int, bus_str)
-    _, Vt = get_voltage_magnitude_series(res, bus_num; dt = dt)
+    Vt = _get_terminal_voltage(res, name, dt, unique_timestamps)
 
     # Compute auxiliary arrays
     Itemp = similar(Ifd)
@@ -1035,10 +1036,8 @@ function _pss_output(
     V_ss = clamp.(y_out, Ls_min, Ls_max)
 
     # Obtain machine's terminal voltage
-    bus_str = split(name, "-")[2]
-    bus_num = parse(Int, bus_str)
     # TODO: Figure out how to compensate terminal voltage
-    _, V_ct = get_voltage_magnitude_series(res, bus_num; dt = dt)
+    V_ct = _get_terminal_voltage(res, name, dt, unique_timestamps)
 
     # Compute PSS output signal
     V_pss = similar(V_ss)
