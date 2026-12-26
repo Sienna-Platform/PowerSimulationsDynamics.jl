@@ -323,6 +323,14 @@ function _add_callback!(
     inputs::SimulationInputs,
 ) where {T <: Perturbation}
     @debug pert
+    t_start = first(get_tspan(sim))
+    if !(pert.time > t_start)
+        throw(
+            IS.ConflictingInputsError(
+                "The time of a perturbation is $(pert.time), and it must be later than the start of the simulation at $t_start.",
+            ),
+        )
+    end
     condition = (x, t, integrator) -> t in [pert.time]
     affect = get_affect(inputs, get_system(sim), pert)
     callback_vector[ix] = SciMLBase.DiscreteCallback(condition, affect)

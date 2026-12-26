@@ -1275,3 +1275,10 @@ end
     inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
     @test_throws "motor has a dynamic model" PSID.get_affect(inputs, sys, change)
 end
+
+@testset "A perturbation at the start of the simulation" begin
+    sys = build_equation_case()
+    trip = BranchTrip(0.0, Line, "BUS 1-BUS 3-i_1")
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), trip)
+    @test sim.status == PSID.BUILD_FAILED
+end
