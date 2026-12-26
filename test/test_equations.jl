@@ -2095,3 +2095,34 @@ end
     @test regulated_voltage(results, 1) ≈ regulated_voltage(results, lastindex(V)) atol =
         1e-4
 end
+
+@testset "A virtual oscillator in two reference frames" begin
+    runs = map((ReferenceBus(), ConstantFrequency())) do frame
+        sys = build_equation_case()
+        replace_with_inverter!(sys, "generator-102-1"; outer_control = outer_voc())
+        load = only(get_components(StandardLoad, sys))
+        step = LoadChange(0.1, load, :P_ref_impedance, 1.4)
+        sim = Simulation(
+            MassMatrixModel,
+            sys,
+            mktempdir(),
+            (0.0, 3.0),
+            step;
+            frequency_reference = frame,
+        )
+        @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = 0.01) ==
+              PSID.SIMULATION_FINALIZED
+        frequency = get_frequency_series(read_results(sim), "generator-102-1")[2]
+        @test frequency[end] ≈ get_model_value(sim, "generator-102-1", PSID.ω_oc_var) atol =
+            1e-6
+        read_results(sim)
+    end
+    for series in (
+        results -> get_voltage_magnitude_series(results, 102),
+        results -> get_activepower_series(results, "generator-101-1"),
+        results -> get_frequency_series(results, "generator-102-1"),
+    )
+        values = map(last ∘ series, runs)
+        @test maximum(abs, values[1] - values[2]) < 1e-5
+    end
+end

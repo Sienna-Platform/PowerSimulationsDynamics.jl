@@ -752,6 +752,7 @@ function mdl_outer_ode!(
 
     #Obtain external parameters
     p_ref = get_P_ref(dynamic_device)
+    ω_ref = get_ω_ref(dynamic_device)
     V_ref = get_V_ref(dynamic_device)
     q_ref = get_Q_ref(dynamic_device)
 
@@ -773,7 +774,7 @@ function mdl_outer_ode!(
     #Compute Frequency from VOC
     γ = ψ - pi / 2
     ω_oc =
-        ω_sys +
+        ω_ref +
         (k1 / E_oc^2) * (cos(γ) * (p_ref - p_elec_out) + sin(γ) * (q_ref - q_elec_out))
 
     #Compute voltage derivatives

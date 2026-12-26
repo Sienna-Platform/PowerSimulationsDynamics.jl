@@ -179,9 +179,9 @@ function _frequency(
     # The reference at the start is the reactive power at the start.
     _, q_start = _get_filter_power(res, name, nothing, unique_timestamps)
     q_ref = _get_reference_series(res, name, :Q_ref, first(q_start), ts)
-    ω_sys = _system_frequency_series(res, dt, unique_timestamps)
+    ω_ref = _get_speed_reference_series(res, name, ts)
     ω_oc =
-        ω_sys .+
+        ω_ref .+
         (k1 ./ E_oc .^ 2) .*
         (cos(γ) .* (p_ref .- p_elec_out) .+ sin(γ) .* (q_ref .- q_elec_out))
     return ts, ω_oc
@@ -231,23 +231,6 @@ function _frequency(
         [pi_block(x, y, kp_pll, ki_pll)[1] for (x, y) in zip(atan.(vpll_q, vpll_d), ε_pll)]
     ω_pll = pi_output .+ 1.0 #See Hug ISGT-EUROPE2018 eqn. 9
     return ts, ω_pll
-end
-
-function _system_frequency_series(
-    res::SimulationResults,
-    dt::Union{Nothing, Float64, Vector{Float64}},
-    unique_timestamps::Bool,
-)
-    if get_global_vars_update_pointers(res)[GLOBAL_VAR_SYS_FREQ_INDEX] == 0
-        ω_sys = 1.0
-    else
-        ω_sys_state = get_state_from_ix(
-            get_global_index(res),
-            get_global_vars_update_pointers(res)[GLOBAL_VAR_SYS_FREQ_INDEX],
-        )
-        ω_sys = post_proc_state_series(res, ω_sys_state, dt, unique_timestamps)[2]
-    end
-    return ω_sys
 end
 
 """
