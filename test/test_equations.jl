@@ -2134,11 +2134,18 @@ end
     @test Vm ≈ V atol = 1e-6
 end
 
-@testset "$name with a lead and without its lag" for (name, avr) in (
-    ("ESAC1A", psse_avr("AC1A/ThreeBus_ESAC1A.dyr")),
+@testset "$name with a lead and without its lag" for (name, avr, status, message) in (
+    (
+        "ESAC1A",
+        psse_avr("AC1A/ThreeBus_ESAC1A.dyr"),
+        PSID.BUILD_FAILED,
+        "AVR of generator-102-1 has Tc = 1.0 with Tb = 0",
+    ),
     (
         "EXAC1",
         psse_avr("EXAC1/TVC_System.dyr"; raw = "TVC_System_32.raw", name = "generator-2-1"),
+        PSID.BUILT,
+        "EXAC1 of generator-102-1 has Tc = 1.0 with Tb = 0",
     ),
 )
     PSY.set_Tb!(avr, 0.0)
@@ -2147,9 +2154,9 @@ end
     replace_parts!(sys, "generator-102-1"; avr = avr)
     folder = mktempdir()
     sim = Simulation(MassMatrixModel, sys, folder, (0.0, 1.0))
-    @test sim.status == PSID.BUILD_FAILED
+    @test sim.status == status
     text = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
-    @test occursin("AVR of generator-102-1 has Tc = 1.0 with Tb = 0", text)
+    @test occursin(message, text)
 end
 
 @testset "Start of $(nameof(typeof(machine))) with a rotor angle beyond 90 degrees" for machine in
@@ -2302,8 +2309,10 @@ end
             inner_control = inner_control,
             limiter = limiter,
         )
-        warnings = get_input_warnings(sys, "generator-102-1 has a Magnitude")
-        @test length(warnings) == expected
+        text = "generator-102-1 has a Magnitude"
+        @test length(get_input_warnings(sys, text)) == expected
+        set_available!(get_component(ThermalStandard, sys, "generator-102-1"), false)
+        @test isempty(get_input_warnings(sys, text))
     end
 end
 
@@ -2315,7 +2324,8 @@ function build_stabilizer_case(input_code)
     return sys
 end
 
-function build_frequency_plant_case(outer_control)
+function build_frequency_plant_case(outer_control; D_dn = 0.0)
+    PSY.set_D_dn!(PSY.get_active_power_control(outer_control), D_dn)
     sys = build_equation_case()
     replace_with_inverter!(
         sys,
@@ -2341,7 +2351,16 @@ end
 ) in (
     ("DERA", build_dera_warning_case(1), 1),
     ("DERA without frequency control", build_dera_warning_case(0), 0),
-    ("plant", build_frequency_plant_case(outer_control_TypeAB_FreqFlag()), 1),
+    (
+        "plant",
+        build_frequency_plant_case(outer_control_TypeAB_FreqFlag(); D_dn = 20.0),
+        1,
+    ),
+    (
+        "plant without droop",
+        build_frequency_plant_case(outer_control_TypeAB_FreqFlag()),
+        0,
+    ),
     (
         "plant without frequency control",
         build_frequency_plant_case(outer_control_TypeAB()),

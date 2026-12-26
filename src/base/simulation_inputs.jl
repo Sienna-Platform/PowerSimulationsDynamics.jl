@@ -183,7 +183,8 @@ _has_unused_limiter(
 ) = true
 
 function _warn_unused_limiters(sys::PSY.System)
-    for device in PSY.get_components(_has_unused_limiter, PSY.DynamicInjection, sys)
+    for device in PSY.get_dynamic_injector.(get_injectors_with_dynamics(sys))
+        _has_unused_limiter(device) || continue
         limiter = nameof(typeof(PSY.get_limiter(device)))
         inner_control = nameof(typeof(PSY.get_inner_control(device)))
         @warn "$(PSY.get_name(device)) has a $limiter, but the model of its $inner_control has no current limiter, so the simulation ignores it. Its current can go above the limit."

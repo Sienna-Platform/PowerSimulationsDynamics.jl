@@ -1,11 +1,3 @@
-# A lead Tc needs its lag Tb. Without both, the block has no effect.
-function _get_lead_lag_ratio(dynamic_device::DynamicWrapper, Tc::Float64, Tb::Float64)
-    Tb > eps() && return Tc / Tb
-    Tc > eps() &&
-        error("AVR of $(PSY.get_name(dynamic_device)) has Tc = $Tc with Tb = $Tb")
-    return 0.0
-end
-
 function initialize_avr!(
     device_states,
     static::PSY.StaticInjection,
@@ -219,7 +211,10 @@ function initialize_avr!(
     if (V_r20 > Vr_max) || (V_r20 < Vr_min)
         @error("Regulator Voltage V_R = $(V_r20) outside the limits")
     end
-    Tc_Tb_ratio = _get_lead_lag_ratio(dynamic_device, Tc, Tb)
+    if Tb <= eps() && Tc > eps()
+        error("AVR of $(PSY.get_name(dynamic_device)) has Tc = $Tc with Tb = $Tb")
+    end
+    Tc_Tb_ratio = Tb <= eps() ? 0.0 : Tc / Tb
     V_r30 = -(Kf / Tf) * V_FE0
     V_r10 = (V_r20 / Ka) - (Tc_Tb_ratio) * (V_r20 / Ka)
     V_ref0 = Vm0 + V_r20 / Ka
@@ -499,7 +494,10 @@ function initialize_avr!(
         @error("Regulator Voltage V_R = $(Vr2) outside the limits")
     end
     Vr3 = -(Kf / Tf) * VFE
-    Tc_Tb_ratio = _get_lead_lag_ratio(dynamic_device, Tc, Tb)
+    if Tb <= eps() && Tc > eps()
+        @warn "The EXAC1 of $(PSY.get_name(dynamic_device)) has Tc = $Tc with Tb = $Tb. The simulation ignores a lead without its lag."
+    end
+    Tc_Tb_ratio = Tb <= eps() ? 0.0 : Tc / Tb
     Vr1 = (1 - Tc_Tb_ratio) * (VFE / Ka)
     Vm = Vt0
     Vref0 = Vt0 + VFE / Ka

@@ -30,10 +30,12 @@ function _get_frequency_state(d::DynamicWrapper{T}) where {T <: PSY.DynamicInver
     return get_global_index(d)[:ω_oc]
 end
 
+_has_droop(control) = !iszero(PSY.get_D_dn(control)) || !iszero(PSY.get_D_up(control))
+
 # Devices with a control that takes `ω_sys` as the measured frequency of the network
 _measures_frame_speed(::PSY.DynamicInjection) = false
 _measures_frame_speed(dera::PSY.AggregateDistributedGenerationA) =
-    PSY.get_Freq_Flag(dera) == 1
+    PSY.get_Freq_Flag(dera) == 1 && _has_droop(dera)
 _measures_frame_speed(generator::PSY.DynamicGenerator) =
     _measures_frame_speed(PSY.get_pss(generator))
 _measures_frame_speed(inverter::PSY.DynamicInverter) =
@@ -44,7 +46,7 @@ _measures_frame_speed(pss::Union{PSY.PSS2A, PSY.PSS2B, PSY.PSS2C}) =
     PSY.get_input_code_1(pss) == 2 || PSY.get_input_code_2(pss) == 2
 _measures_frame_speed(::PSY.ActivePowerControl) = false
 _measures_frame_speed(control::PSY.ActiveRenewableControllerAB) =
-    PSY.get_Freq_Flag(control) == 1
+    PSY.get_Freq_Flag(control) == 1 && _has_droop(control)
 
 function get_frequency_reference!(
     ::Type{ConstantFrequency},
