@@ -1065,7 +1065,7 @@ function device!(
     # Compute PLL expressions
     V_dq_pll = ri_dq(θ_pll + pi / 2) * [Vr_filter; Vi_filter]
     Δω_pi, dϵ_dt = pi_block(V_dq_pll[2], ϵ_pll, kp_pll, ki_pll)
-    ω_pll = Δω_pi + sys_ω
+    ω_pll = 1.0 + Δω_pi
 
     # Compute DC side output
     Id_ref, dη_dt = pi_block(V_ref - v_dc, η, kpv, kiv)
@@ -1085,7 +1085,7 @@ function device!(
     #Compute ODEs
 
     ## PLL Dynamics
-    output_ode[1] = 2 * pi * f0 * Δω_pi
+    output_ode[1] = 2 * pi * f0 * (ω_pll - sys_ω)
     output_ode[2] = dϵ_dt
     ## DC Voltage Controller
     output_ode[3] = dη_dt

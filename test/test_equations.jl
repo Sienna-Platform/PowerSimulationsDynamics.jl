@@ -2388,3 +2388,45 @@ end
     text = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
     @test occursin("ST8C of generator-102-1 has SW1_Flag = 0", text) == expected
 end
+
+@testset "The PLL of an active load in two reference frames" begin
+    runs = map((ReferenceBus(), ConstantFrequency())) do frame
+        sys = build_equation_case()
+        load = PowerLoad(;
+            name = "test-load",
+            available = true,
+            bus = get_component(ACBus, sys, "BUS 3"),
+            base_power = 100.0,
+            active_power = 0.3,
+            reactive_power = 0.1,
+            max_active_power = 0.6,
+            max_reactive_power = 0.2,
+        )
+        add_component!(sys, load)
+        add_component!(sys, ActiveLoad(load), load)
+        step = LoadChange(
+            0.1,
+            only(get_components(StandardLoad, sys)),
+            :P_ref_impedance,
+            1.4,
+        )
+        sim = Simulation(
+            MassMatrixModel,
+            sys,
+            mktempdir(),
+            (0.0, 3.0),
+            step;
+            frequency_reference = frame,
+        )
+        @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = 0.01) ==
+              PSID.SIMULATION_FINALIZED
+        read_results(sim)
+    end
+    for series in (
+        results -> get_voltage_magnitude_series(results, 103),
+        results -> get_activepower_series(results, "generator-101-1"),
+    )
+        values = map(last ∘ series, runs)
+        @test maximum(abs, values[1] - values[2]) < 1e-5
+    end
+end
