@@ -1307,3 +1307,17 @@ end
     voltage = get_voltage_magnitude_series(read_results(sim), 103)[2]
     @test maximum(abs, voltage .- voltage[1]) < 1e-5
 end
+
+@testset "NetworkSwitch with a Ybus that has the constant impedance loads" begin
+    sys = build_equation_case()
+    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    without_loads =
+        NetworkSwitch(0.1, PNM.Ybus(sys; include_constant_impedance_loads = false))
+    @test_logs min_level = Logging.Warn PSID.get_affect(inputs, sys, without_loads)
+    with_loads = NetworkSwitch(0.1, PNM.Ybus(sys))
+    @test_logs (:warn, r"BUS 3.*twice") match_mode = :any PSID.get_affect(
+        inputs,
+        sys,
+        with_loads,
+    )
+end

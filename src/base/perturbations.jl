@@ -384,7 +384,7 @@ The new Ybus replaces all earlier changes. A later [`BranchTrip`](@ref) or [`Bra
 # Arguments:
 
 - `time::Float64` : Defines when the Network Switch will happen. This time should be inside the time span considered in the Simulation
-- `ybus` : Complex admittance matrix, as a `PowerNetworkMatrices.Ybus` of the complete network, or as a `SparseMatrixCSC{Complex{Float32}, Int}` without the dynamic branches
+- `ybus` : Complex admittance matrix, as a `PowerNetworkMatrices.Ybus` of the complete network with `include_constant_impedance_loads = false`, or as a `SparseMatrixCSC{Complex{Float32}, Int}` without the dynamic branches
 """
 mutable struct NetworkSwitch <: Perturbation
     time::Float64
@@ -424,8 +424,28 @@ function _get_static_ybus(pert::NetworkSwitch, inputs::SimulationInputs)
     return ybus
 end
 
-function get_affect(inputs::SimulationInputs, ::PSY.System, pert::NetworkSwitch)
+# The simulation has its own model of the loads, so they are twice in the network when the new Ybus
+# has them. Then its change at the bus is the admittance of the load.
+function _warn_double_loads(ybus, inputs::SimulationInputs, sys::PSY.System)
+    n_buses = get_bus_count(inputs)
+    change = ybus - get_ybus(inputs)
+    for load in PSY.get_available_components(PSY.StandardLoad, sys)
+        P, Q = PSY.get_impedance_active_power(load), PSY.get_impedance_reactive_power(load)
+        ix = get_lookup(inputs)[PSY.get_number(PSY.get_bus(load))]
+        # Columns of the bus: real part, and imaginary part of the transposed matrix
+        Y = complex(change[ix, ix], change[ix, ix + n_buses])
+        ratio = PSY.get_base_power(load) / PSY.get_base_power(sys)
+        if !iszero(complex(P, Q)) && isapprox(Y, complex(P, -Q) * ratio; rtol = 1e-3)
+            @warn "The Ybus of a NetworkSwitch has the constant impedance load of bus $(PSY.get_name(PSY.get_bus(load))), so the load acts twice after the switch. Build the PowerNetworkMatrices.Ybus with include_constant_impedance_loads = false."
+            return
+        end
+    end
+    return
+end
+
+function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::NetworkSwitch)
     ybus = _get_static_ybus(pert, inputs)
+    _warn_double_loads(ybus, inputs, sys)
     return (integrator) -> begin
         # TODO: This code can be more performant using SparseMatrix methods
         for (i, v) in enumerate(ybus)
