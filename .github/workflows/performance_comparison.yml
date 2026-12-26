@@ -3,6 +3,12 @@ name: 'Performance Comparison'
 on:
   pull_request:
 
+# The comment needs `pull-requests`, and the cache needs `actions` to remove its old versions.
+permissions:
+  contents: read
+  pull-requests: write
+  actions: write
+
 jobs:
   comparison:
     runs-on: ubuntu-latest
@@ -21,7 +27,6 @@ jobs:
           julia --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
           julia --project=test test/performance/performance_test.jl "This Branch"
       - name: Write results
-        if: always()
         run: |
           {
             echo "Performance Results"
@@ -39,7 +44,7 @@ jobs:
           cat results.md >> "$GITHUB_STEP_SUMMARY"
       # A pull request from a fork cannot write comments.
       - name: Write comment
-        if: always() && github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh pr comment "${{ github.event.pull_request.number }}" --body-file results.md --edit-last --create-if-none
