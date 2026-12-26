@@ -2170,3 +2170,20 @@ end
     text = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
     @test occursin("AVR of generator-102-1 has Tc = 1.0 with Tb = 0", text)
 end
+
+@testset "Start of $(nameof(typeof(machine))) with a rotor angle beyond 90 degrees" for machine in
+                                                                                        (
+    machine_genrou(),
+    PSY.get_machine(psse_unit("GENSAE/ThreeBus_GENSAE.dyr")),
+)
+    sys = build_equation_case(machine; avr = avr_type1())
+    set_active_power!(get_component(ThermalStandard, sys, "generator-102-1"), 0.4)
+    set_magnitude!(get_component(ACBus, sys, "BUS 1"), 1.06)
+    set_magnitude!(get_component(ACBus, sys, "BUS 2"), 0.93)
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
+    @test sim.status == PSID.BUILT
+    start = read_initial_conditions(sim)
+    unit = start["generator-102-1"]
+    @test abs(unit[:δ] - start["θ"][102]) > pi / 2
+    @test unit[:Vf] > 0.0
+end
