@@ -2031,3 +2031,67 @@ end
     Iq_max = sqrt(I_max^2 - max(Ip, 0.0)^2)
     @test collect(limits) ≈ [0.0, I_max, -Iq_max, Iq_max]
 end
+
+# A renewable plant that controls the voltage at bus 102
+function build_plant_case(converter, plant_filter; parameters...)
+    sys = build_equation_case()
+    outer = outer_control_TypeAB()
+    control = outer.reactive_power_control
+    PSY.set_Ref_Flag!(control, 1)
+    PSY.set_dbd_pnts!(control, (0.0, 0.0))
+    for (name, value) in parameters
+        getproperty(PSY, Symbol("set_", name, "!"))(control, value)
+    end
+    replace_with_inverter!(
+        sys,
+        "generator-102-1";
+        converter = converter,
+        outer_control = outer,
+        inner_control = inner_ctrl_typeB(),
+        filter = plant_filter,
+    )
+    return sys
+end
+
+@testset "Compensated voltage of a renewable plant, $name, $(nameof(typeof(plant_filter)))" for (
+        name,
+        parameters,
+    ) in (
+        ("no compensation", (;)),
+        ("R_c", (VC_Flag = 1, R_c = 0.05)),
+        ("X_c", (VC_Flag = 1, X_c = 0.05)),
+        ("K_c", (K_c = 0.05,)),
+    ),
+    (converter, plant_filter) in (
+        (converter_regca(), filt_current()),
+        (
+            converter_regca_voltage(),
+            LCLFilter(; lf = 0.08, rf = 0.003, cf = 0.05, lg = 0.2, rg = 0.01),
+        ),
+    )
+
+    function regulated_voltage(results, k)
+        V = get_voltage_magnitude_series(results, 102)[2][k]
+        S = complex(
+            get_activepower_series(results, "generator-102-1")[2][k],
+            get_reactivepower_series(results, "generator-102-1")[2][k],
+        )
+        haskey(parameters, :K_c) && return V + parameters.K_c * imag(S)
+        Z = complex(get(parameters, :R_c, 0.0), get(parameters, :X_c, 0.0))
+        return abs(V - Z * conj(S) / V)
+    end
+
+    sys = build_plant_case(converter, plant_filter; parameters...)
+    test_power_flow_voltages(run_equation_case(sys), sys)
+    machine = get_component(DynamicGenerator, sys, "generator-101-1")
+    step = ControlReferenceChange(0.1, machine, :V_ref, 1.04)
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 20.0), step)
+    @test execute!(sim, Rodas5P(); abstol = 1e-7, reltol = 1e-7) ==
+          PSID.SIMULATION_FINALIZED
+    results = read_results(sim)
+    V = get_voltage_magnitude_series(results, 102)[2]
+    Q = get_reactivepower_series(results, "generator-102-1")[2]
+    @test abs(Q[end] - Q[1]) > 1e-2
+    @test regulated_voltage(results, 1) ≈ regulated_voltage(results, lastindex(V)) atol =
+        1e-4
+end

@@ -77,6 +77,8 @@ function initialize_filter!(
         #Update filter currents
         inner_vars[Ir_filter_var] = Ir_filter
         inner_vars[Ii_filter_var] = Ii_filter
+        inner_vars[Ir_inv_var] = Ir_filter
+        inner_vars[Ii_inv_var] = Ii_filter
         #Update states
         filter_ix = get_local_state_ix(dynamic_device, PSY.LCLFilter)
         filter_states = @view device_states[filter_ix]

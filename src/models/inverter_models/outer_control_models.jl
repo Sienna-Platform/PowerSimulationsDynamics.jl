@@ -158,6 +158,25 @@ end
 
 ### Reactive Controllers ###
 
+# Voltage that the plant controller regulates, from the voltage and the current at the terminal:
+# |V - (R_c + jX_c) I| with line drop compensation, or |V| + K_c * Q without it
+function _compensated_voltage(
+    reactive_power_control::PSY.ReactiveRenewableControllerAB,
+    inner_vars::AbstractVector,
+)
+    V_R = inner_vars[Vr_inv_var]
+    V_I = inner_vars[Vi_inv_var]
+    I_R = inner_vars[Ir_inv_var]
+    I_I = inner_vars[Ii_inv_var]
+    if PSY.get_VC_Flag(reactive_power_control) == 0
+        q = V_I * I_R - V_R * I_I
+        return sqrt(V_R^2 + V_I^2) + PSY.get_K_c(reactive_power_control) * q
+    end
+    R_c = PSY.get_R_c(reactive_power_control)
+    X_c = PSY.get_X_c(reactive_power_control)
+    return sqrt((V_R - R_c * I_R + X_c * I_I)^2 + (V_I - R_c * I_I - X_c * I_R)^2)
+end
+
 # Order of Flags are:
 # Ref_Flag, PF_Flag, V_Flag
 
@@ -360,18 +379,9 @@ function _mdl_ode_RE_reactive_controller_AB!(
     #Obtain external parameters
     V_ref = get_V_ref(dynamic_device)
 
-    #Obtain regulated voltage (assumed to be terminal voltage)
-    V_reg = sqrt(inner_vars[Vr_inv_var]^2 + inner_vars[Vi_inv_var]^2)
-    I_R = inner_vars[Ir_inv_var]
-    I_I = inner_vars[Ii_inv_var]
-
     # Get Reactive Controller parameters
     T_fltr = PSY.get_T_fltr(reactive_power_control)
     K_p = PSY.get_K_p(reactive_power_control)
-    K_c = PSY.get_K_c(reactive_power_control)
-    R_c = PSY.get_R_c(reactive_power_control)
-    X_c = PSY.get_R_c(reactive_power_control)
-    VC_Flag = PSY.get_VC_Flag(reactive_power_control)
     K_i = PSY.get_K_i(reactive_power_control)
     T_ft = PSY.get_T_ft(reactive_power_control)
     T_fv = PSY.get_T_fv(reactive_power_control)
@@ -392,16 +402,7 @@ function _mdl_ode_RE_reactive_controller_AB!(
     ξ_Q = reactive_controller_states[4]
 
     #Compute input to the compensated voltage filter
-    if VC_Flag == 0
-        V_flt_input = V_reg + K_c * q_elec_out
-    else
-        # Calculate compensated voltage: | V_reg - (R_c + jX_c)(I_r + jI_i) |
-        V_flt_input = sqrt(
-            V_reg^2 +
-            2 * V_reg * (I_I * X_c - I_R * R_c) +
-            (I_I^2 + I_R^2) * (R_c^2 + X_c^2),
-        )
-    end
+    V_flt_input = _compensated_voltage(reactive_power_control, inner_vars)
     #Q error - PI controller
     q_err = clamp(deadband_function(V_ref - V_cflt, dbd1, dbd2), e_min, e_max)
 
@@ -468,18 +469,9 @@ function _mdl_ode_RE_reactive_controller_AB!(
     #Obtain external parameters
     V_ref = get_V_ref(dynamic_device)
 
-    #Obtain regulated voltage (assumed to be terminal voltage)
-    V_reg = sqrt(inner_vars[Vr_inv_var]^2 + inner_vars[Vi_inv_var]^2)
-    I_R = inner_vars[Ir_inv_var]
-    I_I = inner_vars[Ii_inv_var]
-
     # Get Reactive Controller parameters
     T_fltr = PSY.get_T_fltr(reactive_power_control)
     K_p = PSY.get_K_p(reactive_power_control)
-    K_c = PSY.get_K_c(reactive_power_control)
-    R_c = PSY.get_R_c(reactive_power_control)
-    X_c = PSY.get_R_c(reactive_power_control)
-    VC_Flag = PSY.get_VC_Flag(reactive_power_control)
     K_i = PSY.get_K_i(reactive_power_control)
     T_ft = PSY.get_T_ft(reactive_power_control)
     T_fv = PSY.get_T_fv(reactive_power_control)
@@ -496,16 +488,7 @@ function _mdl_ode_RE_reactive_controller_AB!(
     q_LL = reactive_controller_states[3]
 
     #Compute input to the compensated voltage filter
-    if VC_Flag == 0
-        V_flt_input = V_reg + K_c * q_elec_out
-    else
-        # Calculate compensated voltage: | V_reg - (R_c + jX_c)(I_r + jI_i) |
-        V_flt_input = sqrt(
-            V_reg^2 +
-            2 * V_reg * (I_I * X_c - I_R * R_c) +
-            (I_I^2 + I_R^2) * (R_c^2 + X_c^2),
-        )
-    end
+    V_flt_input = _compensated_voltage(reactive_power_control, inner_vars)
     #Q error - PI controller
     q_err = clamp(deadband_function(V_ref - V_cflt, dbd1, dbd2), e_min, e_max)
 
