@@ -2188,15 +2188,10 @@ end
     sys = build_equation_case(machine_genrou(); avr = avr_type1())
     result =
         small_signal_analysis(Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0)))
+    # A conjugate pair is one mode
+    modes = [complex(real(λ), abs(imag(λ))) for λ in result.eigenvalues]
     for (name, factors) in result.participation_factors, (state, factor) in factors
-        # A conjugate pair is one mode
-        weights = [
-            sum(
-                factor[abs.(
-                    real.(result.eigenvalues) .- real(λ)
-                ) .+ abs.(abs.(imag.(result.eigenvalues)) .- abs(imag(λ))) .< 1e-9],
-            ) for λ in result.eigenvalues
-        ]
+        weights = [sum(factor[modes .== mode]) for mode in modes]
         λ = result.eigenvalues[argmax(weights)]
         @test result.damping[name][state] ≈ -real(λ) / abs(λ) nans = true
     end
