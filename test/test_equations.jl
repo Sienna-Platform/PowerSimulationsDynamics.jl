@@ -1362,3 +1362,21 @@ end
     P, V = get_load_values(get_activepower_series, read_results(sim), get_name(load))
     @test P ≈ [P0, 0.5, 0.0] .* V .^ 2
 end
+
+@testset "$change of a load of a System in $units" for change in ("LoadTrip", "LoadChange"),
+    units in ("SYSTEM_BASE", "NATURAL_UNITS")
+
+    voltages = map(((100.0, 1.0), (50.0, 2.0))) do (base_power, factor)
+        sys = build_equation_case(machine_oneDoneQ())
+        load = add_load_at_103!(sys, "load", 0.3 * factor, 0.1 * factor; base_power)
+        PSY.set_units_base_system!(sys, units)
+        perturbation = if change == "LoadTrip"
+            LoadTrip(0.1, load)
+        else
+            LoadChange(0.1, load, :P_ref_power, 0.4 * factor)
+        end
+        sim = run_load_case(sys, perturbation)
+        return get_voltage_magnitude_series(read_results(sim), 103)[2]
+    end
+    @test maximum(abs, voltages[1] - voltages[2]) < 1e-6
+end

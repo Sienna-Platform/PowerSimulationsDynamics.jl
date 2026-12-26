@@ -719,6 +719,10 @@ _load_terms(ld::PSY.StandardLoad) = Dict(
 
 _load_key(ld::PSY.ElectricLoad) = (typeof(ld), PSY.get_name(ld))
 
+# The load of the perturbation can be in the System of the user, which can have other units.
+_get_simulation_load(sys::PSY.System, ld::PSY.ElectricLoad) =
+    PSY.get_component(typeof(ld), sys, PSY.get_name(ld))
+
 # Set a term of a load, on the base of the load. The wrapper has the sum of the loads at the bus,
 # and `changed_loads` the present terms of each load that a perturbation changed.
 function _set_load_term!(
@@ -752,7 +756,7 @@ end
 
 function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadChange)
     wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
-    ld = pert.device
+    ld = _get_simulation_load(sys, pert.device)
     if !PSY.get_available(ld)
         @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
         return
@@ -824,7 +828,7 @@ end
 
 function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadTrip)
     wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
-    ld = pert.device
+    ld = _get_simulation_load(sys, pert.device)
     if !PSY.get_available(ld)
         @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
         return
