@@ -30,6 +30,22 @@ function _get_frequency_state(d::DynamicWrapper{T}) where {T <: PSY.DynamicInver
     return get_global_index(d)[:ω_oc]
 end
 
+# Devices with a control that takes `ω_sys` as the measured frequency of the network
+_measures_frame_speed(::PSY.DynamicInjection) = false
+_measures_frame_speed(dera::PSY.AggregateDistributedGenerationA) =
+    PSY.get_Freq_Flag(dera) == 1
+_measures_frame_speed(generator::PSY.DynamicGenerator) =
+    _measures_frame_speed(PSY.get_pss(generator))
+_measures_frame_speed(inverter::PSY.DynamicInverter) =
+    _measures_frame_speed(PSY.get_active_power_control(PSY.get_outer_control(inverter)))
+_measures_frame_speed(::PSY.PSS) = false
+_measures_frame_speed(pss::PSY.IEEEST) = PSY.get_input_code(pss) == 2
+_measures_frame_speed(pss::Union{PSY.PSS2A, PSY.PSS2B, PSY.PSS2C}) =
+    PSY.get_input_code_1(pss) == 2 || PSY.get_input_code_2(pss) == 2
+_measures_frame_speed(::PSY.ActivePowerControl) = false
+_measures_frame_speed(control::PSY.ActiveRenewableControllerAB) =
+    PSY.get_Freq_Flag(control) == 1
+
 function get_frequency_reference!(
     ::Type{ConstantFrequency},
     dynamic_injection_data::Vector,
@@ -45,6 +61,10 @@ function get_frequency_reference!(
                 ),
             )
         end
+    end
+    measuring = filter(_measures_frame_speed ∘ get_device, dynamic_injection_data)
+    if !isempty(measuring)
+        @warn "The reference frame has constant frequency, and these devices use its frequency as their measured frequency: $(join(PSY.get_name.(measuring), ", ")). They do not respond to a change of the frequency."
     end
     return 0
 end

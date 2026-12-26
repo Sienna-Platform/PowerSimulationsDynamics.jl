@@ -2324,3 +2324,51 @@ end
         @test length(warnings) == expected
     end
 end
+
+function build_stabilizer_case(input_code)
+    pss = PSY.get_pss(psse_unit("IEEEST/ThreeBus_IEEEST.dyr"))
+    PSY.set_input_code!(pss, input_code)
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    replace_parts!(sys, "generator-102-1"; pss = pss)
+    return sys
+end
+
+function build_frequency_plant_case(outer_control)
+    sys = build_equation_case()
+    replace_with_inverter!(
+        sys,
+        "generator-102-1";
+        converter = converter_regca(),
+        outer_control = outer_control,
+        inner_control = inner_ctrl_typeB(),
+        filter = filt_current(),
+    )
+    return sys
+end
+
+function build_dera_warning_case(freq_flag)
+    sys = build_equation_case()
+    add_dera!(sys, "generator-102-1-dera"; freq_flag = freq_flag)
+    return sys
+end
+
+@testset "Warning for a frequency that a constant frame does not measure, $name" for (
+    name,
+    sys,
+    expected,
+) in (
+    ("DERA", build_dera_warning_case(1), 1),
+    ("DERA without frequency control", build_dera_warning_case(0), 0),
+    ("plant", build_frequency_plant_case(outer_control_TypeAB_FreqFlag()), 1),
+    (
+        "plant without frequency control",
+        build_frequency_plant_case(outer_control_TypeAB()),
+        0,
+    ),
+    ("IEEEST with frequency", build_stabilizer_case(2), 1),
+    ("IEEEST with speed", build_stabilizer_case(1), 0),
+)
+    text = "measured frequency: generator-102-1"
+    @test isempty(get_input_warnings(sys, text))
+    @test length(get_input_warnings(sys, text; frame = ConstantFrequency())) == expected
+end
