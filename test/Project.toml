@@ -38,7 +38,7 @@ PowerTableDataParser = {url = "https://github.com/NLR-Sienna/PowerTableDataParse
 DelayDiffEq = "6"
 OrdinaryDiffEq = "7"
 OrdinaryDiffEqRosenbrock = "2"
-ParallelTestRunner = "2"
+ParallelTestRunner = "2.9"
 SciMLBase = "3"
 Sundials = "6"
 
