@@ -2598,7 +2598,6 @@ end
         add_component!(sys, load)
     end
     inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
-    set_units_base_system!(sys, "DEVICE_BASE")
     changed = deepcopy(sys)
     change!(changed)
     affect(; kwargs...) =
@@ -2742,4 +2741,28 @@ end
     q_LL = get_state_series(results, ("generator-102-1", :q_LL))[2]
     Q = get_reactivepower_series(results, "generator-102-1")[2]
     @test q_LL ≈ Q * (1 - T_ft / T_fv) atol = 1e-6
+end
+
+@testset "Start with a $load_type of 50 MVA" for (load_type, terms) in (
+    (PowerLoad, (:active_power, :reactive_power)),
+    (InterruptiblePowerLoad, (:active_power, :reactive_power)),
+    (ShiftablePowerLoad, (:active_power, :reactive_power)),
+    (MotorLoad, (:active_power, :reactive_power)),
+    (ExponentialLoad, (:active_power, :reactive_power)),
+    (StandardLoad, (:constant_active_power, :constant_reactive_power)),
+    (StandardLoad, (:current_active_power, :current_reactive_power)),
+    (StandardLoad, (:impedance_active_power, :impedance_reactive_power)),
+    (InterruptibleStandardLoad, (:constant_active_power, :constant_reactive_power)),
+)
+    sys = build_equation_case(machine_oneDoneQ())
+    load = load_type(nothing)
+    PSY.set_name!(load, "load")
+    PSY.set_available!(load, true)
+    PSY.set_bus!(load, get_component(ACBus, sys, "BUS 3"))
+    PSY.set_base_power!(load, 50.0)
+    for (term, value) in zip(terms, (0.6, 0.2))
+        getproperty(PSY, Symbol("set_", term, "!"))(load, value)
+    end
+    add_component!(sys, load)
+    test_power_flow_voltages(run_equation_case(sys), sys)
 end

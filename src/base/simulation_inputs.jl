@@ -32,6 +32,8 @@ struct SimulationInputs
         _warn_unused_limiters(sys)
         n_buses = get_n_buses(sys)
         Ybus, lookup = _get_ybus(sys)
+        # The Ybus sets the units to SYSTEM_BASE
+        PSY.set_units_base_system!(sys, "DEVICE_BASE")
 
         TimerOutputs.@timeit BUILD_TIMER "Wrap Branches" begin
             wrapped_branches = _wrap_dynamic_branches(sys, lookup)
