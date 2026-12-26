@@ -556,6 +556,7 @@ function _execute!(sim::Simulation, solver; kwargs...)
         get_system(sim),
         time_log,
         solution,
+        sim.perturbations,
     )
     if SciMLBase.successful_retcode(solution)
         sim.status = SIMULATION_FINALIZED

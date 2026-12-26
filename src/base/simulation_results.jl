@@ -13,11 +13,13 @@ struct SimulationResults
     solution::SciMLBase.AbstractODESolution
     setpoints::Dict{String, Dict{String, Float64}}
     global_vars_update_pointers::Dict{Int, Int}
+    perturbations::Vector{<:Perturbation}
     function SimulationResults(
         inputs::SimulationInputs,
         system::PSY.System,
         time_log,
         solution,
+        perturbations::Vector{<:Perturbation},
     )
         new(
             make_global_state_map(inputs),
@@ -27,6 +29,7 @@ struct SimulationResults
             solution,
             get_setpoints(inputs),
             get_global_vars_update_pointers(inputs),
+            perturbations,
         )
     end
 end
@@ -38,6 +41,18 @@ get_system(res::SimulationResults) = res.system
 get_solution(res::SimulationResults) = res.solution
 get_setpoints(res::SimulationResults) = res.setpoints
 get_global_vars_update_pointers(res::SimulationResults) = res.global_vars_update_pointers
+
+# Perturbations that `is_event` selects, in the order of the run
+_get_events(is_event, res::SimulationResults) =
+    sort(filter(is_event, res.perturbations); by = pert -> pert.time)
+
+# First of the times `ts` with the values after an event at `time`. The solver can store the
+# values before and after it at the same time.
+function _first_index_after(ts, time::Float64)
+    ix = searchsortedfirst(ts, time)
+    return ix <= length(ts) && ts[ix] == time ? ix + 1 : ix
+end
+
 """
 Internal function to obtain as a Vector of Float64 of a specific state. It receives the solution and the
 global index for a state.

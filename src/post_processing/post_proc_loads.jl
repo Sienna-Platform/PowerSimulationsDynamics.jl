@@ -105,6 +105,32 @@ function compute_output_current(
     return ts, I_R, I_I
 end
 
+_is_load_event(::Perturbation, ::PSY.ElectricLoad) = false
+_is_load_event(pert::Union{LoadChange, LoadTrip}, ld::PSY.ElectricLoad) =
+    _load_key(pert.device) == _load_key(ld)
+
+_apply_event!(terms, ::LoadTrip, ixs, ::Float64) =
+    foreach(series -> series[ixs] .= 0.0, values(terms))
+_apply_event!(terms, pert::LoadChange, ixs, base_power_conversion::Float64) =
+    terms[_load_signals(pert.device)[pert.signal]][ixs] .=
+        pert.ref_value * base_power_conversion
+
+# Terms of a load at the times `ts` in per unit on the system base, with its LoadChange and
+# LoadTrip. The System must have the units of the system base.
+function _get_load_term_series(res::SimulationResults, ld::PSY.ElectricLoad, ts)
+    base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(get_system(res))
+    connected = PSY.get_available(ld)
+    terms = Dict(
+        term => fill(connected ? value : 0.0, length(ts)) for
+        (term, value) in _load_terms(ld)
+    )
+    for pert in _get_events(pert -> _is_load_event(pert, ld), res)
+        ixs = _first_index_after(ts, pert.time):length(ts)
+        _apply_event!(terms, pert, ixs, base_power_conversion)
+    end
+    return terms
+end
+
 """
 Function to obtain the output current time series of a PowerLoad model. 
 
@@ -119,8 +145,6 @@ function compute_output_current(
 )
     #TODO: We should dispatch this using the ZipLoad model that we have, but that would
     #      require to properly have access to it in the SimResults.
-    #TODO: Load is assumed to be connected. We need proper ways of keep tracking when
-    #      something is disconnected
     settings_unit_cache = deepcopy(res.system.units_settings.unit_system)
     PSY.set_units_base_system!(res.system, "SYSTEM_BASE")
     solution = res.solution
@@ -133,8 +157,8 @@ function compute_output_current(
 
     V0 = sqrt(V_R[1]^2 + V_I[1]^2)
     V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
-    P = PSY.get_active_power(device)
-    Q = PSY.get_reactive_power(device)
+    terms = _get_load_term_series(res, device, ts)
+    P, Q = terms[:P_power], terms[:Q_power]
     I_R = similar(V_mag)
     I_I = similar(V_mag)
 
@@ -160,8 +184,6 @@ function compute_output_current(
 )
     #TODO: We should dispatch this using the ZipLoad model that we have, but that would
     #      require to properly have access to it in the SimResults.
-    #TODO: Load is assumed to be connected. We need proper ways of keep tracking when
-    #      something is disconnected
     settings_unit_cache = deepcopy(res.system.units_settings.unit_system)
     PSY.set_units_base_system!(res.system, "SYSTEM_BASE")
     solution = res.solution
@@ -174,8 +196,8 @@ function compute_output_current(
 
     V0 = sqrt(V_R[1]^2 + V_I[1]^2)
     V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
-    P = PSY.get_active_power(device)
-    Q = PSY.get_reactive_power(device)
+    terms = _get_load_term_series(res, device, ts)
+    P, Q = terms[:P_power], terms[:Q_power]
     α = PSY.get_α(device)
     β = PSY.get_β(device)
 
@@ -202,8 +224,6 @@ function compute_output_current(
 )
     #TODO: We should dispatch this using the ZipLoad model that we have, but that would
     #      require to properly have access to it in the SimResults.
-    #TODO: Load is assumed to be connected. We need proper ways of keep tracking when
-    #      something is disconnected
     settings_unit_cache = deepcopy(res.system.units_settings.unit_system)
     PSY.set_units_base_system!(res.system, "SYSTEM_BASE")
     solution = res.solution
@@ -216,12 +236,10 @@ function compute_output_current(
 
     V0 = sqrt(V_R[1]^2 + V_I[1]^2)
     V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
-    P_power = PSY.get_constant_active_power(device)
-    Q_power = PSY.get_constant_reactive_power(device)
-    P_current = PSY.get_current_active_power(device)
-    Q_current = PSY.get_current_reactive_power(device)
-    P_impedance = PSY.get_impedance_active_power(device)
-    Q_impedance = PSY.get_impedance_reactive_power(device)
+    terms = _get_load_term_series(res, device, ts)
+    P_power, Q_power = terms[:P_power], terms[:Q_power]
+    P_current, Q_current = terms[:P_current], terms[:Q_current]
+    P_impedance, Q_impedance = terms[:P_impedance], terms[:Q_impedance]
 
     I_R_impedance = (1.0 / V0)^2 .* (P_impedance .* V_R + Q_impedance .* V_I)
     I_I_impedance = (1.0 / V0)^2 .* (P_impedance .* V_I - Q_impedance .* V_R)

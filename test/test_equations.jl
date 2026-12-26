@@ -1321,3 +1321,44 @@ end
         with_loads,
     )
 end
+
+# Values of a series of a load, and its voltage over the one of the start, at three times
+function get_load_values(getter, results, name)
+    times, values = getter(results, name)
+    V = get_voltage_magnitude_series(results, 103)[2]
+    ixs = [findfirst(≈(time), times) for time in (0.05, 0.3, 0.7)]
+    return values[ixs], V[ixs] ./ V[1]
+end
+
+@testset "Power series of a $load_type after its events" for load_type in
+                                                             (PowerLoad, ExponentialLoad)
+    sys = build_equation_case(machine_oneDoneQ())
+    load = add_load_at_103!(sys, "load", 0.3, 0.1; load_type)
+    off = add_load_at_103!(sys, "off", 0.3, 0.1; load_type)
+    set_available!(off, false)
+    sim = run_load_case(
+        sys,
+        LoadChange(0.1, load, :P_ref_power, 0.5),
+        LoadTrip(0.5, load),
+    )
+    results = read_results(sim)
+    exponent = load_type == PowerLoad ? 0.0 : 1.5
+    P, V = get_load_values(get_activepower_series, results, "load")
+    @test P ≈ [0.3, 0.5, 0.0] .* V .^ exponent
+    Q, V = get_load_values(get_reactivepower_series, results, "load")
+    @test Q ≈ [0.1, 0.1, 0.0] .* V .^ exponent
+    @test all(iszero, get_activepower_series(results, "off")[2])
+end
+
+@testset "Power series of a StandardLoad after its events" begin
+    sys = build_equation_case(machine_oneDoneQ())
+    load = only(get_components(StandardLoad, sys))
+    P0 = get_impedance_active_power(load)
+    sim = run_load_case(
+        sys,
+        LoadChange(0.1, load, :P_ref_impedance, 0.5),
+        LoadTrip(0.5, load),
+    )
+    P, V = get_load_values(get_activepower_series, read_results(sim), get_name(load))
+    @test P ≈ [P0, 0.5, 0.0] .* V .^ 2
+end
