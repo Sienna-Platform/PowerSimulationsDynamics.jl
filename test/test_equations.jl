@@ -1593,6 +1593,12 @@ end
         sys,
         ReferenceBus(),
     )
+    set_active_power_flow!(line, 0.0)
+    @test_logs min_level = Logging.Warn PSID.SimulationInputs(
+        MassMatrixModel,
+        sys,
+        ReferenceBus(),
+    )
 end
 
 # Replace the line between buses 1 and 3

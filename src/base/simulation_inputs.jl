@@ -191,8 +191,13 @@ function _warn_unused_limiters(sys::PSY.System)
     return
 end
 
+_has_flow(::PSY.TwoTerminalHVDC) = true
+_has_flow(line::PSY.TwoTerminalGenericHVDCLine) = !iszero(PSY.get_active_power_flow(line))
+
 function _warn_hvdc_lines(sys::PSY.System)
-    lines = PSY.get_components(PSY.get_available, PSY.TwoTerminalHVDC, sys)
+    lines = PSY.get_components(PSY.TwoTerminalHVDC, sys) do line
+        return PSY.get_available(line) && _has_flow(line)
+    end
     isempty(lines) && return
     @warn "The simulation has no model of HVDC lines, so it does not have the power of $(join(PSY.get_name.(lines), ", ")) and starts away from the power flow. Set these lines to unavailable, and add their power as a load at each end."
     return
