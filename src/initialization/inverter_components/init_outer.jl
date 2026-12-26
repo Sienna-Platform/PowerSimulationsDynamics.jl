@@ -388,6 +388,15 @@ function initialize_outer!(
     Ref_Flag = PSY.get_Ref_Flag(reactive_power_control)
     PF_Flag = PSY.get_PF_Flag(reactive_power_control)
     V_Flag = PSY.get_V_Flag(reactive_power_control)
+    inner_control = PSY.get_inner_control(dynamic_device)
+    Q_Flag = PSY.get_Q_Flag(inner_control)
+    q_cmd = q_elec_out
+    if Q_Flag == 0
+        # The current control adds its injection to the current of this command.
+        _set_start_voltage!(dynamic_device, inner_control, V_t)
+        V_ref0 = _start_voltage(dynamic_device, inner_control)
+        q_cmd -= V_t * _get_reactive_injection(inner_control, V_ref0, V_t)
+    end
     # The lead gives the rest of the output
     lag_share =
         1.0 - PSY.get_T_ft(reactive_power_control) / PSY.get_T_fv(reactive_power_control)
@@ -398,47 +407,60 @@ function initialize_outer!(
         K_qi = PSY.get_K_qi(reactive_power_control)
         #Update states
         internal_states[state_ct] = q_elec_out
-        internal_states[state_ct + 1] = q_elec_out / K_i
-        internal_states[state_ct + 2] = q_elec_out * lag_share
-        internal_states[state_ct + 3] = V_t / K_qi
+        internal_states[state_ct + 1] = q_cmd / K_i
+        internal_states[state_ct + 2] = q_cmd * lag_share
+        internal_states[state_ct + 3] =
+            _start_voltage_block(reactive_power_control, Q_Flag, q_cmd, q_elec_out, V_t)
         state_ct += 4
         #Update Inner Vars
         inner_vars[V_oc_var] = 0.0
-        inner_vars[Iq_oc_var] = q_elec_out / max(V_t, 0.01)
+        inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
     elseif Ref_Flag == 0 && PF_Flag == 0 && V_Flag == 0
         K_i = PSY.get_K_i(reactive_power_control)
         #Update states
         internal_states[state_ct] = q_ref
-        internal_states[state_ct + 1] = q_ref / K_i
-        internal_states[state_ct + 2] = q_ref * lag_share
+        internal_states[state_ct + 1] = q_cmd / K_i
+        internal_states[state_ct + 2] = q_cmd * lag_share
         state_ct += 3
         #Update Inner Vars
-        inner_vars[V_oc_var] = q_ref - V_t
-        inner_vars[Iq_oc_var] = q_ref / max(V_t, 0.01)
+        inner_vars[V_oc_var] = q_cmd - V_t
+        inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
     elseif Ref_Flag == 1 && PF_Flag == 0 && V_Flag == 1
         K_i = PSY.get_K_i(reactive_power_control)
         K_qi = PSY.get_K_qi(reactive_power_control)
         #Update states
         internal_states[state_ct] = V_ref #Vc_flt
-        internal_states[state_ct + 1] = q_elec_out / K_i
-        internal_states[state_ct + 2] = q_elec_out * lag_share
-        internal_states[state_ct + 3] = V_t / K_qi
+        internal_states[state_ct + 1] = q_cmd / K_i
+        internal_states[state_ct + 2] = q_cmd * lag_share
+        internal_states[state_ct + 3] =
+            _start_voltage_block(reactive_power_control, Q_Flag, q_cmd, q_elec_out, V_t)
         #Update Inner Vars
         inner_vars[V_oc_var] = 0.0
-        inner_vars[Iq_oc_var] = q_elec_out / max(V_t, 0.01)
+        inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
     elseif Ref_Flag == 1 && PF_Flag == 0 && V_Flag == 0
         # TODO: Fix and debug this case when Q_Flag = 1
         K_i = PSY.get_K_i(reactive_power_control)
         K_qi = PSY.get_K_qi(reactive_power_control)
         #Update states
         internal_states[state_ct] = V_ref #Vc_flt
-        internal_states[state_ct + 1] = q_elec_out / K_i
-        internal_states[state_ct + 2] = q_elec_out * lag_share
+        internal_states[state_ct + 1] = q_cmd / K_i
+        internal_states[state_ct + 2] = q_cmd * lag_share
         #Update Inner Vars
         inner_vars[V_oc_var] = 0.0
-        inner_vars[Iq_oc_var] = q_elec_out / max(V_t, 0.01)
+        inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
     else
         error("Flags for Generic Renewable Model not supported yet")
     end
     return
+end
+
+# Start of the integrator of the voltage. With Q_Flag = 0, the current control does not use this
+# block, and an input that is not zero is steady only with the output outside a limit.
+function _start_voltage_block(control, Q_Flag, q_cmd, q_elec_out, V_t)
+    K_qi = PSY.get_K_qi(control)
+    V_pi_in = clamp(q_cmd, PSY.get_Q_lim_inner(control)...) - q_elec_out
+    (Q_Flag == 1 || iszero(V_pi_in)) && return V_t / K_qi
+    V_min, V_max = PSY.get_V_lim(control)
+    V_out = V_pi_in > 0.0 ? V_max + BOUNDS_TOLERANCE : V_min - BOUNDS_TOLERANCE
+    return (V_out - PSY.get_K_qp(control) * V_pi_in) / K_qi
 end

@@ -2019,7 +2019,14 @@ end
 end
 
 # A renewable plant that controls the voltage at bus 102
-function build_plant_case(converter, plant_filter; V_Flag = 0, parameters...)
+function build_plant_case(
+    converter,
+    plant_filter;
+    V_Flag = 0,
+    Q_Flag = V_Flag,
+    V_ref0 = 0.0,
+    parameters...,
+)
     sys = build_equation_case()
     outer = outer_control_TypeAB(; V_Flag)
     control = outer.reactive_power_control
@@ -2028,12 +2035,14 @@ function build_plant_case(converter, plant_filter; V_Flag = 0, parameters...)
     for (name, value) in parameters
         getproperty(PSY, Symbol("set_", name, "!"))(control, value)
     end
+    inner = inner_ctrl_typeB(; Q_Flag)
+    PSY.set_V_ref0!(inner, V_ref0)
     replace_with_inverter!(
         sys,
         "generator-102-1";
         converter = converter,
         outer_control = outer,
-        inner_control = inner_ctrl_typeB(; Q_Flag = V_Flag),
+        inner_control = inner,
         filter = plant_filter,
     )
     return sys
@@ -2786,4 +2795,36 @@ end
     inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
     first_ode, second_ode = evaluate_twice(inputs)
     @test first_ode ≈ second_ode atol = 1e-12
+end
+
+@testset "Start of a renewable plant with a reactive injection, V_ref0 = $V_ref0, Ref_Flag = $Ref_Flag, V_Flag = $V_Flag, Q_Flag = $Q_Flag" for V_ref0 in
+                                                                                                                                                (
+        0.9,
+        1.1,
+    ),
+    Ref_Flag in (0, 1),
+    (V_Flag, Q_Flag) in ((0, 0), (1, 0), (1, 1))
+
+    T_ft, T_fv = 0.04, 0.05
+    sys = build_plant_case(
+        converter_regca(),
+        filt_current();
+        V_ref0,
+        V_Flag,
+        Q_Flag,
+        Ref_Flag,
+        T_ft,
+        T_fv,
+        dbd_pnts = (-0.01, 0.01),
+    )
+    sim = run_equation_case(sys)
+    test_power_flow_voltages(sim, sys)
+    results = read_results(sim)
+    get_state(name) = get_state_series(results, ("generator-102-1", name))[2]
+    Q = get_reactivepower_series(results, "generator-102-1")[2]
+    # The dead band of the current control is 0.01 pu and its gain is 1.
+    V = get_voltage_magnitude_series(results, 102)[2]
+    injection = @. V * (V_ref0 - V - copysign(0.01, V_ref0 - V))
+    q_cmd = Q_Flag == 0 ? Q - injection : Q
+    @test get_state(:q_LL) ≈ q_cmd * (1 - T_ft / T_fv) atol = 1e-6
 end

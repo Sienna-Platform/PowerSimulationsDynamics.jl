@@ -266,12 +266,13 @@ function initialize_inner!(
         )
     end
 
-    if Iq_oc >= Iq_max + BOUNDS_TOLERANCE || Iq_min - BOUNDS_TOLERANCE >= Iq_oc
+    if Iq_cmd >= Iq_max + BOUNDS_TOLERANCE || Iq_min - BOUNDS_TOLERANCE >= Iq_cmd
         @error(
-            "Inverter $(PSY.get_name(static)) reactive current $(Iq_oc) out of limits $(Iq_min) $(Iq_max). Check Power Flow or Parameters"
+            "Inverter $(PSY.get_name(static)) reactive current $(Iq_cmd) out of limits $(Iq_min) $(Iq_max). Check Power Flow or Parameters"
         )
     end
 
+    _set_start_voltage!(dynamic_device, inner_control, V_t)
     if Q_Flag == 0
         local_ix = get_local_state_ix(dynamic_device, PSY.RECurrentControlB)
         #Define internal states for Inner Control
@@ -284,9 +285,10 @@ function initialize_inner!(
         #Define internal states for Inner Control
         internal_states = @view device_states[local_ix]
         internal_states[1] = V_t
-        internal_states[2] = Iq_cmd / K_vi
+        V_ref0 = _start_voltage(dynamic_device, inner_control)
+        Iq_inj = _get_reactive_injection(inner_control, V_ref0, V_t)
+        internal_states[2] = (Iq_cmd - Iq_inj) / K_vi
     end
 
-    _set_start_voltage!(dynamic_device, inner_control, V_t)
     return
 end

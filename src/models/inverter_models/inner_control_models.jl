@@ -31,6 +31,14 @@ end
 _start_voltage(dynamic_device::DynamicWrapper, inner_control::PSY.RECurrentControlB) =
     get(get_ext(dynamic_device), "V_ref0", PSY.get_V_ref0(inner_control))::Float64
 
+# Reactive current that the error of the terminal voltage adds
+function _get_reactive_injection(inner_control::PSY.RECurrentControlB, V_ref0, Vt_filt)
+    dbd1, dbd2 = PSY.get_dbd_pnts(inner_control)
+    I_ql1, I_qh1 = PSY.get_Iqinj_lim(inner_control)
+    V_err = deadband_function(V_ref0 - Vt_filt, dbd1, dbd2)
+    return clamp(PSY.get_K_qv(inner_control) * V_err, I_ql1, I_qh1)
+end
+
 function _set_start_voltage!(
     dynamic_device::DynamicWrapper,
     inner_control::PSY.RECurrentControlB,
@@ -77,9 +85,6 @@ function _mdl_ode_RE_inner_controller_B!(
 
     #Get Current Controller parameters
     PQ_Flag = PSY.get_PQ_Flag(inner_control)
-    dbd1, dbd2 = PSY.get_dbd_pnts(inner_control)
-    K_qv = PSY.get_K_qv(inner_control)
-    I_ql1, I_qh1 = PSY.get_Iqinj_lim(inner_control)
     V_ref0 = _start_voltage(dynamic_device, inner_control)
     T_rv = PSY.get_T_rv(inner_control)
     T_iq = PSY.get_T_iq(inner_control)
@@ -89,8 +94,7 @@ function _mdl_ode_RE_inner_controller_B!(
     I_icv = inner_controller_states[2]
 
     #Compute additional states
-    V_err = deadband_function(V_ref0 - Vt_filt, dbd1, dbd2)
-    Iq_inj = clamp(K_qv * V_err, I_ql1, I_qh1)
+    Iq_inj = _get_reactive_injection(inner_control, V_ref0, Vt_filt)
     Iq_cmd = I_icv + Iq_inj
     Ip_min, Ip_max, Iq_min, Iq_max =
         current_limit_logic(inner_control, Val(PQ_Flag), Vt_filt, Ip_oc, Iq_cmd)
@@ -137,9 +141,6 @@ function _mdl_ode_RE_inner_controller_B!(
     K_vp = PSY.get_K_vp(inner_control)
     K_vi = PSY.get_K_vi(inner_control)
     V_ref0 = _start_voltage(dynamic_device, inner_control)
-    dbd1, dbd2 = PSY.get_dbd_pnts(inner_control)
-    K_qv = PSY.get_K_qv(inner_control)
-    I_ql1, I_qh1 = PSY.get_Iqinj_lim(inner_control)
     T_rv = PSY.get_T_rv(inner_control)
 
     #Read local states
@@ -147,8 +148,7 @@ function _mdl_ode_RE_inner_controller_B!(
     ξ_icv = inner_controller_states[2]
 
     #Compute additional states
-    V_err = deadband_function(V_ref0 - Vt_filt, dbd1, dbd2)
-    Iq_inj = clamp(K_qv * V_err, I_ql1, I_qh1)
+    Iq_inj = _get_reactive_injection(inner_control, V_ref0, Vt_filt)
 
     #Compute block derivatives
     _, dVtfilt_dt = low_pass_mass_matrix(V_t, Vt_filt, 1.0, T_rv)
