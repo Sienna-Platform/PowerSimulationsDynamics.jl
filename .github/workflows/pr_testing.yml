@@ -32,8 +32,12 @@ jobs:
         continue-on-error: ${{ matrix.julia-version == 'nightly' }}
         env:
           PYTHON: ""
+        with:
+          coverage: ${{ matrix.os == 'ubuntu-latest' }}
       - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.os == 'ubuntu-latest'
       - uses: codecov/codecov-action@v4
+        if: matrix.os == 'ubuntu-latest'
         with:
           file: ./lcov.info
           flags: unittests
