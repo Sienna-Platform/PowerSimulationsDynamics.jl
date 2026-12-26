@@ -1380,3 +1380,55 @@ end
     end
     @test maximum(abs, voltages[1] - voltages[2]) < 1e-6
 end
+
+@testset "Series of a machine after its trip" begin
+    sys = build_equation_case(machine_genrou(); avr = avr_type1())
+    name = "generator-102-1"
+    trip = GeneratorTrip(0.1, get_component(DynamicGenerator, sys, name))
+    results = read_results(run_equation_case(sys, trip))
+    for getter in (
+        get_activepower_series,
+        get_reactivepower_series,
+        get_field_current_series,
+        get_field_voltage_series,
+        get_mechanical_torque_series,
+        get_frequency_series,
+    )
+        times, values = getter(results, name)
+        @test abs(values[1]) > 1e-3
+        @test all(iszero, values[times .> 0.1])
+    end
+end
+
+@testset "Series of a motor after its trip" for make_motor in (Ind_Motor, Ind_Motor3rd)
+    sys = build_equation_case()
+    load = add_load_at_103!(sys, "motor", 0.2, 0.1)
+    add_component!(sys, make_motor(load), load)
+    trip = GeneratorTrip(0.1, get_dynamic_injector(load))
+    results = read_results(run_equation_case(sys, trip))
+    times, P = get_activepower_series(results, "motor")
+    @test P[1] ≈ -0.2 atol = 1e-6
+    @test all(iszero, P[times .> 0.1])
+end
+
+@testset "Series of a droop inverter after its trip" begin
+    sys = build_equation_case()
+    name = "generator-102-1"
+    generator = get_component(ThermalStandard, sys, name)
+    remove_component!(sys, get_dynamic_injector(generator))
+    inverter = DynamicInverter(;
+        name = name,
+        ω_ref = 1.0,
+        converter = converter_high_power(),
+        outer_control = outer_control_droop(),
+        inner_control = inner_control(),
+        dc_source = dc_source_hv(),
+        freq_estimator = no_pll(),
+        filter = filt(),
+    )
+    add_component!(sys, inverter, generator)
+    results = read_results(run_equation_case(sys, GeneratorTrip(0.1, inverter)))
+    times, ω = get_frequency_series(results, name)
+    @test ω[1] ≈ 1.0 atol = 1e-6
+    @test all(iszero, ω[times .> 0.1])
+end

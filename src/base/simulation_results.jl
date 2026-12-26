@@ -53,6 +53,22 @@ function _first_index_after(ts, time::Float64)
     return ix <= length(ts) && ts[ix] == time ? ix + 1 : ix
 end
 
+_is_trip(::Perturbation, ::String) = false
+_is_trip(pert::GeneratorTrip, name::String) = PSY.get_name(pert.device) == name
+
+# The states of a tripped unit are zero, and not all the models give zero with them.
+function _set_zero_after_trip!(
+    values::Vector{Float64},
+    res::SimulationResults,
+    name::String,
+    ts,
+)
+    for trip in _get_events(pert -> _is_trip(pert, name), res)
+        values[_first_index_after(ts, trip.time):end] .= 0.0
+    end
+    return values
+end
+
 """
 Internal function to obtain as a Vector of Float64 of a specific state. It receives the solution and the
 global index for a state.
@@ -136,6 +152,8 @@ function post_proc_voltage_current_series(
     else
         _, I_R, I_I =
             compute_output_current(res, dyn_device, V_R, V_I, dt, unique_timestamps)
+        _set_zero_after_trip!(I_R, res, name, ts)
+        _set_zero_after_trip!(I_I, res, name, ts)
     end
     return ts, V_R, V_I, I_R, I_I
 end
@@ -240,7 +258,7 @@ function post_proc_field_current_series(
         post_proc_voltage_series(solution, bus_ix, n_buses, dt, unique_timestamps)
     dyn_device = PSY.get_dynamic_injector(device)
     _, I_fd = compute_field_current(res, dyn_device, V_R, V_I, dt, unique_timestamps)
-    return ts, I_fd
+    return ts, _set_zero_after_trip!(I_fd, res, name, ts)
 end
 
 """
@@ -258,7 +276,7 @@ function post_proc_field_voltage_series(
     device = PSY.get_component(PSY.StaticInjection, system, name)
     dyn_device = PSY.get_dynamic_injector(device)
     ts, Vf = compute_field_voltage(res, dyn_device, dt, unique_timestamps)
-    return ts, Vf
+    return ts, _set_zero_after_trip!(Vf, res, name, ts)
 end
 
 """
@@ -276,7 +294,7 @@ function post_proc_pss_output_series(
     device = PSY.get_component(PSY.StaticInjection, system, name)
     dyn_device = PSY.get_dynamic_injector(device)
     ts, Vs = compute_pss_output(res, dyn_device, dt, unique_timestamps)
-    return ts, Vs
+    return ts, _set_zero_after_trip!(Vs, res, name, ts)
 end
 
 """
@@ -294,7 +312,7 @@ function post_proc_mechanical_torque_series(
     device = PSY.get_component(PSY.StaticInjection, system, name)
     dyn_device = PSY.get_dynamic_injector(device)
     ts, τm = compute_mechanical_torque(res, dyn_device, dt, unique_timestamps)
-    return ts, τm
+    return ts, _set_zero_after_trip!(τm, res, name, ts)
 end
 
 """
@@ -345,6 +363,7 @@ function post_proc_frequency_series(
         error("Dynamic Injection $(name) not found in the system")
     end
     ts, ω = compute_frequency(res, dyn_device, dt, unique_timestamps)
+    return ts, _set_zero_after_trip!(ω, res, name, ts)
 end
 
 """
