@@ -18,6 +18,7 @@ PowerNetworkMatrices = "bed98974-b02a-5e2f-9fe0-a103f5c450dd"
 PowerSimulationsDynamics = "398b2ede-47ed-4edc-b52e-69e4a48b4336"
 PowerSystemCaseBuilder = "f00506e0-b84f-492a-93c2-c0a9afc4364e"
 PowerSystems = "bcd98974-b02a-5e2f-9ee0-a103f5c450dd"
+PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 Sundials = "c3572dad-4567-51f8-b174-8c6c989267f4"
@@ -40,3 +41,7 @@ OrdinaryDiffEqRosenbrock = "2"
 ParallelTestRunner = "2"
 SciMLBase = "3"
 Sundials = "6"
+
+# The packages precompile in a quarter of the time without their example workloads.
+[preferences.PrecompileTools]
+precompile_workloads = false
