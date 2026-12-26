@@ -1502,3 +1502,24 @@ end
     @test V ≈ V[1] .+ 0.05 .* sin.(10pi .* times) atol = 1e-6
     @test θ ≈ θ[1] .+ 0.02 .* sin.(2pi .* times) atol = 1e-6
 end
+
+@testset "$source_type with another base power" for source_type in
+                                                    (Source, PeriodicVariableSource)
+    currents = map(((100.0, 0.1), (50.0, 0.05))) do (base_power, X_th)
+        sys = build_equation_case()
+        replace_reference_machine!(sys)
+        source = only(get_components(Source, sys))
+        set_base_power!(source, base_power)
+        set_X_th!(source, X_th)
+        source_type == Source || add_periodic_source!(sys, 0.0, 0.0)
+        test_power_flow_voltages(run_equation_case(sys), sys)
+        sim = run_equation_case(sys, BranchTrip(0.1, Line, "BUS 1-BUS 3-i_1"))
+        getter = if source_type == Source
+            get_source_real_current_series
+        else
+            get_real_current_series
+        end
+        return getter(read_results(sim), get_name(source))[2]
+    end
+    @test maximum(abs, currents[1] - currents[2]) < 1e-6
+end

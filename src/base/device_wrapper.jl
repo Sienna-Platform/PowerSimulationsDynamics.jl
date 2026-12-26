@@ -370,6 +370,7 @@ end
 
 struct StaticWrapper{T <: PSY.StaticInjection, V}
     device::T
+    system_base_power::Float64
     connection_status::Base.RefValue{Float64}
     V_ref::Base.RefValue{Float64}
     θ_ref::Base.RefValue{Float64}
@@ -379,24 +380,15 @@ struct StaticWrapper{T <: PSY.StaticInjection, V}
     ext::Dict{String, Any}
 end
 
-function DynamicWrapper(device::T, bus_ix::Int) where {T <: PSY.Device}
-    bus = PSY.get_bus(device)
-    StaticWrapper{T, BUS_MAP[PSY.get_bustype(bus)]}(
-        device,
-        Base.Ref(1.0),
-        Base.Ref(PSY.get_magnitude(bus)),
-        Base.Ref(PSY.get_angle(bus)),
-        Base.Ref(PSY.get_active_power(device)),
-        Base.Ref(PSY.get_reactive_power(device)),
-        bus_ix,
-        Dict{String, Any}(),
-    )
-end
-
-function StaticWrapper(device::T, bus_ix::Int) where {T <: PSY.Source}
+function StaticWrapper(
+    device::T,
+    bus_ix::Int,
+    sys_base_power::Float64,
+) where {T <: PSY.Source}
     bus = PSY.get_bus(device)
     return StaticWrapper{T, BUS_MAP[PSY.get_bustype(bus)]}(
         device,
+        sys_base_power,
         Base.Ref(1.0),
         Base.Ref(PSY.get_internal_voltage(device)),
         Base.Ref(PSY.get_internal_angle(device)),
@@ -412,6 +404,7 @@ get_bus_category(::StaticWrapper{<:PSY.StaticInjection, U}) where {U} = U
 
 # TODO: something smart to forward fields
 get_device(wrapper::StaticWrapper) = wrapper.device
+get_system_base_power(wrapper::StaticWrapper) = wrapper.system_base_power
 get_bus_ix(wrapper::StaticWrapper) = wrapper.bus_ix
 get_ext(wrapper::StaticWrapper) = wrapper.ext
 

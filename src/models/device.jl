@@ -265,8 +265,10 @@ function device!(
     output_ode[2] = dθ
 
     #update current
-    R_th = PSY.get_R_th(get_device(dynamic_device))
-    X_th = PSY.get_X_th(get_device(dynamic_device))
+    source = get_device(dynamic_device)
+    base_conversion = get_system_base_power(dynamic_device) / PSY.get_base_power(source)
+    R_th = PSY.get_R_th(source) * base_conversion
+    X_th = PSY.get_X_th(source) * base_conversion
     Zmag = R_th^2 + X_th^2
     current_r[1] += R_th * (V_R - voltage_r[1]) / Zmag + X_th * (V_I - voltage_i[1]) / Zmag #in system pu flowing out
     current_i[1] += R_th * (V_I - voltage_i[1]) / Zmag - X_th * (V_R - voltage_r[1]) / Zmag #in system pu flowing out

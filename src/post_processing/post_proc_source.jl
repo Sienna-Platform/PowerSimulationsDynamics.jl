@@ -26,8 +26,9 @@ function post_proc_source_voltage_current_series(
     Vs_R = Vt_sim * cos.(θt_sim)
     Vs_I = Vt_sim * sin.(θt_sim)
 
-    R_th = PSY.get_R_th(device)
-    X_th = PSY.get_X_th(device)
+    base_conversion = PSY.get_base_power(system) / PSY.get_base_power(device)
+    R_th = PSY.get_R_th(device) * base_conversion
+    X_th = PSY.get_X_th(device) * base_conversion
     Z_sq = R_th^2 + X_th^2
 
     bus_ix = get(bus_lookup, PSY.get_number(PSY.get_bus(device)), -1)
@@ -93,8 +94,10 @@ function compute_output_current(
     Vr_internal = Vt_internal .* cos.(θt_internal)
     Vi_internal = Vt_internal .* sin.(θt_internal)
 
-    R_th = PSY.get_R_th(dynamic_device)
-    X_th = PSY.get_X_th(dynamic_device)
+    base_conversion =
+        PSY.get_base_power(get_system(res)) / PSY.get_base_power(dynamic_device)
+    R_th = PSY.get_R_th(dynamic_device) * base_conversion
+    X_th = PSY.get_X_th(dynamic_device) * base_conversion
     Z_sq = R_th^2 + X_th^2
 
     I_R = R_th * (Vr_internal .- V_R) / Z_sq + X_th * (Vi_internal .- V_I) / Z_sq

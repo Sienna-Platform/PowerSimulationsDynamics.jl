@@ -263,7 +263,7 @@ function _wrap_static_injectors(sys::PSY.System, lookup::Dict{Int, Int})
         end
         bus_n = PSY.get_number(PSY.get_bus(ld))
         bus_ix = lookup[bus_n]
-        container[ix] = StaticWrapper(ld, bus_ix)
+        container[ix] = StaticWrapper(ld, bus_ix, PSY.get_base_power(sys))
     end
     return container
 end
