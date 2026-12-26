@@ -120,16 +120,18 @@ function _get_eigenvalues(reduced_jacobian::AbstractArray{Float64}, multimachine
     return eigen_vals, R_eigen_vect
 end
 
-# Damping of the eigenvalue in which each state takes part the most
+# Damping of the mode in which each state takes part the most. A conjugate pair is one mode, and
+# its two eigenvalues have equal factors.
 function _get_damping(
     eigen_vals::Vector{Complex{Float64}},
     participation_factors::Dict{String, Dict{Symbol, Array{Float64}}},
 )
+    n_eigen_vals = [isreal(eigen_val) ? 1 : 2 for eigen_val in eigen_vals]
     damping_results = Dict{String, Dict{Symbol, Float64}}()
     for (device_name, device_factors) in participation_factors
         damping_results[device_name] = Dict{Symbol, Float64}()
         for (state, factors) in device_factors
-            eigen_val = eigen_vals[argmax(factors)]
+            eigen_val = eigen_vals[argmax(n_eigen_vals .* factors)]
             damping_results[device_name][state] =
                 -1 * real(eigen_val) / sqrt(real(eigen_val)^2 + imag(eigen_val)^2)
         end

@@ -2183,7 +2183,15 @@ end
     result =
         small_signal_analysis(Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0)))
     for (name, factors) in result.participation_factors, (state, factor) in factors
-        λ = result.eigenvalues[argmax(factor)]
+        # A conjugate pair is one mode
+        weights = [
+            sum(
+                factor[abs.(
+                    real.(result.eigenvalues) .- real(λ)
+                ) .+ abs.(abs.(imag.(result.eigenvalues)) .- abs(imag(λ))) .< 1e-9],
+            ) for λ in result.eigenvalues
+        ]
+        λ = result.eigenvalues[argmax(weights)]
         @test result.damping[name][state] ≈ -real(λ) / abs(λ) nans = true
     end
 end
@@ -2581,4 +2589,15 @@ end
         PSID.get_affect(inputs, sys, NetworkSwitch(0.1, PNM.Ybus(changed; kwargs...)))
     @test_logs (:warn, r"BUS 3.*twice") match_mode = :any affect()
     @test_logs min_level = Logging.Warn affect(; include_constant_impedance_loads = false)
+end
+
+@testset "Damping of the states of the electromechanical mode" begin
+    sys = build_equation_case(machine_oneDoneQ())
+    result =
+        small_signal_analysis(Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0)))
+    is_swing(λ) = 2π < imag(λ) < 6π
+    λ = only(filter(is_swing, result.eigenvalues))
+    for machine in ("generator-101-1", "generator-102-1")
+        @test result.damping[machine][:ω] ≈ -real(λ) / abs(λ)
+    end
 end
