@@ -7,8 +7,8 @@ abstract type Perturbation end
         branch_name::String
     end
 
-A BranchTrip completely disconnects a branch from the system. A second trip of the same line changes nothing, and a [`BranchImpedanceChange`](@ref) with multiplier 1.0 connects the line again. Currently there is only support for static lines, [`PowerSystems.Line`](@extref).
-Future releases will provide support for a Dynamic Line disconnection.
+A BranchTrip completely disconnects a static branch from the system: a line, a transformer with two windings, a series compensator or a closed breaker. A branch in `dynamic_branches` or a `PowerSystems.ThreeWindingTransformer` gives an error.
+A second trip of the same branch changes nothing, and a [`BranchImpedanceChange`](@ref) with multiplier 1.0 connects a line again.
 **Note:** Islanding is currently not supported in `PowerSimulationsDynamics.jl`. If a [`BranchTrip`](@ref) isolates a generation unit, the system may diverge due to the isolated generator.
 
 # Arguments:
@@ -50,32 +50,29 @@ mutable struct BranchImpedanceChange <: Perturbation
 end
 
 function _get_branch_for_perturbation(
+    inputs::SimulationInputs,
     sys::PSY.System,
     perturbation::T,
 ) where {T <: Perturbation}
-    if perturbation.branch_type == PSY.DynamicBranch
-        error("DynamicBranch is not supported currently with perturbation $T")
-    end
-
-    if length(PSY.get_components(perturbation.branch_type, sys)) < 1
-        error(
-            "The system does not contain branches type $(perturbation.branch_type). \\
-      If used all_branches_dynamic or all_lines_dynamic make sure the branch $(perturbation.branch_name) was not converted",
-        )
-    end
-
     branch = PSY.get_component(perturbation.branch_type, sys, perturbation.branch_name)
-    if branch === nothing || !PSY.get_available(branch)
+    if isnothing(branch) || !_is_connected(branch)
         throw(
             IS.ConflictingInputsError(
                 "Branch $(perturbation.branch_type) $(perturbation.branch_name) not existent or unavailable in the system. Use PSY.show_components(system, $(perturbation.branch_type)) to check valid component names",
             ),
         )
     end
+    if any(wrapper -> get_branch(wrapper) === branch, get_dynamic_branches(inputs))
+        throw(
+            IS.ConflictingInputsError(
+                "$T supports only static branches, and $(perturbation.branch_name) is a dynamic branch. Take it out of `dynamic_branches`.",
+            ),
+        )
+    end
     return branch
 end
 
-function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchImpedanceChange)
+function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::BranchImpedanceChange)
     if !(pert.multiplier > 0.0)
         throw(
             IS.ConflictingInputsError(
@@ -83,7 +80,7 @@ function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchImpedanceCh
             ),
         )
     end
-    branch = _get_branch_for_perturbation(sys, pert)
+    branch = _get_branch_for_perturbation(inputs, sys, pert)
     if !isa(branch, PSY.Line)
         throw(
             IS.ConflictingInputsError(
@@ -91,237 +88,56 @@ function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchImpedanceCh
             ),
         )
     end
-    return _line_affect(branch, _line_entries(branch, pert.multiplier))
+    # The series admittance goes from y to y / multiplier.
+    z = complex(PSY.get_r(branch, u"SU"), PSY.get_x(branch, u"SU"))
+    Δy = (1.0 / pert.multiplier - 1.0) / z
+    entries =
+        _branch_entries(branch, get_network_reduction_data(inputs)) .+ (Δy, -Δy, -Δy, Δy)
+    return _branch_affect(branch, entries)
 end
 
-function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchTrip)
-    branch = _get_branch_for_perturbation(sys, pert)
-    return _trip_affect(branch)
+function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::BranchTrip)
+    branch = _get_branch_for_perturbation(inputs, sys, pert)
+    return _branch_affect(branch, ntuple(_ -> zero(ComplexF64), 4))
 end
 
-_trip_affect(line::PSY.Line) = _line_affect(line, ntuple(_ -> zero(ComplexF64), 4))
-
-function _trip_affect(branch::PSY.ACBranch)
+function _branch_affect(branch::PSY.ACBranch, entries::NTuple{4, ComplexF64})
     return (integrator) -> begin
-        @debug "Tripping line $(PSY.get_name(branch))"
-        ybus_update!(integrator.p, branch, -1.0)
+        @debug "Changing the entries of branch $(PSY.get_name(branch)) in the Ybus" entries
+        ybus_update!(integrator.p, branch, entries)
     end
 end
 
-function _line_affect(line::PSY.Line, entries::NTuple{4, ComplexF64})
-    original = _line_entries(line, 1.0)
-    return (integrator) -> begin
-        @debug "Changing the entries of line $(PSY.get_name(line)) in the Ybus" entries
-        _set_line_entries!(integrator.p, line, original, entries)
-    end
-end
+_branch_affect(branch::PSY.ThreeWindingTransformer, ::NTuple{4, ComplexF64}) = throw(
+    IS.ConflictingInputsError(
+        "BranchTrip does not support a ThreeWindingTransformer, and $(PSY.get_name(branch)) is one.",
+    ),
+)
+
+"""
+Entries `(Y11, Y12, Y21, Y22)` that `branch` adds to the Ybus.
+"""
+_branch_entries(branch::PSY.ACBranch, nr::PNM.NetworkReductionData) =
+    ComplexF64.(PNM.ybus_branch_entries(branch, nr))
 
 # `ybus` holds the transpose of the admittance matrix. See `transform_ybus_to_rectangular`.
-function _record_change!(
-    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    bus_from_no::Int,
-    bus_to_no::Int,
-    n_buses::Int,
-    Y11_real::Float64,
-    Y11_imag::Float64,
-    Y22_real::Float64,
-    Y22_imag::Float64,
-    Y12_real::Float64,
-    Y21_real::Float64,
-    Y12_imag::Float64,
-    Y21_imag::Float64,
-)
-
-    # First Quadrant Real Part Changes
-    ybus[bus_from_no, bus_from_no] += Y11_real
-    ybus[bus_from_no, bus_to_no] += Y21_real
-    ybus[bus_to_no, bus_from_no] += Y12_real
-    ybus[bus_to_no, bus_to_no] += Y22_real
-
-    # Second Quadrant Imag Part changes
-    ybus[bus_from_no, bus_from_no + n_buses] += Y11_imag
-    ybus[bus_from_no, bus_to_no + n_buses] += Y21_imag
-    ybus[bus_to_no, bus_from_no + n_buses] += Y12_imag
-    ybus[bus_to_no, bus_to_no + n_buses] += Y22_imag
-
-    # Third Quadrant -1*Imag Part changes
-    ybus[bus_from_no + n_buses, bus_from_no] -= Y11_imag
-    ybus[bus_from_no + n_buses, bus_to_no] -= Y21_imag
-    ybus[bus_to_no + n_buses, bus_from_no] -= Y12_imag
-    ybus[bus_to_no + n_buses, bus_to_no] -= Y22_imag
-
-    # Fourth Quadrant Real Part Changes
-    ybus[bus_from_no + n_buses, bus_from_no + n_buses] += Y11_real
-    ybus[bus_from_no + n_buses, bus_to_no + n_buses] += Y21_real
-    ybus[bus_to_no + n_buses, bus_from_no + n_buses] += Y12_real
-    ybus[bus_to_no + n_buses, bus_to_no + n_buses] += Y22_real
-    return
-end
-
 function ybus_update!(
     ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    b::PSY.Line,
-    num_bus::Dict{Int, Int},
-    mult::Float64,
+    branch::PSY.ACBranch,
+    lookup::Dict{Int, Int},
+    (Y11, Y12, Y21, Y22)::NTuple{4, ComplexF64},
 )
-    arc = PSY.get_arc(b)
-    bus_from_no = num_bus[PSY.get_number(arc.from)]
-    bus_to_no = num_bus[arc.to.number]
-    n_buses = length(num_bus)
-
-    Y_l = (1 / (PSY.get_r(b) + PSY.get_x(b) * 1im))
-
-    Y11_real = mult * real(Y_l)
-    Y11_imag = mult * (imag(Y_l) + PSY.get_b(b).from)
-    Y22_real = mult * real(Y_l)
-    Y22_imag = mult * (imag(Y_l) + PSY.get_b(b).to)
-    Y12_real = Y21_real = -mult * real(Y_l)
-    Y12_imag = Y21_imag = -mult * imag(Y_l)
-
-    _record_change!(
-        ybus,
-        bus_from_no,
-        bus_to_no,
-        n_buses,
-        Y11_real,
-        Y11_imag,
-        Y22_real,
-        Y22_imag,
-        Y12_real,
-        Y21_real,
-        Y12_imag,
-        Y21_imag,
-    )
-    return
-end
-
-function ybus_update!(
-    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    b::PSY.Transformer2W,
-    num_bus::Dict{Int, Int},
-    mult::Float64,
-)
-    arc = PSY.get_arc(b)
-    bus_from_no = num_bus[PSY.get_number(arc.from)]
-    bus_to_no = num_bus[arc.to.number]
-    n_buses = length(num_bus)
-
-    Y_l = (1 / (PSY.get_r(b) + PSY.get_x(b) * 1im))
-
-    Y11_real = mult * real(Y_l)
-    Y11_imag = mult * imag(Y_l) - PSY.get_primary_shunt(b)
-    Y22_real = mult * real(Y_l)
-    Y22_imag = mult * imag(Y_l)
-    Y12_real = Y21_real = -mult * real(Y_l)
-    Y12_imag = Y21_imag = -mult * imag(Y_l)
-
-    _record_change!(
-        ybus,
-        bus_from_no,
-        bus_to_no,
-        n_buses,
-        Y11_real,
-        Y11_imag,
-        Y22_real,
-        Y22_imag,
-        Y12_real,
-        Y21_real,
-        Y12_imag,
-        Y21_imag,
-    )
-    return
-end
-
-function ybus_update!(
-    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    b::PSY.TapTransformer,
-    num_bus::Dict{Int, Int},
-    mult::Float64,
-)
-    arc = PSY.get_arc(b)
-    bus_from_no = num_bus[PSY.get_number(arc.from)]
-    bus_to_no = num_bus[arc.to.number]
-    n_buses = length(num_bus)
-
-    Y_t = 1 / (PSY.get_r(b) + PSY.get_x(b) * 1im)
-    c = 1 / PSY.get_tap(b)
-    b = PSY.get_primary_shunt(b)
-
-    Y11 = (Y_t * c^2)
-    Y21 = Y12 = (-Y_t * c)
-    Y22 = Y_t
-
-    Y11_real = mult * real(Y11)
-    Y11_imag = mult * imag(Y12) - b
-    Y22_real = mult * real(Y22)
-    Y22_imag = mult * imag(Y22)
-    Y12_real = -mult * real(Y12)
-    Y21_real = -mult * real(Y21)
-    Y12_imag = -mult * imag(Y12)
-    Y21_imag = -mult * imag(Y21)
-
-    _record_change!(
-        ybus,
-        bus_from_no,
-        bus_to_no,
-        n_buses,
-        Y11_real,
-        Y11_imag,
-        Y22_real,
-        Y22_imag,
-        Y12_real,
-        Y21_real,
-        Y12_imag,
-        Y21_imag,
-    )
-    return
-end
-
-function ybus_update!(
-    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    b::PSY.PhaseShiftingTransformer,
-    num_bus::Dict{Int, Int},
-    mult::Float64,
-)
-    arc = PSY.get_arc(b)
-    bus_from_no = num_bus[PSY.get_number(arc.from)]
-    bus_to_no = num_bus[arc.to.number]
-    n_buses = length(num_bus)
-
-    Y_t = 1 / (PSY.get_r(b) + PSY.get_x(b) * 1im)
-    tap = (PSY.get_tap(b) * exp(PSY.get_α(b) * 1im))
-    c_tap = (PSY.get_tap(b) * exp(-1 * PSY.get_α(b) * 1im))
-    b = PSY.get_primary_shunt(b)
-
-    Y11 = (Y_t / abs(tap)^2)
-    Y12 = (-Y_t / c_tap)
-    Y21 = (-Y_t / tap)
-    Y22 = Y_t
-
-    Y11_real = mult * real(Y11)
-    Y11_imag = mult * imag(Y12) - b
-    Y22_real = mult * real(Y22)
-    Y22_imag = mult * imag(Y22)
-    Y12_real = -mult * real(Y12)
-    Y21_real = -mult * real(Y21)
-    Y12_imag = -mult * imag(Y12)
-    Y21_imag = -mult * imag(Y21)
-
-    _record_change!(
-        ybus,
-        bus_from_no,
-        bus_to_no,
-        n_buses,
-        Y11_real,
-        Y11_imag,
-        Y22_real,
-        Y22_imag,
-        Y12_real,
-        Y21_real,
-        Y12_imag,
-        Y21_imag,
-    )
-
+    arc = PSY.get_arc(branch)
+    from = lookup[PSY.get_number(PSY.get_from(arc))]
+    to = lookup[PSY.get_number(PSY.get_to(arc))]
+    n = length(lookup)
+    for (row, col, Y) in
+        ((from, from, Y11), (to, from, Y12), (from, to, Y21), (to, to, Y22))
+        ybus[row, col] += real(Y)
+        ybus[row, col + n] += imag(Y)
+        ybus[row + n, col] -= imag(Y)
+        ybus[row + n, col + n] += real(Y)
+    end
     return
 end
 
@@ -332,42 +148,18 @@ end
 # future, the new ybus_update! method must mirror the rectangular four-entry
 # pattern used for ACBranch above, since ybus_rectangular is real-valued Float32.
 
-function ybus_update!(integrator_params, branch::PSY.ACBranch, mult::Float64)
-    ybus_update!(integrator_params.ybus_rectangular, branch, integrator_params.lookup, mult)
-    return
-end
-
-# Entries `(Y11, Y12, Y21, Y22)` in the Ybus of a line with `multiplier` times its impedance
-function _line_entries(line::PSY.Line, multiplier::Float64)
-    Δy = (1.0 / multiplier - 1.0) / (PSY.get_r(line) + PSY.get_x(line) * 1im)
-    return ComplexF64.(PNM.ybus_branch_entries(line)) .+ (Δy, -Δy, -Δy, Δy)
-end
-
-# Set the entries of `line` in the Ybus, whatever earlier perturbations did to it.
-function _set_line_entries!(
+# Set the entries of `branch` in the Ybus, whatever earlier perturbations did to it.
+function ybus_update!(
     inputs::SimulationInputs,
-    line::PSY.Line,
-    original::NTuple{4, ComplexF64},
+    branch::PSY.ACBranch,
     entries::NTuple{4, ComplexF64},
 )
-    name = PSY.get_name(line)
-    Y11, Y12, Y21, Y22 = entries .- get(inputs.changed_lines, name, original)
-    arc = PSY.get_arc(line)
-    _record_change!(
-        inputs.ybus_rectangular,
-        inputs.lookup[PSY.get_number(PSY.get_from(arc))],
-        inputs.lookup[PSY.get_number(PSY.get_to(arc))],
-        length(inputs.lookup),
-        real(Y11),
-        imag(Y11),
-        real(Y22),
-        imag(Y22),
-        real(Y12),
-        real(Y21),
-        imag(Y12),
-        imag(Y21),
-    )
-    inputs.changed_lines[name] = entries
+    key = (typeof(branch), PSY.get_name(branch))
+    current = get(inputs.changed_branches, key) do
+        return _branch_entries(branch, get_network_reduction_data(inputs))
+    end
+    ybus_update!(get_ybus(inputs), branch, get_lookup(inputs), entries .- current)
+    inputs.changed_branches[key] = entries
     return
 end
 
@@ -413,7 +205,9 @@ function _warn_double_branches(change, inputs::SimulationInputs)
     branches = get_dynamic_branches(inputs)
     ybus = zero(change)
     for wrapper in branches
-        ybus_update!(ybus, get_branch(wrapper).branch, get_lookup(inputs), 1.0)
+        branch = get_branch(wrapper)
+        entries = _branch_entries(branch, get_network_reduction_data(inputs))
+        ybus_update!(ybus, branch, get_lookup(inputs), entries)
     end
     names = String[]
     for wrapper in branches
@@ -435,9 +229,10 @@ function _warn_double_loads(change, inputs::SimulationInputs, sys::PSY.System)
     loads = zeros(ComplexF64, n_buses)
     names = fill("", n_buses)
     for load in PSY.get_available_components(PSY.StandardLoad, sys)
-        P, Q = PSY.get_impedance_active_power(load), PSY.get_impedance_reactive_power(load)
+        P = PSY.get_impedance_active_power(load, u"SU")
+        Q = PSY.get_impedance_reactive_power(load, u"SU")
         ix = get_lookup(inputs)[PSY.get_number(PSY.get_bus(load))]
-        loads[ix] += complex(P, -Q) * PSY.get_base_power(load) / PSY.get_base_power(sys)
+        loads[ix] += complex(P, -Q)
         names[ix] = PSY.get_name(PSY.get_bus(load))
     end
     # The matrix is transposed: the columns of a bus are the real and the imaginary part of its row
@@ -463,7 +258,7 @@ function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::NetworkSwit
             @debug "Changing Ybus network"
             integrator.p.ybus_rectangular[i] = v
         end
-        empty!(integrator.p.changed_lines)
+        empty!(integrator.p.changed_branches)
         return
     end
 end
@@ -661,7 +456,7 @@ A LoadChange allows to change the active or reactive power setpoint from a load.
 - `signal::Symbol` : determines which reference setpoint will be modified. The accepted signals are:
     - `:P_ref`: Modifies the active power reference setpoint.
     - `:Q_ref`: Modifies the reactive power reference setpoint.
-- `ref_value::Float64` : User defined value for setpoint reference. It is in per unit of the base power of the load, also when the System has other units.
+- `ref_value::Float64` : User defined value for setpoint reference. It is in per unit of the base power of the load.
 """
 mutable struct LoadChange <: Perturbation
     time::Float64
@@ -718,19 +513,22 @@ _load_signals(ld::PSY.ElectricLoad) = error(
 
 # Terms of a load in the data of the System, on the base of the load
 _load_terms(ld::Union{PSY.PowerLoad, PSY.ExponentialLoad}) =
-    Dict(:P_power => PSY.get_active_power(ld), :Q_power => PSY.get_reactive_power(ld))
+    Dict(
+        :P_power => PSY.get_active_power(ld, u"CU"),
+        :Q_power => PSY.get_reactive_power(ld, u"CU"),
+    )
 _load_terms(ld::PSY.StandardLoad) = Dict(
-    :P_power => PSY.get_constant_active_power(ld),
-    :P_current => PSY.get_current_active_power(ld),
-    :P_impedance => PSY.get_impedance_active_power(ld),
-    :Q_power => PSY.get_constant_reactive_power(ld),
-    :Q_current => PSY.get_current_reactive_power(ld),
-    :Q_impedance => PSY.get_impedance_reactive_power(ld),
+    :P_power => PSY.get_constant_active_power(ld, u"CU"),
+    :P_current => PSY.get_current_active_power(ld, u"CU"),
+    :P_impedance => PSY.get_impedance_active_power(ld, u"CU"),
+    :Q_power => PSY.get_constant_reactive_power(ld, u"CU"),
+    :Q_current => PSY.get_current_reactive_power(ld, u"CU"),
+    :Q_impedance => PSY.get_impedance_reactive_power(ld, u"CU"),
 )
 
 _load_key(ld::PSY.ElectricLoad) = (typeof(ld), PSY.get_name(ld))
 
-# The load of the perturbation can be in the System of the user, which can have other units.
+# The load of the perturbation can be in the System of the user, and the simulation has a copy.
 _get_simulation_load(sys::PSY.System, ld::PSY.ElectricLoad) =
     PSY.get_component(typeof(ld), sys, PSY.get_name(ld))
 

@@ -10,8 +10,9 @@ struct SimulationInputs
     bus_count::Int
     ode_range::UnitRange{Int}
     ybus_rectangular::SparseArrays.SparseMatrixCSC{Float32, Int}
-    # Ybus entries of the lines that perturbations changed in this run
-    changed_lines::Dict{String, NTuple{4, ComplexF64}}
+    network_reduction_data::PNM.NetworkReductionData
+    # Ybus entries of the branches that perturbations changed in this run
+    changed_branches::Dict{Tuple{DataType, String}, NTuple{4, ComplexF64}}
     # Terms of the loads that perturbations changed in this run, on the base of the load
     changed_loads::Dict{Tuple{DataType, String}, Dict{Symbol, Float64}}
     dyn_lines::Bool
@@ -28,17 +29,17 @@ struct SimulationInputs
     function SimulationInputs(
         sys::PSY.System,
         ::T,
+        op::OperatingPoint,
+        dynamic_branches::Vector{PSY.Line},
     ) where {T <: Union{ConstantFrequency, ReferenceBus}}
         _warn_hvdc_lines(sys)
         _warn_offline_units(sys)
         _warn_unused_limiters(sys)
         n_buses = get_n_buses(sys)
-        Ybus, lookup = _get_ybus(sys)
-        # The Ybus sets the units to SYSTEM_BASE
-        PSY.set_units_base_system!(sys, "DEVICE_BASE")
+        Ybus, lookup, network_reduction_data = _get_ybus(sys, dynamic_branches)
 
         TimerOutputs.@timeit BUILD_TIMER "Wrap Branches" begin
-            wrapped_branches = _wrap_dynamic_branches(sys, lookup)
+            wrapped_branches = _wrap_dynamic_branches(sys, dynamic_branches, lookup)
             has_dyn_lines = !isempty(wrapped_branches)
             aux_states = 0
             for br in wrapped_branches
@@ -102,7 +103,8 @@ struct SimulationInputs
             n_buses,
             injection_start:var_count,
             Ybus,
-            Dict{String, NTuple{4, ComplexF64}}(),
+            network_reduction_data,
+            Dict{Tuple{DataType, String}, NTuple{4, ComplexF64}}(),
             Dict{Tuple{DataType, String}, Dict{Symbol, Float64}}(),
             has_dyn_lines,
             total_shunts,
@@ -124,6 +126,7 @@ get_dynamic_branches(inputs::SimulationInputs) = inputs.dynamic_branches
 get_static_injectors(inputs::SimulationInputs) = inputs.static_injectors
 get_static_loads(inputs::SimulationInputs) = inputs.static_loads
 get_ybus(inputs::SimulationInputs) = inputs.ybus_rectangular
+get_network_reduction_data(inputs::SimulationInputs) = inputs.network_reduction_data
 get_total_shunts(inputs::SimulationInputs) = inputs.total_shunts
 get_lookup(inputs::SimulationInputs) = inputs.lookup
 get_DAE_vector(inputs::SimulationInputs) = inputs.DAE_vector
@@ -159,8 +162,10 @@ function SimulationInputs(
     ::Type{MassMatrixModel},
     sys::PSY.System,
     frequency_reference::Union{ConstantFrequency, ReferenceBus},
+    op::OperatingPoint = OperatingPoint(sys),
+    dynamic_branches::Vector{PSY.Line} = PSY.Line[],
 )
-    return SimulationInputs(sys, frequency_reference)
+    return SimulationInputs(sys, frequency_reference, op, dynamic_branches)
 end
 
 """
@@ -170,8 +175,10 @@ function SimulationInputs(
     ::Type{ResidualModel},
     sys::PSY.System,
     frequency_reference::Union{ConstantFrequency, ReferenceBus},
+    op::OperatingPoint = OperatingPoint(sys),
+    dynamic_branches::Vector{PSY.Line} = PSY.Line[],
 )
-    return SimulationInputs(sys, frequency_reference)
+    return SimulationInputs(sys, frequency_reference, op, dynamic_branches)
 end
 
 _has_unused_limiter(::PSY.DynamicInjection) = false
@@ -271,18 +278,21 @@ function get_system_delays(sys::PSY.System)
     return delays
 end
 
-function _wrap_dynamic_branches(sys::PSY.System, lookup::Dict{Int, Int})
+function _wrap_dynamic_branches(
+    sys::PSY.System,
+    dynamic_branches::Vector{PSY.Line},
+    lookup::Dict{Int, Int},
+)
     branches_start = 2 * get_n_buses(sys) + 1
     sys_base_power = PSY.get_base_power(sys)
     sys_base_freq = PSY.get_frequency(sys)
-    dynamic_branches = get_dynamic_branches(sys)
     wrapped_branches = Vector{BranchWrapper}(undef, length(dynamic_branches))
     if !isempty(wrapped_branches)
         branches_count = 1
         for (ix, br) in enumerate(dynamic_branches)
             @debug "Wrapping Branch $(PSY.get_name(br))"
             arc = PSY.get_arc(br)
-            n_states = PSY.get_n_states(br)
+            n_states = length(DYNAMIC_BRANCH_STATES)
             from_bus_number = PSY.get_number(arc.from)
             to_bus_number = PSY.get_number(arc.to)
             bus_ix_from = lookup[from_bus_number]
@@ -356,24 +366,23 @@ function _construct_load_wrapper(
     return container
 end
 
-function _get_ybus(sys::PSY.System)
+function _get_ybus(sys::PSY.System, dynamic_branches::Vector{PSY.Line})
     n_buses = length(PSY.get_components(PSY.Bus, sys))
-    dyn_lines = PSY.get_components(x -> PSY.get_available(x), PSY.DynamicBranch, sys)
+    Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
+    lookup = Ybus_.lookup[1]
+    network_reduction_data = PNM.get_network_reduction_data(Ybus_)
     if !isempty(PSY.get_components(PSY.ACBranch, sys))
-        Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
         ybus = Ybus_[:, :]
-        lookup = Ybus_.lookup[1]
         ybus_rectangular = transform_ybus_to_rectangular(ybus)
-        for br in dyn_lines
-            ybus_update!(ybus_rectangular, br.branch, lookup, -1.0)
+        for br in dynamic_branches
+            entries = _branch_entries(br, network_reduction_data)
+            ybus_update!(ybus_rectangular, br, lookup, .-entries)
         end
     else
         ybus_rectangular =
             SparseArrays.SparseMatrixCSC{Float32, Int}(zeros(2 * n_buses, 2 * n_buses))
-        Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
-        lookup = Ybus_.lookup[1]
     end
-    return ybus_rectangular, lookup
+    return ybus_rectangular, lookup, network_reduction_data
 end
 
 function _static_injection_inputs!(inputs::SimulationInputs, ::Vector{Int}, sys::PSY.System)
@@ -417,24 +426,17 @@ function _make_DAE_vector(mass_matrix::AbstractArray, var_count::Int, n_buses::I
     return DAE_vector
 end
 
-function _get_shunt_values(br::PSY.Line)
-    return PSY.get_b(br).from, PSY.get_b(br).to
-end
-
-function _get_shunt_values(::Union{PSY.TapTransformer, PSY.Transformer2W})
-    return 0.0, 0.0
-end
-
 function _make_total_shunts(wrapped_branches, n_buses::Int)
     shunts = SparseArrays.SparseMatrixCSC{Float32, Int}(zeros(2 * n_buses, 2 * n_buses))
     for br in wrapped_branches
         bus_ix_from = get_bus_ix_from(br)
         bus_ix_to = get_bus_ix_to(br)
-        b_from, b_to = _get_shunt_values(br.branch.branch)
-        shunts[bus_ix_from, bus_ix_from + n_buses] += b_from
-        shunts[bus_ix_to, bus_ix_to + n_buses] += b_to
-        shunts[bus_ix_from + n_buses, bus_ix_from] -= b_from
-        shunts[bus_ix_to + n_buses, bus_ix_to] -= b_to
+        for (ix, g, b) in zip((bus_ix_from, bus_ix_to), PSY.get_g(br), PSY.get_b(br))
+            shunts[ix, ix] += g
+            shunts[ix, ix + n_buses] += b
+            shunts[ix + n_buses, ix] -= b
+            shunts[ix + n_buses, ix + n_buses] += g
+        end
     end
     return shunts
 end

@@ -116,6 +116,8 @@ const SIMULATION_ACCEPTED_KWARGS = [
     :file_level,
     :console_level,
     :frequency_reference,
+    :use_constant_power_loads_in_pf,
+    :dynamic_branches,
     :all_lines_dynamic,
     :all_branches_dynamic,
     :disable_timer_outputs,

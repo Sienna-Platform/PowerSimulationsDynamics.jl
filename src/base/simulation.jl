@@ -15,6 +15,8 @@ mutable struct Simulation{T <: SimulationModel}
     file_level::Base.CoreLogging.LogLevel
     multimachine::Bool
     frequency_reference::Union{ConstantFrequency, ReferenceBus}
+    use_constant_power_loads_in_pf::Bool
+    dynamic_branches::Vector{PSY.Line}
 end
 
 get_system(sim::Simulation) = sim.sys
@@ -33,6 +35,8 @@ function Simulation(
     console_level,
     file_level,
     frequency_reference,
+    use_constant_power_loads_in_pf,
+    dynamic_branches,
 ) where {T <: SimulationModel}
     use_constant_power_loads_in_pf || _check_load_models(sys)
     return Simulation{T}(
@@ -52,6 +56,8 @@ function Simulation(
         file_level,
         false,
         frequency_reference,
+        use_constant_power_loads_in_pf,
+        dynamic_branches,
     )
 end
 
@@ -100,6 +106,12 @@ Builds the simulation object and conducts the indexing process.
 - `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. Currently there are two options available:
     - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
     - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a Voltage Source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
+- `use_constant_power_loads_in_pf::Bool` : Default `true`. Sets how the power flow holds the loads that depend on the voltage.
+    - `true` holds them at constant power, with a warning. The dynamics use the model of each load, with its rated power at the solved voltage.
+    - `false` uses the model of each load, with its rated power at 1.0 per unit, in the power flow and in the dynamics. It gives an error if the power flow has no model of a load.
+- `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. The system does not change.
+- `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
+- `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them is not a line.
 - `system_to_file::Bool` : Default `false`. Serializes the initialized system
 - `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
 - `file_level::Logging` : Default `Logging.Info`. Sets the level of logging output to file. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
@@ -125,6 +137,13 @@ function Simulation!(
         console_level = get(kwargs, :console_level, Logging.Warn),
         file_level = get(kwargs, :file_level, Logging.Info),
         frequency_reference = get(kwargs, :frequency_reference, ReferenceBus()),
+        use_constant_power_loads_in_pf = get(kwargs, :use_constant_power_loads_in_pf, true),
+        dynamic_branches = get_dynamic_branches(
+            system,
+            get(kwargs, :dynamic_branches, String[]),
+            get(kwargs, :all_lines_dynamic, false),
+            get(kwargs, :all_branches_dynamic, false),
+        ),
     )
 
     build!(sim; kwargs...)
@@ -157,6 +176,12 @@ Builds the simulation object and conducts the indexing process. The original sys
 - `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. Currently there are two options available:
     - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
     - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a Voltage Source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
+- `use_constant_power_loads_in_pf::Bool` : Default `true`. Sets how the power flow holds the loads that depend on the voltage.
+    - `true` holds them at constant power, with a warning. The dynamics use the model of each load, with its rated power at the solved voltage.
+    - `false` uses the model of each load, with its rated power at 1.0 per unit, in the power flow and in the dynamics. It gives an error if the power flow has no model of a load.
+- `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. The system does not change.
+- `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
+- `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them is not a line.
 - `system_to_file::Bool` : Default `false`. Serializes the initialized system
 - `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
 - `file_level::Logging` : Default `Logging.Info`. Sets the level of logging output to file. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
@@ -183,6 +208,13 @@ function Simulation(
         console_level = get(kwargs, :console_level, Logging.Warn),
         file_level = get(kwargs, :file_level, Logging.Info),
         frequency_reference = get(kwargs, :frequency_reference, ReferenceBus()),
+        use_constant_power_loads_in_pf = get(kwargs, :use_constant_power_loads_in_pf, true),
+        dynamic_branches = get_dynamic_branches(
+            simulation_system,
+            get(kwargs, :dynamic_branches, String[]),
+            get(kwargs, :all_lines_dynamic, false),
+            get(kwargs, :all_branches_dynamic, false),
+        ),
     )
     build!(sim; kwargs...)
     if get(kwargs, :system_to_file, false)
@@ -217,7 +249,16 @@ end
 
 function _build_inputs!(sim::Simulation{T}) where {T <: SimulationModel}
     simulation_system = get_system(sim)
-    sim.inputs = SimulationInputs(T, simulation_system, sim.frequency_reference)
+    TimerOutputs.@timeit BUILD_TIMER "Power Flow solution" begin
+        op = OperatingPoint(simulation_system, sim.use_constant_power_loads_in_pf)
+    end
+    sim.inputs = SimulationInputs(
+        T,
+        simulation_system,
+        sim.frequency_reference,
+        op,
+        sim.dynamic_branches,
+    )
     @debug "Simulation Inputs Created"
     return
 end
@@ -487,8 +528,6 @@ end
 
 function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
     check_kwargs(kwargs, SIMULATION_ACCEPTED_KWARGS, "Simulation")
-    # Branches are a super set of Lines. Passing both kwargs will
-    # be redundant.
     if get(kwargs, :disable_timer_outputs, false)
         TimerOutputs.disable_timer!(BUILD_TIMER)
     else
@@ -498,17 +537,6 @@ function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
 
     TimerOutputs.@timeit BUILD_TIMER "Build Simulation" begin
         try
-            if get(kwargs, :all_branches_dynamic, false)
-                TimerOutputs.@timeit BUILD_TIMER "AC Branch Transform to Dynamic" begin
-                    sys = get_system(sim)
-                    transform_branches_to_dynamic(sys, PSY.ACBranch)
-                end
-            elseif get(kwargs, :all_lines_dynamic, false)
-                TimerOutputs.@timeit BUILD_TIMER "Line Transform to Dynamic" begin
-                    sys = get_system(sim)
-                    transform_branches_to_dynamic(sys, PSY.Line)
-                end
-            end
             TimerOutputs.@timeit BUILD_TIMER "Build Simulation Inputs" begin
                 _build_inputs!(sim)
                 sim.multimachine =

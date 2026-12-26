@@ -1,9 +1,15 @@
+# Current through the series element of the branch
+const DYNAMIC_BRANCH_STATES = [:Il_R, :Il_I]
+
 """
-Wraps DynamicBranch devices from PowerSystems to handle changes in controls and connection
-status, and allocate the required indexes of the state space.
+Wraps the lines that the simulation models with current states, to handle changes in controls and
+connection status, and allocate the required indexes of the state space.
 """
 struct BranchWrapper
-    branch::PSY.DynamicBranch
+    branch::PSY.Line
+    # Series impedance in per unit of the system base
+    r::Float64
+    x::Float64
     system_base_power::Float64
     system_base_frequency::Float64
     connection_status::Base.RefValue{Float64}
@@ -13,7 +19,7 @@ struct BranchWrapper
     ode_range::Vector{Int}
     global_index::Base.ImmutableDict{Symbol, Int}
     function BranchWrapper(
-        branch::PSY.DynamicBranch,
+        branch::PSY.Line,
         bus_ix_from::Int,
         bus_ix_to::Int,
         ix_range,
@@ -21,9 +27,10 @@ struct BranchWrapper
         sys_base_power,
         sys_base_freq,
     )
-        branch_states = PSY.get_states(branch)
         new(
             branch,
+            PSY.get_r(branch, u"SU"),
+            PSY.get_x(branch, u"SU"),
             sys_base_power,
             sys_base_freq,
             Base.Ref(1.0),
@@ -31,7 +38,7 @@ struct BranchWrapper
             bus_ix_to,
             ix_range,
             ode_range,
-            Base.ImmutableDict(Dict(branch_states .=> ix_range)...),
+            Base.ImmutableDict(Dict(DYNAMIC_BRANCH_STATES .=> ix_range)...),
         )
     end
 end
@@ -49,17 +56,15 @@ get_system_base_frequency(wrapper::BranchWrapper) = wrapper.system_base_frequenc
 
 PSY.get_name(wrapper::BranchWrapper) = PSY.get_name(wrapper.branch)
 PSY.get_available(wrapper::BranchWrapper) = PSY.get_available(wrapper.branch)
-PSY.get_active_power_flow(wrapper::BranchWrapper) = PSY.get_active_power(wrapper.branch)
-PSY.get_reactive_power_flow(wrapper::BranchWrapper) = PSY.get_reactive_power(wrapper.branch)
 PSY.get_arc(wrapper::BranchWrapper) = PSY.get_arc(wrapper.branch)
-PSY.get_r(wrapper::BranchWrapper) = PSY.get_r(wrapper.branch)
-PSY.get_x(wrapper::BranchWrapper) = PSY.get_x(wrapper.branch)
-PSY.get_b(wrapper::BranchWrapper) = PSY.get_b(wrapper.branch)
-PSY.get_rating(wrapper::BranchWrapper) = PSY.get_rating(wrapper.branch)
+PSY.get_r(wrapper::BranchWrapper) = wrapper.r
+PSY.get_x(wrapper::BranchWrapper) = wrapper.x
+PSY.get_g(wrapper::BranchWrapper) = PSY.get_g(wrapper.branch, u"SU")
+PSY.get_b(wrapper::BranchWrapper) = PSY.get_b(wrapper.branch, u"SU")
 PSY.get_angle_limits(wrapper::BranchWrapper) = PSY.get_angle_limits(wrapper.branch)
 PSY.get_ext(wrapper::BranchWrapper) = PSY.get_ext(wrapper.branch)
-PSY.get_states(wrapper::BranchWrapper) = PSY.get_states(wrapper.branch)
-PSY.get_n_states(wrapper::BranchWrapper) = PSY.get_n_states(wrapper.branch)
+PSY.get_states(::BranchWrapper) = DYNAMIC_BRANCH_STATES
+PSY.get_n_states(::BranchWrapper) = length(DYNAMIC_BRANCH_STATES)
 
 function _add_dynamic_bus_states!(
     DAE_vector::Vector{Bool},

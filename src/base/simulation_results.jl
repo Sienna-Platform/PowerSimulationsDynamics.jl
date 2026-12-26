@@ -13,6 +13,7 @@ struct SimulationResults
     solution::SciMLBase.AbstractODESolution
     setpoints::Dict{String, Dict{String, Float64}}
     global_vars_update_pointers::Dict{Int, Int}
+    network_reduction_data::PNM.NetworkReductionData
     perturbations::Vector{<:Perturbation}
     operating_point::OperatingPoint
     function SimulationResults(
@@ -30,6 +31,7 @@ struct SimulationResults
             solution,
             get_setpoints(inputs),
             get_global_vars_update_pointers(inputs),
+            get_network_reduction_data(inputs),
             perturbations,
             get_operating_point(inputs),
         )
@@ -403,22 +405,9 @@ function post_proc_branch_series(
     imag.(I_flow)
 end
 
-function _compute_branch_current(res, branch::PSY.ACBranch, ts, V_from, V_to, _, _)
-    z, Y21 = PSY.with_units_base(get_system(res), PSY.UnitSystem.SYSTEM_BASE) do
-        complex(PSY.get_r(branch), PSY.get_x(branch)),
-        ComplexF64(PNM.ybus_branch_entries(branch)[3])
-    end
-    V_from = -Y21 * z * V_from
-    factors = fill(_is_connected(branch) ? 1.0 : 0.0, length(ts))
-    for pert in _get_events(p -> _is_branch_change(p, get_system(res), branch), res)
-        factors[_first_index_after(ts, pert.time):end] .= _admittance_factor(pert)
-    end
-    return V_from, factors .* (V_from .- V_to) ./ z
-end
-
 function _compute_branch_current(
-    res,
-    branch::PSY.DynamicBranch,
+    res::SimulationResults,
+    branch::PSY.ACBranch,
     ts,
     V_from,
     V_to,
@@ -426,9 +415,21 @@ function _compute_branch_current(
     unique_timestamps,
 )
     name = PSY.get_name(branch)
-    _, I_R = post_proc_state_series(res, (name, :Il_R), dt, unique_timestamps)
-    _, I_I = post_proc_state_series(res, (name, :Il_I), dt, unique_timestamps)
-    return V_from, complex.(I_R, I_I)
+    states = get(get_global_index(res), name, nothing)
+    if !isnothing(states) && haskey(states, :Il_R)
+        _, I_R = post_proc_state_series(res, (name, :Il_R), dt, unique_timestamps)
+        _, I_I = post_proc_state_series(res, (name, :Il_I), dt, unique_timestamps)
+        return V_from, complex.(I_R, I_I)
+    end
+    data = PNM.equivalent_branch(branch, res.network_reduction_data)
+    z = complex(PNM.get_equivalent_r(data), PNM.get_equivalent_x(data))
+    Y21 = _branch_entries(branch, res.network_reduction_data)[3]
+    V_from = -Y21 * z * V_from
+    factors = fill(_is_connected(branch) ? 1.0 : 0.0, length(ts))
+    for pert in _get_events(p -> _is_branch_change(p, get_system(res), branch), res)
+        factors[_first_index_after(ts, pert.time):end] .= _admittance_factor(pert)
+    end
+    return V_from, factors .* (V_from .- V_to) ./ z
 end
 
 """
@@ -895,18 +896,14 @@ function show_states_initial_value(res::SimulationResults)
         end
         println("====================")
     end
-    dyn_branches = PSY.get_components(PSY.DynamicBranch, system)
+    dyn_branches = filter(entry -> haskey(entry.second, :Il_R), get_global_index(res))
     if !isempty(dyn_branches)
         println("====================")
         println("Line Current States")
-        for br in dyn_branches
-            states = PSY.get_states(br)
-            name = PSY.get_name(br)
-            printed_name = "Line " * name
+        for (name, global_index) in dyn_branches
             println("====================")
-            println(printed_name)
-            global_index = get_global_index(res)[name]
-            for (i, s) in enumerate(states)
+            println("Line " * name)
+            for s in DYNAMIC_BRANCH_STATES
                 print(s, " ", round(x0_init[global_index[s]]; digits = 5), "\n")
             end
             println("====================")

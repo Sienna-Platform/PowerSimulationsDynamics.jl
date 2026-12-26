@@ -45,16 +45,38 @@ function get_injection_without_dynamics(sys::PSY.System)
     )
 end
 
-function get_dynamic_branches(sys::PSY.System)
-    return PSY.get_components(x -> PSY.get_available(x), PSY.DynamicBranch, sys)
-end
+_is_line(::PSY.ACBranch) = false
+_is_line(::PSY.Line) = true
 
-function _transform_all_lines!(sys::PSY.System)
-    for br in PSY.get_components(PSY.DynamicBranch, sys)
-        dyn_br = DynamicBranch(br)
-        @debug "Converted $(PSY.get_name(dyn_br)) to DynamicBranch"
-        add_component!(sys, dyn_br)
+"""
+Available lines of `sys` that the simulation models with current states: the ones in `names`, and
+all lines when requested.
+"""
+function get_dynamic_branches(
+    sys::PSY.System,
+    names::Vector{String},
+    all_lines::Bool,
+    all_branches::Bool,
+)
+    branches = PSY.get_components(PSY.ACBranch, sys) do branch
+        return PSY.get_available(branch) && (
+            all_branches ||
+            (all_lines && _is_line(branch)) ||
+            PSY.get_name(branch) in names
+        )
     end
+    wrong = [
+        setdiff(names, PSY.get_name.(branches))
+        PSY.get_name.(filter(!_is_line, collect(branches)))
+    ]
+    if !isempty(wrong)
+        throw(
+            IS.ConflictingInputsError(
+                "Only an available Line can be a dynamic branch, and these are not: $(join(wrong, ", ")).",
+            ),
+        )
+    end
+    return collect(PSY.Line, branches)
 end
 
 # Real form `[G B; -B G]` of the transpose of `ybus`. `network_model` reads it by columns, and
@@ -65,14 +87,6 @@ function transform_ybus_to_rectangular(
     # TODO: Improve performance here
     y = SparseArrays.sparse(transpose(ybus))
     return hcat(vcat(real(y), -imag(y)), vcat(imag(y), real(y)))
-end
-
-function transform_branches_to_dynamic(sys::PSY.System, ::Type{T}) where {T <: PSY.ACBranch}
-    for b in PSY.get_components(T, sys)
-        dyn_branch = PSY.DynamicBranch(b)
-        PSY.add_component!(sys, dyn_branch)
-    end
-    return
 end
 
 function transform_load_to_constant_impedance(load::PSY.StandardLoad)
