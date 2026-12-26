@@ -792,7 +792,6 @@ function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadTrip)
     end
     base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(sys)
     return (integrator) -> begin
-        PSY.set_available!(ld, false)
         wrapper = get_static_loads(integrator.p)[wrapped_device_ix]
         @debug "Removing load $(PSY.get_name(ld))"
         _trip_load!(integrator.p, wrapper, ld, base_power_conversion)

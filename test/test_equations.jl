@@ -1242,3 +1242,22 @@ end
     rest = only(setdiff(keys(loads), (tripped, changed)))
     @test powers == Dict(changed => 0.4, rest => 0.2)
 end
+
+@testset "A LoadTrip does not change the System" begin
+    sys = build_equation_case(machine_oneDoneQ())
+    load = add_load_at_103!(sys, "load", 0.3, 0.1)
+    sim = Simulation!(
+        MassMatrixModel,
+        sys,
+        mktempdir(),
+        (0.0, 1.0),
+        LoadTrip(0.5, load);
+        all_lines_dynamic = true,
+    )
+    voltages = map(1:2) do _
+        @test execute!(sim, Rodas5P(); saveat = 0.01) == PSID.SIMULATION_FINALIZED
+        @test get_available(load)
+        return get_voltage_magnitude_series(read_results(sim), 103)[2]
+    end
+    @test maximum(abs, voltages[1] - voltages[2]) < 1e-9
+end
