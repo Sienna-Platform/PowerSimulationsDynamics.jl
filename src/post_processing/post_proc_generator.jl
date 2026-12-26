@@ -1277,6 +1277,8 @@ function _mechanical_torque(
 )
     # Get params
     D = PSY.get_D(tg)
+    G_min, G_max = PSY.get_G_lim(tg)
+    P_min, P_max = PSY.get_P_lim(tg)
     gate_openings = PSY.get_gate_openings(tg)
     power_gate_openings = PSY.get_power_gate_openings(tg)
     Tw = PSY.get_Tw(tg)
@@ -1289,11 +1291,11 @@ function _mechanical_torque(
     Pm = similar(x_g7)
 
     for (ix, x7) in enumerate(x_g7)
-        x6 = x_g6[ix]
+        x6 = clamp(x_g6[ix], G_min, G_max)
         power_at_gate =
             three_level_gate_to_power_map(x6, gate_openings, power_gate_openings)
         ll_out, _ = lead_lag(power_at_gate, x7, 1.0, -Tw, Tw / 2.0)
-        Pm[ix] = ll_out - D * Δω[ix]
+        Pm[ix] = clamp(ll_out, P_min, P_max) - D * Δω[ix]
     end
     τm = Pm ./ ω
     return ts, τm

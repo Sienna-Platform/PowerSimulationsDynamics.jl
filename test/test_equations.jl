@@ -1922,3 +1922,16 @@ end
     @test ω[1] ≈ 1.0 atol = 1e-6
     @test ω[end] ≈ get_model_value(sim, "generator-102-1", PSID.ω_oc_var) atol = 1e-6
 end
+
+@testset "Limits in the mechanical torque series of WPIDHY" begin
+    sys = build_equation_case(machine_genrou())
+    governor = PSY.get_prime_mover(psse_unit("WPIDHY/ThreeBus_WPIDHY.dyr"))
+    # The water column first lowers the power when the gate opens
+    PSY.set_P_lim!(governor, (min = 0.79, max = 1.5))
+    unit = replace_parts!(sys, "generator-102-1"; prime_mover = governor)
+    sim = run_equation_case(sys, ControlReferenceChange(0.1, unit, :P_ref, 2.0))
+    torque = get_mechanical_torque_series(read_results(sim), "generator-102-1")[2][end]
+    @test torque ≈ get_model_value(sim, "generator-102-1", PSID.τm_var) atol = 1e-6
+    ω = get_frequency_series(read_results(sim), "generator-102-1")[2][end]
+    @test torque ≈ (0.79 - PSY.get_D(governor) * (ω - 1.0)) / ω atol = 1e-6
+end
