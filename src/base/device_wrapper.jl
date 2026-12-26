@@ -137,7 +137,7 @@ function DynamicWrapper(
     if isa(device, PSY.StandardLoad)
         reactive_power = get_total_q(device)
     else
-        reactive_power = PSY.get_reactive_power(device)
+        _, reactive_power = get_start_power(device, dynamic_device)
     end
 
     return DynamicWrapper(
@@ -198,7 +198,7 @@ function DynamicWrapper(
         Base.Ref(PSY.get_V_ref(dynamic_device)),
         Base.Ref(PSY.get_ω_ref(dynamic_device)),
         Base.Ref(PSY.get_P_ref(dynamic_device)),
-        Base.Ref(PSY.get_reactive_power(device)),
+        Base.Ref(last(get_start_power(device, dynamic_device))),
         inner_var_range,
         ix_range,
         ode_range,

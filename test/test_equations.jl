@@ -2831,15 +2831,15 @@ end
     @test get_state(:q_LL) ≈ q_cmd * (1 - T_ft / T_fv) atol = 1e-6
 end
 
-# Changes the base power of a unit and its model. The power in MW stays.
+# Changes the base power of a static device and not of its model. The power in MW stays.
 function change_base_power!(sys, name, base_power)
-    generator = get_component(ThermalStandard, sys, name)
+    device = get_component(StaticInjection, sys, name)
     PSY.set_units_base_system!(sys, "DEVICE_BASE")
-    factor = get_base_power(generator) / base_power
-    P, Q = get_active_power(generator) * factor, get_reactive_power(generator) * factor
-    PSY.set_base_power!(generator, base_power)
-    PSY.set_active_power!(generator, P)
-    PSY.set_reactive_power!(generator, Q)
+    factor = get_base_power(device) / base_power
+    P, Q = get_active_power(device) * factor, get_reactive_power(device) * factor
+    PSY.set_base_power!(device, base_power)
+    PSY.set_active_power!(device, P)
+    PSY.set_reactive_power!(device, Q)
     return
 end
 
@@ -2869,4 +2869,92 @@ end
     voltage = get_voltage_magnitude_series(results, 102)[2]
     signal = get_state_series(results, ("generator-102-1", :x_p2))[2]
     @test signal ≈ (input_code == 3 ? power : voltage) atol = 1e-6
+end
+
+# A name, the name of the device and its system for each kind of start with a static power
+function build_base_power_cases()
+    cases = Tuple{String, String, System}[]
+    name = "generator-102-1"
+    genrou_case() = build_equation_case(machine_genrou(); avr = avr_type1())
+    for machine in (
+        machine_classic(),
+        machine_oneDoneQ(),
+        machine_simple_marconato(),
+        machine_marconato(),
+        machine_sauerpai(),
+        machine_simple_anderson(),
+        machine_anderson(),
+        machine_genrou(),
+        PSY.get_machine(psse_unit("GENSAE/ThreeBus_GENSAE.dyr")),
+    )
+        sys = genrou_case()
+        # A BaseMachine has a constant field voltage
+        avr = machine isa BaseMachine ? avr_none() : avr_type1()
+        replace_parts!(sys, name; machine, avr)
+        push!(cases, (string(nameof(typeof(machine))), name, sys))
+    end
+    for file in GOVERNOR_FILES[[1, 3]]
+        sys = genrou_case()
+        replace_parts!(sys, name; prime_mover = PSY.get_prime_mover(psse_unit(file)))
+        push!(cases, (basename(file), name, sys))
+    end
+    sys = build_equation_case()
+    replace_with_inverter!(sys, name; outer_control = outer_control_nopll())
+    push!(cases, ("LCL filter", name, sys))
+    sys = build_plant_case(converter_regca(), filt_current())
+    push!(cases, ("renewable plant", name, sys))
+    sys = build_equation_case()
+    add_dera!(sys, "unit"; freq_flag = 1)
+    push!(cases, ("DERA", "unit", sys))
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    add_periodic_source!(sys, 0.0, 0.0)
+    source = get_name(only(get_components(Source, sys)))
+    return push!(cases, ("PeriodicVariableSource", source, sys))
+end
+
+@testset "A device of $base_power MVA with a model of 100 MVA, $name" for (
+        name,
+        device,
+        sys,
+    ) in
+                                                                          build_base_power_cases(),
+    base_power in (50.0, 200.0)
+
+    series = map((100.0, base_power)) do power
+        case = deepcopy(sys)
+        change_base_power!(case, device, power)
+        change = BranchImpedanceChange(0.1, Line, LINE_12, 1.5)
+        results = read_results(run_equation_case(case, change))
+        return [
+            get_voltage_magnitude_series(results, 102)[2],
+            get_activepower_series(results, device)[2],
+            get_reactivepower_series(results, device)[2],
+            get_real_current_series(results, device)[2],
+        ]
+    end
+    for (values, reference) in zip(series[2], series[1])
+        @test values ≈ reference atol = 1e-5
+    end
+end
+
+@testset "Q_ref without initialization, $static MVA with a model of $dynamic MVA" for (
+    static,
+    dynamic,
+) in (
+    (100.0, 100.0),
+    (200.0, 200.0),
+    (50.0, 100.0),
+)
+    sys = build_equation_case()
+    name = "generator-102-1"
+    PSY.set_units_base_system!(sys, "DEVICE_BASE")
+    # The unit has 100 MVA, as the system.
+    PSY.set_reactive_power!(get_component(ThermalStandard, sys, name), 0.2)
+    change_base_power!(sys, name, dynamic)
+    replace_with_inverter!(sys, name; outer_control = outer_control_nopll())
+    change_base_power!(sys, name, static)
+    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    Q_ref = PSID.get_Q_ref(PSID.get_dynamic_wrapper(inputs, name))
+    @test Q_ref * dynamic / 100.0 ≈ 0.2 atol = 1e-12
 end

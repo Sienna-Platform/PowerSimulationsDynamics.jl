@@ -105,8 +105,7 @@ function initialize_dynamic_device!(
     device_states = zeros(PSY.get_n_states(dynamic_device))
 
     #PowerFlow Data
-    P0 = PSY.get_active_power(source)
-    Q0 = PSY.get_reactive_power(source)
+    P0, Q0 = get_start_power(source, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(source))
     θ = PSY.get_angle(PSY.get_bus(source))
     S0 = P0 + Q0 * 1im
@@ -116,8 +115,8 @@ function initialize_dynamic_device!(
     I = conj(S0 / V)
     I_R = real(I)
     I_I = imag(I)
-    R_th = PSY.get_R_th(source)
-    X_th = PSY.get_X_th(source)
+    R_th = PSY.get_R_th(get_device(dynamic_device))
+    X_th = PSY.get_X_th(get_device(dynamic_device))
     Zmag = R_th^2 + X_th^2
     function f!(out, x)
         V_R_internal = x[1]
@@ -557,8 +556,7 @@ function initialize_dynamic_device!(
     dynamic_device = get_device(dynamic_wrapper)
 
     #Get PowerFlow Data
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im

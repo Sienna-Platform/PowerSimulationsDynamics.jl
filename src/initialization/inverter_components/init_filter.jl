@@ -12,8 +12,7 @@ function initialize_filter!(
     L <: Union{Nothing, PSY.OutputCurrentLimiter},
 }
     #PowerFlow Data
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -106,8 +105,7 @@ function initialize_filter!(
     L <: Union{Nothing, PSY.OutputCurrentLimiter},
 }
     #PowerFlow Data
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im

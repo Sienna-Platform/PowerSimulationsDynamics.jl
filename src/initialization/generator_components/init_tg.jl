@@ -374,7 +374,7 @@ function initialize_tg!(
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
-    P0 = PSY.get_active_power(static)
+    P0, _ = get_start_power(static, dynamic_device)
     Δω = 0.0
     #Get parameters
     tg = PSY.get_prime_mover(dynamic_device)
@@ -470,7 +470,7 @@ function initialize_tg!(
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
     τe0 = inner_vars[τe_var]
-    P0 = PSY.get_active_power(static)
+    P0, _ = get_start_power(static, dynamic_device)
 
     #Get parameters
     tg = PSY.get_prime_mover(dynamic_device)

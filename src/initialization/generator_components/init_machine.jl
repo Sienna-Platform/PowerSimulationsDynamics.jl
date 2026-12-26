@@ -9,8 +9,7 @@ function initialize_mach_shaft!(
     inner_vars::AbstractVector,
 ) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
     #PowerFlow Data
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -78,8 +77,7 @@ function initialize_mach_shaft!(
     inner_vars::AbstractVector,
 ) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
     #PowerFlow Data
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -161,8 +159,7 @@ function initialize_mach_shaft!(
 ) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -269,8 +266,7 @@ function initialize_mach_shaft!(
 ) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -375,8 +371,7 @@ function initialize_mach_shaft!(
 ) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -475,8 +470,7 @@ function initialize_mach_shaft!(
 ) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -576,8 +570,7 @@ function initialize_mach_shaft!(
 ) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -672,8 +665,7 @@ function initialize_mach_shaft!(
 }
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -821,8 +813,7 @@ function initialize_mach_shaft!(
 
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -943,8 +934,7 @@ function initialize_mach_shaft!(
 
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
@@ -1078,8 +1068,7 @@ static::PSY.StaticInjection,
 ) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im

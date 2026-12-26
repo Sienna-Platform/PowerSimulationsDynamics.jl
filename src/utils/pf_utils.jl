@@ -63,6 +63,15 @@ function solve_and_save_powerflow!(pf, system, use_constant_power_loads_in_pf)
     return converged
 end
 
+"""
+Active and reactive power of the static device, in per unit of the base power of its dynamic model
+"""
+function get_start_power(static::PSY.StaticInjection, dynamic_device)
+    base_conversion = PSY.get_base_power(static) / PSY.get_base_power(dynamic_device)
+    return PSY.get_active_power(static) * base_conversion,
+    PSY.get_reactive_power(static) * base_conversion
+end
+
 function get_total_q(l::PSY.StandardLoad)
     return PSY.get_constant_reactive_power(l) + PSY.get_current_reactive_power(l) +
            PSY.get_impedance_reactive_power(l)
