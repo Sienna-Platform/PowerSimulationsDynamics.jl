@@ -2212,3 +2212,13 @@ end
         @test result.damping[name][state] ≈ -real(λ) / abs(λ) nans = true
     end
 end
+
+@testset "Initial conditions of a residual model after a run" begin
+    sys = build_equation_case()
+    unit = get_component(DynamicGenerator, sys, "generator-102-1")
+    step = ControlReferenceChange(0.1, unit, :P_ref, 0.9)
+    sim = Simulation(ResidualModel, sys, mktempdir(), (0.0, 2.0), step)
+    x0 = copy(PSID.get_initial_conditions(sim))
+    @test execute!(sim, IDA(); abstol = 1e-6, reltol = 1e-6) == PSID.SIMULATION_FINALIZED
+    @test PSID.get_initial_conditions(sim) == x0
+end
