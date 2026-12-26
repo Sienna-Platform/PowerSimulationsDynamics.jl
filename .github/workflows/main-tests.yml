@@ -23,6 +23,11 @@ jobs:
         with:
           version: ${{ matrix.julia-version }}
           arch: ${{ matrix.julia-arch }}
+      # The caches of nightly are invalid each day.
+      - uses: julia-actions/cache@v2
+        if: matrix.julia-version == '1'
+        with:
+          cache-name: julia-tests
       - uses: julia-actions/julia-buildpkg@latest
         env:
           PYTHON: ""
