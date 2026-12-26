@@ -332,8 +332,11 @@ _has_output_switch(::PSY.DynamicInjection) = false
 _has_output_switch(generator::PSY.DynamicGenerator) =
     _has_output_switch(PSY.get_pss(generator))
 _has_output_switch(::PSY.PSS) = false
-# A negative PSSON disables the switch.
-_has_output_switch(pss::PSY.PSS2C) = last(PSY.get_PSS_Hysteresis_param(pss)) >= 0.0
+# A negative PSSON disables the switch. It needs its state only between two different limits.
+function _has_output_switch(pss::PSY.PSS2C)
+    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
+    return PSSON >= 0.0 && PSSOFF < PSSON
+end
 
 function _get_electric_power(wrapper::DynamicWrapper, inputs::SimulationInputs, x)
     states = x[get_ix_range(wrapper)]

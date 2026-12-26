@@ -732,7 +732,7 @@ function mdl_pss_ode!(
     Vst_min, Vst_max = PSY.get_Vst_lim(pss)
     T12 = PSY.get_T12(pss)
     T13 = PSY.get_T13(pss)
-    _, PSSON = PSY.get_PSS_Hysteresis_param(pss)
+    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
 
     # TODO: Washout Block for compensated frequency is not implemented yet
     # Xcomp = PSY.get_Xcomp
@@ -806,8 +806,11 @@ function mdl_pss_ode!(
 
     # To enable PSS output logic set PSSON >= 0
     # To disable PSS output logic set PSSON < 0
-    if PSSON >= 0
+    if PSSON >= 0 && _has_output_switch(pss)
         hysteresis_binary_logic = PSY.get_hysteresis_binary_logic(pss)
+    elseif PSSON >= 0
+        # Without a band between the limits, the output has no memory.
+        hysteresis_binary_logic = inner_vars[τe_var] * ω >= PSSON ? 1.0 : 0.0
     else
         hysteresis_binary_logic = 1.0
     end

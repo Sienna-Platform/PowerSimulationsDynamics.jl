@@ -2215,14 +2215,7 @@ end
 end
 
 # A PSS2C at bus 102 that measures a power between 0.8 and 0.8884
-function run_switch_case(
-    PSSON,
-    tolerance;
-    PSSOFF = 0.801,
-    model = MassMatrixModel,
-    solver = Rodas5P(),
-    dtmax = 1.5,
-)
+function build_switch_case(PSSON; PSSOFF = 0.801, model = MassMatrixModel)
     pss = PSS2C(;
         input_code_1 = 1,
         remote_bus_control_1 = 0,
@@ -2260,8 +2253,12 @@ function run_switch_case(
     sys = build_equation_case(machine_genrou(); avr = avr_type1())
     unit = replace_parts!(sys, "generator-102-1"; avr = avr, pss = pss)
     step = ControlReferenceChange(0.5, unit, :P_ref, 0.9)
-    sim = Simulation(model, sys, mktempdir(), (0.0, 1.5), step)
-    @test execute!(sim, solver; abstol = tolerance, reltol = tolerance, dtmax) ==
+    return Simulation(model, sys, mktempdir(), (0.0, 1.5), step)
+end
+
+function run_switch_case(PSSON, tolerance; solver = Rodas5P(), kwargs...)
+    sim = build_switch_case(PSSON; kwargs...)
+    @test execute!(sim, solver; abstol = tolerance, reltol = tolerance) ==
           PSID.SIMULATION_FINALIZED
     return sim
 end
@@ -2653,33 +2650,63 @@ end
     @test only(PSID.get_static_loads(sim.inputs)).P_power ≈ 0.2
 end
 
+# Field voltage of the case of `run_switch_case` with an output that turns only at the times `turns`
+function run_with_turns(turns, times)
+    sim = build_switch_case(9.0; PSSOFF = -9.0)
+    pss = PSY.get_pss(PSID.get_dynamic_wrapper(sim, "generator-102-1"))
+    PSY.set_hysteresis_binary_logic!(pss, 0)
+    turn!(_) =
+        PSY.set_hysteresis_binary_logic!(pss, 1 - PSY.get_hysteresis_binary_logic(pss))
+    push!(sim.callbacks, SciMLBase.DiscreteCallback((x, t, _) -> t in turns, turn!))
+    append!(sim.tstops, turns)
+    @test execute!(sim, Rodas5P(); abstol = 1e-9, reltol = 1e-9) ==
+          PSID.SIMULATION_FINALIZED
+    Vf = get_field_voltage_series(read_results(sim), "generator-102-1"; dt = times)[2]
+    return measured_power(sim, times), Vf
+end
+
+# The PSS2C measures the electric power of the machine, with the losses of its stator
+function measured_power(sim, times)
+    wrapper = PSID.get_dynamic_wrapper(sim, "generator-102-1")
+    solution = read_results(sim).solution
+    return [PSID._get_electric_power(wrapper, sim.inputs, solution(t)) for t in times]
+end
+
 @testset "PSS2C with equal limits" begin
-    times = collect(0.0:0.01:1.5)
-    # The output turns up to one step late, so the two solvers agree with a short step.
-    for (dtmax, difference) in ((1.5, Inf), (1e-3, 0.02))
-        Vf = map(((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))) do (model, solver)
-            sim = run_switch_case(0.85, 1e-6; PSSOFF = 0.85, model, solver, dtmax)
-            results = read_results(sim)
-            P = get_activepower_series(results, "generator-102-1")[2]
-            @test P[1] < 0.85 < maximum(P)
-            switch = PSY.get_pss(PSID.get_dynamic_wrapper(sim, "generator-102-1"))
-            @test PSY.get_hysteresis_binary_logic(switch) == (P[end] >= 0.85)
-            return get_field_voltage_series(results, "generator-102-1"; dt = times)[2]
-        end
-        @test maximum(Vf[1]) - minimum(Vf[1]) > 0.1
-        @test maximum(abs, Vf[1] - Vf[2]) < difference
+    limit, times = 0.85, collect(0.0:1e-4:1.5)
+    # The reference turns at given times. It is right if its power is at the limit at these times.
+    fine = run_switch_case(limit, 1e-9; PSSOFF = limit)
+    P = measured_power(fine, times)
+    crossings = findall(!iszero, diff(P .>= limit))
+    turns = [times[k] + 1e-4 * (limit - P[k]) / (P[k + 1] - P[k]) for k in crossings]
+    @test length(turns) == 3
+    P_reference, Vf_reference = run_with_turns(turns, times)
+    far = [all(t -> abs(t - time) > 2e-4, turns) for time in times]
+    @test (P_reference .>= limit)[far] == [isodd(count(<(t), turns)) for t in times[far]]
+    for (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))
+        sim = run_switch_case(limit, 1e-8; PSSOFF = limit, model, solver)
+        Vf = get_field_voltage_series(read_results(sim), "generator-102-1"; dt = times)[2]
+        @test maximum(Vf) - minimum(Vf) > 0.1
+        @test maximum(abs, Vf - Vf_reference) < 5e-5
     end
 end
 
-@testset "Small signal analysis sets the output of a PSS2C from the power" begin
+@testset "Small signal analysis with the output of a PSS2C, PSSOFF = $PSSOFF" for PSSOFF in
+                                                                                  (
+    0.849,
+    0.85,
+)
     # The output is off at the start and on at the end of the run
-    sim = run_switch_case(0.85, 1e-6; PSSOFF = 0.85)
+    sim = run_switch_case(0.85, 1e-6; PSSOFF)
     switch = PSY.get_pss(PSID.get_dynamic_wrapper(sim, "generator-102-1"))
     x_end = read_results(sim).solution.u[end]
+    # Here the output has the given state for each power
+    fixed = build_switch_case(9.0; PSSOFF = -9.0)
+    fixed_switch = PSY.get_pss(PSID.get_dynamic_wrapper(fixed, "generator-102-1"))
     for (x, state) in ((PSID.get_initial_conditions(sim), 0), (x_end, 1))
-        PSY.set_hysteresis_binary_logic!(switch, state)
-        jacobian = PSID.get_jacobian(MassMatrixModel, sim.inputs, x, 0)
-        expected = PSID._small_signal_analysis(jacobian.Jv, x, sim.inputs, true)
+        PSY.set_hysteresis_binary_logic!(fixed_switch, state)
+        jacobian = PSID.get_jacobian(MassMatrixModel, fixed.inputs, x, 0)
+        expected = PSID._small_signal_analysis(jacobian.Jv, x, fixed.inputs, true)
         for present in (0, 1)
             PSY.set_hysteresis_binary_logic!(switch, present)
             result = small_signal_analysis(sim; operating_point = x)
