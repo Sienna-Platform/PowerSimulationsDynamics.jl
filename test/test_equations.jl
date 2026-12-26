@@ -1463,3 +1463,31 @@ end
     @test abs(get_activepower_series(results, "unit")[2][end]) < 1e-6
     @test abs(get_reactivepower_series(results, "unit")[2][end]) < 1e-6
 end
+
+# The internal voltage and angle have a sine each, if they have a coefficient
+function add_periodic_source!(sys, voltage_coefficient, angle_coefficient)
+    source = only(get_components(Source, sys))
+    periodic_source = PeriodicVariableSource(;
+        name = get_name(source),
+        R_th = get_R_th(source),
+        X_th = get_X_th(source),
+        internal_voltage_bias = 1.0,
+        internal_voltage_frequencies = [10pi],
+        internal_voltage_coefficients = [(voltage_coefficient, 0.0)],
+        internal_angle_bias = 0.0,
+        internal_angle_frequencies = [2pi],
+        internal_angle_coefficients = [(angle_coefficient, 0.0)],
+        base_power = get_base_power(source),
+    )
+    add_component!(sys, periodic_source, source)
+    return periodic_source
+end
+
+@testset "Trip of a PeriodicVariableSource" begin
+    sys = build_equation_case()
+    replace_reference_machine!(sys)
+    source = add_periodic_source!(sys, 0.0, 0.0)
+    sim = run_equation_case(sys, GeneratorTrip(0.1, source))
+    @test abs(get_final_injection(sim, 101)) < 1e-5
+    @test abs(get_activepower_series(read_results(sim), get_name(source))[2][end]) < 1e-6
+end

@@ -236,6 +236,11 @@ function device!(
     h,
     t,
 ) where {T <: ACCEPTED_REAL_TYPES}
+    if get_connection_status(dynamic_device) < 1.0
+        output_ode .= zero(T)
+        return
+    end
+
     ω_θ = PSY.get_internal_angle_frequencies(get_device(dynamic_device))
     ω_V = PSY.get_internal_angle_frequencies(get_device(dynamic_device))
 
