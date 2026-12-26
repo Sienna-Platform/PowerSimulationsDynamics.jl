@@ -366,6 +366,23 @@ function _get_output_switch_callback(wrapper::DynamicWrapper, inputs::Simulation
     return SciMLBase.DiscreteCallback(must_turn, turn!; save_positions = (false, false))
 end
 
+# Call `f` with the output of each PSS2C as the power at `x` asks. Between the limits it is on, as
+# at the start of a simulation.
+function _with_output_switches(f, inputs::SimulationInputs, x::Vector{Float64})
+    wrappers = filter(_has_output_switch ∘ get_device, get_dynamic_injectors(inputs))
+    stabilizers = PSY.get_pss.(wrappers)
+    present = PSY.get_hysteresis_binary_logic.(stabilizers)
+    try
+        for (wrapper, pss) in zip(wrappers, stabilizers)
+            power = _get_electric_power(wrapper, inputs, x)
+            PSY.set_hysteresis_binary_logic!(pss, _get_output_switch(pss, power, 1))
+        end
+        return f()
+    finally
+        PSY.set_hysteresis_binary_logic!.(stabilizers, present)
+    end
+end
+
 function _add_callback!(
     tstops::Vector{Float64},
     callback_vector::Vector{SciMLBase.DiscreteCallback},

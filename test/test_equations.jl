@@ -2650,3 +2650,21 @@ end
         @test maximum(abs, Vf[1] - Vf[2]) < difference
     end
 end
+
+@testset "Small signal analysis sets the output of a PSS2C from the power" begin
+    # The output is off at the start and on at the end of the run
+    sim = run_switch_case(0.85, 1e-6; PSSOFF = 0.85)
+    switch = PSY.get_pss(PSID.get_dynamic_wrapper(sim, "generator-102-1"))
+    x_end = read_results(sim).solution.u[end]
+    for (x, state) in ((PSID.get_initial_conditions(sim), 0), (x_end, 1))
+        PSY.set_hysteresis_binary_logic!(switch, state)
+        jacobian = PSID.get_jacobian(MassMatrixModel, sim.inputs, x, 0)
+        expected = PSID._small_signal_analysis(jacobian.Jv, x, sim.inputs, true)
+        for present in (0, 1)
+            PSY.set_hysteresis_binary_logic!(switch, present)
+            result = small_signal_analysis(sim; operating_point = x)
+            @test result.eigenvalues ≈ expected.eigenvalues
+            @test PSY.get_hysteresis_binary_logic(switch) == present
+        end
+    end
+end

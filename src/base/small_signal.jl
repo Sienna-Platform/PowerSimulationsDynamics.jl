@@ -189,7 +189,9 @@ function _small_signal_analysis(
     x_eval::Vector{Float64},
     multimachine = true,
 ) where {T <: SimulationModel}
-    jacwrapper = get_jacobian(T, inputs, x_eval, 0)
+    jacwrapper = _with_output_switches(inputs, x_eval) do
+        return get_jacobian(T, inputs, x_eval, 0)
+    end
     return _small_signal_analysis(jacwrapper.Jv, jacwrapper.x, inputs, multimachine)
 end
 
