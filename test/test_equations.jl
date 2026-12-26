@@ -2430,3 +2430,77 @@ end
         @test maximum(abs, values[1] - values[2]) < 1e-5
     end
 end
+
+# Active power of DER_A with Freq_flag = 1, from Figure 2 of its public specification (WECC, June
+# 2019), with Euler steps. States: measured voltage, frequency and power order, integrator, ramp,
+# power order, Ip
+function dera_diagram_response(d, P_ref, ω, V, x0, times; steps = 200)
+    x, du = copy(x0), zero(x0)
+    columns = [copy(x)]
+    h = step(times) / steps
+    for t0 in times[1:(end - 1)], k in 1:steps
+        t = t0 + (k - 1) * h
+        Vm, Fm, Pm, integral, ramp, P_ord, Ip = x
+        ω_error = 1.0 - Fm
+        ω_error = sign(ω_error) * max(abs(ω_error) - d.fdbd_pnts[2], 0.0)
+        e = P_ref(t) - Pm + min(d.D_dn * ω_error, 0.0) + max(d.D_up * ω_error, 0.0)
+        y = d.Kpg * e + integral
+        is_held = (y >= d.P_lim.max && e > 0.0) || (y <= d.P_lim.min && e < 0.0)
+        du[1] = (V(t) - Vm) / d.T_rv
+        du[2] = (ω(t) - Fm) / d.Trf
+        du[3] = (P_ord - Pm) / d.Tp
+        du[4] = is_held ? 0.0 : d.Kig * e
+        ramp_input = clamp(y, d.P_lim.min, d.P_lim.max)
+        du[5] = clamp((ramp_input - ramp) / 1e-4, d.dP_lim.min, d.dP_lim.max)
+        du[6] = (ramp - P_ord) / d.Tpord
+        du[7] = (P_ord / Vm - Ip) / d.Tg
+        x .+= h .* du
+        k == steps && push!(columns, copy(x))
+    end
+    return reduce(hcat, columns)
+end
+
+@testset "The frequency control of a DERA, $name, $(nameof(typeof(solver)))" for (
+        name,
+        machine_P_ref,
+        P_step,
+        data,
+    ) in (
+        ("high frequency", 0.95, 0.0, (;)),
+        ("low frequency", 0.75, 0.0, (; D_up = 20.0)),
+        ("P_ref to the upper limit", 0.75, 0.3, (; P_lim = (min = 0.0, max = 0.4))),
+        ("P_ref to the lower limit", 0.85, -0.15, (; P_lim = (min = 0.1, max = 1.1))),
+    ),
+    (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))
+
+    sys = build_equation_case()
+    add_dera!(sys, "unit"; freq_flag = 1)
+    unit = get_component(AggregateDistributedGenerationA, sys, "unit")
+    for (field, value) in pairs(data)
+        getproperty(PSY, Symbol(:set_, field, :!))(unit, value)
+    end
+    machine = get_component(DynamicGenerator, sys, "generator-101-1")
+    P0 = 0.2
+    events = [
+        ControlReferenceChange(0.1, machine, :P_ref, machine_P_ref),
+        ControlReferenceChange(0.1, unit, :P_ref, P0 + P_step),
+    ]
+    sim = Simulation(model, sys, mktempdir(), (0.0, 4.0), events)
+    @test execute!(sim, solver; abstol = 1e-8, reltol = 1e-8) == PSID.SIMULATION_FINALIZED
+    results, times = read_results(sim), 0.0:0.01:4.0
+    solution = results.solution
+    index = PSID.make_global_state_map(sim.inputs)
+    ω(t) = solution(t; idxs = index["generator-101-1"][:ω])
+    V(t) = hypot(solution(t; idxs = 2), solution(t; idxs = 5))
+    P_ref(t) = t < 0.1 ? P0 : P0 + P_step
+    names = [:Vmeas, :Fmeas, :Pmeas, :Power_PI, :dPord, :Pord, :Ip]
+    ix = [index["unit"][state] for state in names]
+    x0 = [V(0.0), 1.0, P0, P0, P0, P0, P0 / V(0.0)]
+    @test sim.x0_init[ix] ≈ x0 atol = 1e-6
+    x = dera_diagram_response(unit, P_ref, ω, V, x0, times)
+    saved = reduce(hcat, [solution(t; idxs = ix, continuity = :left) for t in times])
+    @test maximum(abs, x[5:7, :] - saved[5:7, :]) < 2e-3
+    _, P = get_activepower_series(results, "unit"; dt = collect(times))
+    @test maximum(abs, P - x[7, :] .* V.(times)) < 2e-3
+    @test abs(P[end] - P0) > 0.05
+end

@@ -1308,6 +1308,11 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     current_i[1] += I_i * base_power_ratio
 end
 
+# Time constants (s) of the lag that follows its input inside the ramp limits dP_lim, and of the
+# integrator of the power near its limit
+const RAMP_LIMIT_TIME = 1e-3
+const LIMIT_APPROACH_TIME = 3e-4
+
 #Freq_Flag = 1
 function _mdl_ode_AggregateDistributedGenerationA!(
     device_states::AbstractArray{T},
@@ -1417,31 +1422,35 @@ function _mdl_ode_AggregateDistributedGenerationA!(
         Rup = Inf
     end
 
-    #STATE Pmeas
-    _, dPmeas_dt = low_pass_mass_matrix(P_ref, Pmeas, 1.0, Tp)
+    #State Pord
+    Pord_limited, dPord_dt =
+        low_pass_nonwindup_mass_matrix(dPord, Pord, 1.0, Tpord, P_lim[:min], P_lim[:max])
 
-    #STATE PowerPI
+    #STATE Pmeas
+    # The feedback of the power is the power order, not the power at the terminal
+    _, dPmeas_dt = low_pass_mass_matrix(Pord_limited, Pmeas, 1.0, Tp)
+
+    #STATE PowerPI, the output of the integrator
     PowerPI_input = clamp(
         min(deadband_function(ω_ref - Fmeas, fdbd1, fdbd2) * D_dn, 0.0) +
         max(deadband_function(ω_ref - Fmeas, fdbd1, fdbd2) * D_up, 0.0) - Pmeas + P_ref,
         fe_lim[:min],
         fe_lim[:max],
     )
-    _, dPowerPI_dt =
-        pi_block_nonwindup(PowerPI_input, PowerPI, Kpg, Kig, P_lim[:min], P_lim[:max])
+    P_pi = Kpg * PowerPI_input + PowerPI
+    # The rate falls to zero near a limit, because solvers can stall at a rate that jumps
+    dPowerPI_dt = clamp(
+        Kig * PowerPI_input,
+        min(P_lim[:min] - P_pi, 0.0) / LIMIT_APPROACH_TIME,
+        max(P_lim[:max] - P_pi, 0.0) / LIMIT_APPROACH_TIME,
+    )
 
-    #STATE dPord
-    if dPowerPI_dt > dP_lim[:max]
-        ddPord_dt = dP_lim[:max]
-    elseif dPowerPI_dt < dP_lim[:min]
-        ddPord_dt = dP_lim[:min]
-    else
-        ddPord_dt = dPowerPI_dt
-    end
-
-    #State Pord
-    Pord_limited, dPord_dt =
-        low_pass_nonwindup_mass_matrix(dPord, Pord, 1.0, Tpord, P_lim[:min], P_lim[:max])
+    #STATE dPord, the output of the PI block after the ramp limits
+    ddPord_dt = clamp(
+        (clamp(P_pi, P_lim[:min], P_lim[:max]) - dPord) / RAMP_LIMIT_TIME,
+        dP_lim[:min],
+        dP_lim[:max],
+    )
 
     #STATE Ip
     Ip_input = clamp(Pord_limited / max(Vmeas, 0.01), Ip_min, Ip_max) * Mult
