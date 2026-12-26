@@ -2291,3 +2291,36 @@ end
     end
     @test maximum(abs, Vf[1] - Vf[2]) < 1e-3
 end
+
+function get_input_warnings(sys, text; frame = ReferenceBus())
+    logs, _ = Test.collect_test_logs() do
+        PSID.SimulationInputs(MassMatrixModel, sys, frame)
+    end
+    return [
+        log.message for
+        log in logs if log.level == Logging.Warn && occursin(text, log.message)
+    ]
+end
+
+@testset "Warning for a current limiter that $(nameof(typeof(inner_control))) ignores" for (
+    inner_control,
+    count,
+) in (
+    (inner_control(), 0),
+    (current_mode_inner(), 1),
+    (inner_ctrl_typeB(), 1),
+)
+    limiter = PSY.MagnitudeOutputCurrentLimiter(; I_max = 1.0)
+    for (limiter, expected) in ((nothing, 0), (limiter, count))
+        sys = build_equation_case()
+        replace_with_inverter!(
+            sys,
+            "generator-102-1";
+            outer_control = outer_control(),
+            inner_control = inner_control,
+            limiter = limiter,
+        )
+        warnings = get_input_warnings(sys, "generator-102-1 has a Magnitude")
+        @test length(warnings) == expected
+    end
+end
