@@ -271,6 +271,9 @@ function _pre_initialize_simulation!(sim::Simulation)
         end
     else
         @warn("Using existing initial conditions value for simulation initialization")
+        for device in get_dynamic_injectors(get_simulation_inputs(sim))
+            _set_start_values!(device, sim.x0_init)
+        end
         sim.status = SIMULATION_INITIALIZED
     end
     return

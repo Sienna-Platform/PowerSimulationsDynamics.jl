@@ -2187,3 +2187,18 @@ end
     @test abs(unit[:δ] - start["θ"][102]) > pi / 2
     @test unit[:Vf] > 0.0
 end
+
+@testset "V_ref0 of the user after Simulation!" begin
+    sys = build_plant_case(converter_regca(), filt_current())
+    control =
+        PSY.get_inner_control(get_component(DynamicInverter, sys, "generator-102-1"))
+    @test iszero(PSY.get_V_ref0(control))
+    for V in (1.0142, 1.03)
+        set_magnitude!(get_component(ACBus, sys, "BUS 2"), V)
+        sim = Simulation!(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
+        @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
+              PSID.SIMULATION_FINALIZED
+        @test get_voltage_magnitude_series(read_results(sim), 102)[2][1] ≈ V atol = 1e-6
+        @test iszero(PSY.get_V_ref0(control))
+    end
+end

@@ -27,6 +27,29 @@ end
 
 ### Inner Controllers ###
 
+# As in PSS/E, a V_ref0 of zero in the data means the voltage at the start of the simulation.
+_start_voltage(dynamic_device::DynamicWrapper, inner_control::PSY.RECurrentControlB) =
+    get(get_ext(dynamic_device), "V_ref0", PSY.get_V_ref0(inner_control))::Float64
+
+function _set_start_voltage!(
+    dynamic_device::DynamicWrapper,
+    inner_control::PSY.RECurrentControlB,
+    V_t::Float64,
+)
+    iszero(PSY.get_V_ref0(inner_control)) && (get_ext(dynamic_device)["V_ref0"] = V_t)
+    return
+end
+
+"""
+Set the values of `device` that the data leaves to the start, from the initial conditions `x0`.
+"""
+_set_start_values!(::DynamicWrapper, x0) = nothing
+_set_start_values!(device::DynamicWrapper{<:PSY.DynamicInverter}, x0) =
+    _set_start_values!(device, PSY.get_inner_control(device), x0)
+_set_start_values!(::DynamicWrapper, ::PSY.InnerControl, x0) = nothing
+_set_start_values!(device::DynamicWrapper, control::PSY.RECurrentControlB, x0) =
+    _set_start_voltage!(device, control, x0[get_global_index(device)[:Vt_filt]])
+
 #Q_Flag = 0
 function _mdl_ode_RE_inner_controller_B!(
     inner_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
@@ -57,7 +80,7 @@ function _mdl_ode_RE_inner_controller_B!(
     dbd1, dbd2 = PSY.get_dbd_pnts(inner_control)
     K_qv = PSY.get_K_qv(inner_control)
     I_ql1, I_qh1 = PSY.get_Iqinj_lim(inner_control)
-    V_ref0 = PSY.get_V_ref0(inner_control)
+    V_ref0 = _start_voltage(dynamic_device, inner_control)
     T_rv = PSY.get_T_rv(inner_control)
     T_iq = PSY.get_T_iq(inner_control)
 
@@ -113,7 +136,7 @@ function _mdl_ode_RE_inner_controller_B!(
     PQ_Flag = PSY.get_PQ_Flag(inner_control)
     K_vp = PSY.get_K_vp(inner_control)
     K_vi = PSY.get_K_vi(inner_control)
-    V_ref0 = PSY.get_V_ref0(inner_control)
+    V_ref0 = _start_voltage(dynamic_device, inner_control)
     dbd1, dbd2 = PSY.get_dbd_pnts(inner_control)
     K_qv = PSY.get_K_qv(inner_control)
     I_ql1, I_qh1 = PSY.get_Iqinj_lim(inner_control)
