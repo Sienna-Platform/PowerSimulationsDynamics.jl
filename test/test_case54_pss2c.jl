@@ -164,21 +164,20 @@ pss2c_pss() = PSY.PSS2C(;
               PSID.SIMULATION_FINALIZED
         results = read_results(sim)
 
+        # Obtain results
+        t_psid, Pe_psid = get_activepower_series(results, "generator-1-1")
+        _, v1_psid = get_voltage_magnitude_series(results, 1)
+        _, omega_psid = get_state_series(results, ("generator-1-1", :ω))
+
         # Obtain PSSE results
         M = get_csv_data(csv_file)
-        t_psse = round.(M[:, 1], digits = 3)
+        t_psse = M[:, 1]
         Pe_psse = M[:, 2]
         v1_psse = M[:, 3]
         omega_psse = M[:, 4]
 
-        # Obtain results. The solution has more times, where the output switch turned.
-        t_psid, Pe_psid = get_activepower_series(results, "generator-1-1"; dt = t_psse)
-        _, v1_psid = get_voltage_magnitude_series(results, 1; dt = t_psse)
-        _, omega_psid = get_state_series(results, ("generator-1-1", :ω); dt = t_psse)
-
         # Test Transient Simulation Results
-        @test LinearAlgebra.norm(t_psid - t_psse) == 0.0
-        @test t_psse ⊆ results.solution.t
+        @test LinearAlgebra.norm(t_psid - round.(t_psse, digits = 3)) == 0.0
         @test LinearAlgebra.norm(Pe_psid - Pe_psse, Inf) <= 5e-3
         @test LinearAlgebra.norm(v1_psid - v1_psse, Inf) <= 2e-3
         @test LinearAlgebra.norm(omega_psid - omega_psse, Inf) <= 1e-4

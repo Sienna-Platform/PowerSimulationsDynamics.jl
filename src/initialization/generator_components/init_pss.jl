@@ -548,8 +548,10 @@ function initialize_pss!(
     x_p19 = 0.0
 
     # The output starts on, unless the power is below PSSOFF
-    PSY.set_hysteresis_binary_logic!(pss, 1)
-    PSY.set_hysteresis_binary_logic!(pss, _get_output_switch(pss, inner_vars[τe_var] * ω))
+    PSY.set_hysteresis_binary_logic!(
+        pss,
+        _get_output_switch(pss, inner_vars[τe_var] * ω, 1),
+    )
 
     #Update Inner Vars
     inner_vars[V_pss_var] = 0.0

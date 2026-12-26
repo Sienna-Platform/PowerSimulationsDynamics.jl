@@ -305,7 +305,7 @@ function _build_perturbations!(sim::Simulation)
     inputs = get_simulation_inputs(sim)
     perturbations = sim.perturbations
     perturbations_count = length(perturbations)
-    callback_vector = Vector{SciMLBase.DECallback}(undef, perturbations_count)
+    callback_vector = Vector{SciMLBase.DiscreteCallback}(undef, perturbations_count)
     tstops = Float64[]
     for (ix, pert) in enumerate(perturbations)
         _add_callback!(tstops, callback_vector, ix, pert, sim, inputs)
@@ -314,17 +314,18 @@ function _build_perturbations!(sim::Simulation)
     sim.callbacks = callback_vector
     for wrapper in get_dynamic_injectors(inputs)
         _has_output_switch(get_device(wrapper)) || continue
-        append!(sim.callbacks, _get_output_switch_callbacks(wrapper, inputs))
+        push!(sim.callbacks, _get_output_switch_callback(wrapper, inputs))
     end
     return
 end
 
-# State of the output of a PSS2C: on from a power of PSSON, off from a power of PSSOFF
-function _get_output_switch(pss::PSY.PSS2C, power::Float64)
+# State of the output of a PSS2C: on from a power of PSSON, off from a power of PSSOFF, and the
+# present state between them
+function _get_output_switch(pss::PSY.PSS2C, power::Float64, present::Int)
     PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
     power >= PSSON && return 1
     power <= PSSOFF && return 0
-    return PSY.get_hysteresis_binary_logic(pss)
+    return present
 end
 
 _has_output_switch(::PSY.DynamicInjection) = false
@@ -353,28 +354,21 @@ function _get_electric_power(wrapper::DynamicWrapper, inputs::SimulationInputs, 
     return inner_vars[τe_var] * x[get_global_index(wrapper)[:ω]]
 end
 
-# The solver finds the time when the power crosses the limit that turns the output. The check
-# after each accepted step turns an output that is wrong after a jump of the power.
-function _get_output_switch_callbacks(wrapper::DynamicWrapper, inputs::SimulationInputs)
+# Turn the output after an accepted step, so a trial step of the solver cannot turn it.
+function _get_output_switch_callback(wrapper::DynamicWrapper, inputs::SimulationInputs)
     pss = PSY.get_pss(wrapper)
-    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
-    is_on() = PSY.get_hysteresis_binary_logic(pss) == 1
-    get_power(x) = _get_electric_power(wrapper, inputs, x)
-    distance(x, t, integrator) = get_power(x) - (is_on() ? PSSOFF : PSSON)
-    turn!(integrator) = PSY.set_hysteresis_binary_logic!(pss, is_on() ? 0 : 1)
-    is_wrong(x, t, integrator) =
-        _get_output_switch(pss, get_power(x)) != PSY.get_hysteresis_binary_logic(pss)
-    start!(callback, x, t, integrator) = is_wrong(x, t, integrator) && turn!(integrator)
-    return [
-        # IDA cannot interpolate between the points of its first step after an event.
-        SciMLBase.ContinuousCallback(distance, turn!; interp_points = 0),
-        SciMLBase.DiscreteCallback(is_wrong, turn!; initialize = start!),
-    ]
+    present() = PSY.get_hysteresis_binary_logic(pss)
+    get_switch(x) =
+        _get_output_switch(pss, _get_electric_power(wrapper, inputs, x), present())
+    must_turn(x, t, integrator) =
+        get_connection_status(wrapper) == 1 && get_switch(x) != present()
+    turn!(integrator) = PSY.set_hysteresis_binary_logic!(pss, 1 - present())
+    return SciMLBase.DiscreteCallback(must_turn, turn!; save_positions = (false, false))
 end
 
 function _add_callback!(
     tstops::Vector{Float64},
-    callback_vector::Vector{SciMLBase.DECallback},
+    callback_vector::Vector{SciMLBase.DiscreteCallback},
     ix::Int,
     pert::T,
     sim::Simulation,
@@ -590,9 +584,9 @@ function _execute!(sim::Simulation, solver; kwargs...)
     time_log = Dict{Symbol, Any}()
     if get(kwargs, :auto_abstol, false)
         cb = AutoAbstol(true, get(kwargs, :abstol, 1e-9))
-        callbacks = SciMLBase.CallbackSet(push!(sim.callbacks, cb)...)
+        callbacks = SciMLBase.CallbackSet((), tuple(push!(sim.callbacks, cb)...))
     else
-        callbacks = SciMLBase.CallbackSet(sim.callbacks...)
+        callbacks = SciMLBase.CallbackSet((), tuple(sim.callbacks...))
     end
 
     solution,

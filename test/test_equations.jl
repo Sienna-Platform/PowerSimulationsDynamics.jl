@@ -2208,7 +2208,14 @@ end
 end
 
 # A PSS2C at bus 102 that measures a power between 0.8 and 0.8884
-function run_switch_case(PSSON, tolerance)
+function run_switch_case(
+    PSSON,
+    tolerance;
+    PSSOFF = 0.801,
+    model = MassMatrixModel,
+    solver = Rodas5P(),
+    dtmax = 1.5,
+)
     pss = PSS2C(;
         input_code_1 = 1,
         remote_bus_control_1 = 0,
@@ -2238,7 +2245,7 @@ function run_switch_case(PSSON, tolerance)
         Vst_lim = (-0.1, 0.1),
         T12 = 1.0,
         T13 = 1.0,
-        PSS_Hysteresis_param = (0.801, PSSON),
+        PSS_Hysteresis_param = (PSSOFF, PSSON),
         Xcomp = 1.0,
         Tcomp = 1.0,
     )
@@ -2246,8 +2253,8 @@ function run_switch_case(PSSON, tolerance)
     sys = build_equation_case(machine_genrou(); avr = avr_type1())
     unit = replace_parts!(sys, "generator-102-1"; avr = avr, pss = pss)
     step = ControlReferenceChange(0.5, unit, :P_ref, 0.9)
-    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.5), step)
-    @test execute!(sim, Rodas5P(); abstol = tolerance, reltol = tolerance) ==
+    sim = Simulation(model, sys, mktempdir(), (0.0, 1.5), step)
+    @test execute!(sim, solver; abstol = tolerance, reltol = tolerance, dtmax) ==
           PSID.SIMULATION_FINALIZED
     return sim
 end
@@ -2265,15 +2272,6 @@ end
         Vf = get_field_voltage_series(results, "generator-102-1")[2]
         @test (maximum(abs, Vf .- Vf[1]) > 0.1) == is_on
     end
-end
-
-@testset "Time at which the output of a PSS2C turns on" begin
-    times = collect(0.0:0.01:1.5)
-    Vf = map((1e-6, 1e-8)) do tolerance
-        results = read_results(run_switch_case(0.85, tolerance))
-        return get_field_voltage_series(results, "generator-102-1"; dt = times)[2]
-    end
-    @test maximum(abs, Vf[1] - Vf[2]) < 1e-3
 end
 
 function get_input_warnings(sys, text; frame = ReferenceBus())
@@ -2633,4 +2631,22 @@ end
     @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
           PSID.SIMULATION_FINALIZED
     @test only(PSID.get_static_loads(sim.inputs)).P_power ≈ 0.2
+end
+
+@testset "PSS2C with equal limits" begin
+    times = collect(0.0:0.01:1.5)
+    # The output turns up to one step late, so the two solvers agree with a short step.
+    for (dtmax, difference) in ((1.5, Inf), (1e-3, 0.02))
+        Vf = map(((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))) do (model, solver)
+            sim = run_switch_case(0.85, 1e-6; PSSOFF = 0.85, model, solver, dtmax)
+            results = read_results(sim)
+            P = get_activepower_series(results, "generator-102-1")[2]
+            @test P[1] < 0.85 < maximum(P)
+            switch = PSY.get_pss(PSID.get_dynamic_wrapper(sim, "generator-102-1"))
+            @test PSY.get_hysteresis_binary_logic(switch) == (P[end] >= 0.85)
+            return get_field_voltage_series(results, "generator-102-1"; dt = times)[2]
+        end
+        @test maximum(Vf[1]) - minimum(Vf[1]) > 0.1
+        @test maximum(abs, Vf[1] - Vf[2]) < difference
+    end
 end
