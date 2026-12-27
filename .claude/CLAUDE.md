@@ -28,6 +28,7 @@ It is above PF, and no package of the table depends on it.
 - `[sources]` in `Project.toml`, `test/Project.toml` and `docs/Project.toml` select the psy6 line: IS at `IS4`; PSY, PNM and PF at `psy6`. The test and docs environments also pin PowerSystemCaseBuilder (PSB) and the two parsers at `psy6`.
 - The compat entries stay as they are until the release, also where they show a psy5 number.
 - PSID has no solver in `[deps]`. The caller loads `Sundials`, `OrdinaryDiffEq` or `DelayDiffEq`.
+- `ext/` has one extension. `Sundials` adds checks of the linear solver of `IDA`. PSID must work without it.
 - PSY reads no files. Tests read PSS/E files with PowerFlowFileParser, through `load_case` in `test/utils/data_utils.jl`.
 
 ## Source layout
@@ -86,8 +87,11 @@ A zero on the diagonal of `M` makes an equation algebraic: the network without d
 | Function | `system_residual!`, which is `f - M dx/dt` | `system_mass_matrix!`, which is `f` |
 | Solvers | `IDA()` | Rosenbrock methods, such as `Rodas5P()` |
 | Delays | Not supported, an error | `MethodOfSteps(...)` |
+| Default Jacobian | Sparse | Dense |
 
-- `jacobian.jl` makes the Jacobian of the whole model with ForwardDiff.
+- `sparse_jacobian = true` or `false` in `Simulation` selects the matrix. The values are the same.
+- `jacobian.jl` makes the Jacobian from a small ForwardDiff Jacobian of each element: a device, a load or a branch. The network adds its Ybus directly.
+- `get_element_ix` gives the entries of an element: its own states, the voltage of its bus and the speed of the frame. The equations of an element must read nothing else.
 - For a large system with `IDA`, use `IDA(; linear_solver = :KLU)`.
 
 ## Invariants and gotchas
@@ -111,8 +115,8 @@ A zero on the diagonal of `M` makes an equation algebraic: the network without d
 3. **Equations.** Add a method of `mdl_<kind>_ode!` in the file of the kind, such as `avr_models.jl`. Use the blocks of `common_controls.jl`. Mirror the closest model: a difference must have a reason.
 4. **Start values.** Add a method of `initialize_<kind>!`. Use the closed solution if there is one. Give an error with the name of the device if the start point is outside a limit.
 5. **Validation.** Add a method of `is_valid` or of its checks for data that the model does not support.
-6. **A new type of injector** also needs `DynamicWrapper`, `get_inner_vars_count`, `device_mass_matrix_entries!`, `device!` and `initialize_dynamic_device!`.
-7. **Tests.** Test the start values, the eigenvalues and a transient against a transfer function, a closed formula or an independent solution of the equations.
+6. **A new type of injector** also needs `DynamicWrapper`, `get_inner_vars_count`, `device_mass_matrix_entries!`, `device!` and `initialize_dynamic_device!`. Add `_get_frequency_state` or `_is_infinite_source` where the default is wrong. The sparse Jacobian needs no method.
+7. **Tests.** Add the model to `FRAME_CASES` in `test/test_equations.jl`, which compares the frames and tests the Jacobian. Test the start values, the eigenvalues and a transient against a transfer function, a closed formula or an independent solution of the equations.
 8. **Docs.** Describe the model in `docs/src/component_models/`, then run the formatter, the full suite and the docs build.
 
 ## Commands

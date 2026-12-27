@@ -365,6 +365,29 @@ With the demo parameters above, the model initializes to ``V_i \approx 1.08``,
 `IDA` run finalizes cleanly. The field voltage responds to the line trip and the terminal
 voltage dips and recovers.
 
+## A new device type and the reference frame
+
+An exciter needs nothing more.
+A new type of dynamic injector also has to work with the speed of the reference frame, `ω_sys`, that its `device!` method gets.
+The equations of the network and of the devices are in a frame that turns at this speed, so the angle of a machine changes with `ω - ω_sys`.
+Use `ω_sys` only for this change of frame, because the results cannot depend on the frame.
+A control reads a physical speed, such as that of its machine or PLL.
+Add your model to `FRAME_CASES` in `test/test_equations.jl`, which compares the results in the two frames and tests the sparse Jacobian.
+
+The sparse Jacobian needs no method for a new device.
+It has an entry for each pair of the states of the device, the voltage of its bus and `ω_sys`, which are all that its `device!` method gets.
+
+[`ReferenceBus`](@ref) and [`ConstantFrequency`](@ref) get the speed from these functions.
+Define a method for your type when the default is wrong:
+
+| Function                                                     | Returns                                                                                                                  | Default                                                    |
+|:------------------------------------------------------------ |:------------------------------------------------------------------------------------------------------------------------ |:---------------------------------------------------------- |
+| `PSID._get_frequency_state(::PSID.DynamicWrapper{MyDevice})` | The global index of the state with the speed of the device in per unit. `nothing` if the device cannot be the reference. | The state `:ω`, or else `:ω_oc`, or else `nothing`         |
+| `PSID._is_infinite_source(::PSID.DynamicWrapper{MyDevice})`  | `true` if the device holds its voltage at constant frequency. The frame of the whole system then has constant speed.     | `false`, so the voltage of the device turns with the frame |
+
+The default of `_get_frequency_state` goes by the name of the state.
+Define a method if your device has a state `:ω` or `:ω_oc` that is not its speed in per unit.
+
 ## Production checklist
 
 To turn this prototype into a real contribution:

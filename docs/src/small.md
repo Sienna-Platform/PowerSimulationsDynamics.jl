@@ -100,13 +100,19 @@ You can retrieve the Jacobian function for a simulation using the [`get_jacobian
 jacobian = get_jacobian(ResidualModel, system)
 ```
 
-optionally you can pass the number of iterations to check for sparsity as follows:
+By default, it is a sparse matrix.
+Its stored entries come from the structure of the system: each device, branch and load has a block with its states and the voltages of its buses.
+They are the same for all states, and an entry can have the value zero.
+
+With `sparse_jacobian = false`, the function uses a full matrix with the same values:
 
 ```julia
-jacobian = get_jacobian(ResidualModel, system, 0)
+jacobian = get_jacobian(ResidualModel, system; sparse_jacobian = false)
 ```
 
-if you specify 0, the jacobian function will use a full matrix.
+The methods of [`get_jacobian`](@ref) and [`small_signal_analysis`](@ref) that take a `System` hold all loads at constant power in the power flow.
+To use the load models in the power flow, build a [`Simulation`](@ref) with `use_constant_power_loads_in_pf = false` and give it to [`small_signal_analysis`](@ref).
+See [Loads in the power flow](@ref).
 
 The return of [`get_jacobian`](@ref) is known as a functor in Julia and can be used to make evaluations.
 Currently, any function can be evaluated with the following inputs:

@@ -192,6 +192,22 @@ execute!(sim, IDA(; linear_solver = :KLU))
 `gamma`, `beta1`, `beta2`, `qmin`, `qmax`, `qsteady_min`, `qsteady_max` and `qoldinit` are no longer accepted, and `calculate_errors` is now `calculate_error`.
 `save_idxs` is not accepted either: with it, the result functions of 0.16 returned other states.
 
+### Dense Jacobian
+
+A keyword of [`get_jacobian`](@ref) replaces the number of loops:
+
+**0.16**
+
+```julia
+jacobian = get_jacobian(ResidualModel, sys, 0)
+```
+
+**Now**
+
+```julia
+jacobian = get_jacobian(ResidualModel, sys; sparse_jacobian = false)
+```
+
 ## Same Call, Other Results
 
 ### Solver and Events
@@ -310,4 +326,6 @@ These corrections change the results of the model, or its start:
   - [`get_state_index`](@ref): the index of a state in the vector of all the states.
   - [`InputSignal`](@ref): a function of time on a control input.
   - [Loss of Synchronism](@ref) and [`critical_clearing_time`](@ref).
+  - [Large Systems](@ref): the option `sparse_jacobian`, and KLU for `IDA`.
+  - The second simulation of a session starts faster, because systems of all sizes share the compiled Jacobian of a model.
   - The option `power_flow` of [`Simulation`](@ref): start from your own power flow.

@@ -55,6 +55,59 @@ This check uses the saved states of the run.
 The log can give no bus, or only the return code, if you use `saveat`, `save_everystep = false` or `save_on = false`.
 To get the time and the bus, make a new `Simulation` and run it without these options.
 
+### Large Systems
+
+The keyword `sparse_jacobian` of a [`Simulation`](@ref) selects the matrix of the Jacobian.
+The matrix does not change the results, only the time:
+
+| Model                     | Default               | Dense solution | Sparse solution                          |
+|:------------------------- |:--------------------- |:-------------- |:---------------------------------------- |
+| [`MassMatrixModel`](@ref) | `false`, dense matrix | `Rodas5P()`    | `sparse_jacobian = true` and `Rodas5P()` |
+| [`ResidualModel`](@ref)   | `true`, sparse matrix | `IDA()`        | `IDA(; linear_solver = :KLU)`            |
+
+Use the defaults for a small system, where the time is short with both.
+Use the sparse solution for a system with more than about 100 states.
+With a dense matrix, the build recommends it in the log file from 100 states, and also on the screen from 500 states.
+`IDA()` makes a dense matrix of a sparse one, so `execute!` recommends KLU on the screen from 500 states:
+
+```julia
+sim = Simulation(
+    MassMatrixModel,
+    sys,
+    pwd(),
+    (0.0, 20.0),
+    perturbation;
+    sparse_jacobian = true,
+)
+execute!(sim, Rodas5P())
+```
+
+This table has the time of the solver for 20 s with one event, at the default tolerances, on one computer with one thread for the matrices:
+
+| Buses           | States | `Rodas5P`, dense | `Rodas5P`, sparse | `IDA()` | `IDA` with KLU |
+|:--------------- |:------ |:---------------- |:----------------- |:------- |:-------------- |
+| 3               | 24     | 1.9 ms           | 2.0 ms            | 2.3 ms  | 2.5 ms         |
+| 6               | 48     | 5.0 ms           | 4.0 ms            | 8.8 ms  | 8.7 ms         |
+| 12              | 96     | 15 ms            | 7.7 ms            | 30 ms   | 21 ms          |
+| 24              | 192    | 63 ms            | 16 ms             | 35 ms   | 20 ms          |
+| 48              | 384    | 0.28 s           | 31 ms             | 0.18 s  | 55 ms          |
+| 72              | 576    | 0.70 s           | 44 ms             | 0.30 s  | 60 ms          |
+| 240 (WECC case) | 2,224  | 38 s             | 0.54 s            | 5.8 s   | 0.20 s         |
+
+With 8 threads, the dense `Rodas5P` run of the WECC case takes 12 s.
+In this case, the error of the voltages and speeds was `2e-7` per unit with `Rodas5P` and `1e-5` with `IDA`.
+At equal error, the two solvers with a sparse matrix take about the same time.
+
+The sparse matrix has the entries of the perturbations that the build knows.
+It does not know a [`NetworkSwitch`](@ref) that connects two more buses, if the action of a [`StateEvent`](@ref) returns it only during the run, or if a callback of your own makes this change.
+`IDA` with KLU then stops with an error.
+Use `IDA()` or `Rodas5P()`, which accept the new entries.
+
+`IDA` with KLU keeps the pivots of an earlier matrix, to save time.
+It takes new pivots when one of them becomes zero or very small, for example when an inverter leaves its current limit.
+If the matrix itself is singular, `IDA` tries a smaller step, as with the dense solver.
+If a run stops only with KLU, use `IDA()`, or `Rodas5P()` with `sparse_jacobian = true` in a [`MassMatrixModel`](@ref).
+
 ### Limiters
 
 A state with a non-windup limit approaches the limit with a time constant of 0.3 ms, because solvers can stall at a rate that jumps to zero.
