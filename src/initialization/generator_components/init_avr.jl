@@ -652,6 +652,11 @@ function initialize_avr!(
     Vr1 = max(((I_lr * K_ci) - Ifd0) * K_lr, Vr_min)
     delete!(PSY.get_ext(avr), _get_start_key("I_lr"))
     if Vr1 < Vr - BOUNDS_TOLERANCE
+        if (10.0 * K_ci - 1.0) * Ifd0 * K_lr < Vr - BOUNDS_TOLERANCE
+            error(
+                "The field current limiter of the ST6B in $(PSY.get_name(dynamic_device)) is active at the operating point, also with I_lr at ten times the field current. Its gains K_ci = $K_ci and K_lr = $K_lr are too small for Vr = $Vr. Correct them.",
+            )
+        end
         _replace_parameter!(dynamic_device, avr, "I_lr", I_lr, 10.0 * Ifd0)
         @warn "The field current limiter of the ST6B in $(PSY.get_name(dynamic_device)) is active at the operating point: I_lr = $I_lr allows Vr = $Vr1, and the field needs Vr = $Vr. This simulation uses I_lr = $(10.0 * Ifd0), ten times the field current, so the unit has no useful limiter. Increase I_lr or change the operating point."
     end

@@ -2892,6 +2892,31 @@ end
     @test get_state(:q_LL) ≈ q_cmd * (1 - T_ft / T_fv) atol = 1e-6
 end
 
+@testset "Current limit at the start of a renewable plant with a reactive injection, V_ref0 = $V_ref0" for V_ref0 in
+                                                                                                           (
+    0.9,
+    1.1,
+)
+    name = "generator-102-1"
+    sys = build_plant_case(converter_regca(), filt_current(); V_ref0, Q_Flag = 0)
+    results = read_results(run_equation_case(sys))
+    get_start(get_series, id) = first(get_series(results, id)[2])
+    V = get_start(get_voltage_magnitude_series, 102)
+    Ip = get_start(get_activepower_series, name) / V
+    command = get_start(get_state_series, (name, :I_icv))
+    # The dead band of the current control is 0.01 pu and its gain is 1.
+    current = command + V_ref0 - V - copysign(0.01, V_ref0 - V)
+    # The limit is between the command and the current that the converter needs.
+    inner = PSY.get_inner_control(get_component(DynamicInverter, sys, name))
+    PSY.set_PQ_Flag!(inner, true)
+    PSY.set_I_max!(inner, hypot(Ip, (command + current) / 2))
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
+    is_valid = abs(current) < abs(command)
+    @test sim.status == (is_valid ? PSID.BUILT : PSID.BUILD_FAILED)
+    log = read(joinpath(sim.simulation_folder, PSID.SIMULATION_LOG_FILENAME), String)
+    @test contains(log, "reactive current Iq") != is_valid
+end
+
 # Changes the base power of a static device and not of its model. The power in MW stays.
 function change_base_power!(sys, name, base_power)
     device = get_component(StaticInjection, sys, name)

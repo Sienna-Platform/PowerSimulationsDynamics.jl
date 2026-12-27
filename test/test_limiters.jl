@@ -494,6 +494,18 @@ end
     @test any(<(1e-6), abs.(Vf ./ Vm - ceiling)) == (I_lr == 2.5)
 end
 
+@testset "Test that the start of ST6B refuses a limiter that no useful I_lr removes" begin
+    sys = limited_start_case("ST6B/ThreeBus_ST6B.dyr") do unit
+        avr = PSY.get_excitation_system_dynamics(unit)
+        PSY.set_I_lr!(avr, 2.15)
+        PSY.set_K_ci!(avr, 0.05)
+    end
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 5.0))
+    @test sim.status == PSID.BUILD_FAILED
+    log = read(joinpath(sim.simulation_folder, PSID.SIMULATION_LOG_FILENAME), String)
+    @test contains(log, "K_ci = 0.05")
+end
+
 @testset "Test that a start from given states uses the I_lr of the first start" begin
     avr = PSY.get_excitation_system_dynamics
     sys = limited_start_case(g -> PSY.set_I_lr!(avr(g), 2.15), "ST6B/ThreeBus_ST6B.dyr")

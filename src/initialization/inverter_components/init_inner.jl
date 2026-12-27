@@ -270,7 +270,8 @@ function initialize_inner!(
         current_limit_logic(inner_control, Val(PQ_Flag), V_t, Ip_oc, Iq_cmd)
 
     check_start_limits(dynamic_device, "active current Ip", Ip_oc, (Ip_min, Ip_max))
-    check_start_limits(dynamic_device, "reactive current Iq", Iq_oc, (Iq_min, Iq_max))
+    # The limit acts on the sum of the command and the reactive injection
+    check_start_limits(dynamic_device, "reactive current Iq", Iq_cmd, (Iq_min, Iq_max))
 
     if Q_Flag == 0
         local_ix = get_local_state_ix(dynamic_device, PSY.RECurrentControlB)
