@@ -5,6 +5,7 @@ is_valid(::PSY.SimplifiedSingleCageInductionMachine) = nothing
 is_valid(::PSY.PeriodicVariableSource) = nothing
 is_valid(::PSY.SingleCageInductionMachine) = nothing
 is_valid(::PSY.ActiveConstantPowerLoad) = nothing
+is_valid(::PSY.DynamicExponentialLoad) = nothing
 is_valid(::PSY.CSVGN1) = nothing
 
 # Error for the data of a machine that its model does not support

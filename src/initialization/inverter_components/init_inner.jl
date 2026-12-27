@@ -1,3 +1,23 @@
+_check_limiter(::Union{Nothing, PSY.CurrentLimitation}, dynamic_device, I) = nothing
+# The integrators run slower in the band of this limiter, so a start must be below it. Without a
+# state for the capacitor voltage, the reference and the output are an algebraic loop, and its gain
+# in the band is about 1000.
+function _check_limiter(limiter::PSY.PriorityOutputCurrentLimiter, dynamic_device, I)
+    filter = PSY.get_filter(dynamic_device)
+    is_algebraic = iszero(get(PSY.get_ext(filter), "is_filter_differential", true))::Bool
+    (is_algebraic || iszero(PSY.get_cf(filter))) && throw(
+        IS.ConflictingInputsError(
+            "The PriorityOutputCurrentLimiter of $(PSY.get_name(dynamic_device)) needs a filter with the capacitor voltage as a state. Use a `cf` above zero, and remove `is_filter_differential` from the `ext` of the filter or set it to 1.0.",
+        ),
+    )
+    I_max = PSY.get_I_max(limiter)
+    I_start = (1 - PRIORITY_LIMITER_BAND) * I_max
+    I < I_start && return
+    error(
+        "The operating point of $(PSY.get_name(dynamic_device)) is outside a limit: the current reference at the PriorityOutputCurrentLimiter = $I must be below $I_start, which is $(1 - PRIORITY_LIMITER_BAND) of I_max = $I_max. Change the operating point or the limit.",
+    )
+end
+
 _set_voltage_state!(outer_states, ::OuterControl, V) = nothing
 _set_voltage_state!(
     outer_states,
@@ -30,6 +50,10 @@ function initialize_inner!(
     Ii_cnv = device_states[external_ix[4]]
     Vr_filter = device_states[external_ix[5]]
     Vi_filter = device_states[external_ix[6]]
+
+    # At the start, the current reference is the current of the converter.
+    limiter = PSY.get_current_limitation(dynamic_device)
+    _check_limiter(limiter, dynamic_device, hypot(Ir_cnv, Ii_cnv))
 
     #Obtain inner variables for component
     ω_oc = get_ω_ref(dynamic_device)

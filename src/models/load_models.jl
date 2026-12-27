@@ -1,7 +1,3 @@
-# Voltage below which the admittance of an exponential load is constant, so that the derivative of
-# its current is finite at zero voltage
-const MIN_STATIC_LOAD_VOLTAGE = 1e-6
-
 # Inverse of the voltage magnitude for the load terms `P` and `Q`, or zero if both are zero.
 function _inverse_voltage(V_mag::ACCEPTED_REAL_TYPES, P::Float64, Q::Float64)
     if iszero(P) && iszero(Q)

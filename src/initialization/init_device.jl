@@ -373,6 +373,26 @@ function initialize_dynamic_device!(
 end
 
 function initialize_dynamic_device!(
+    dynamic_wrapper::DynamicWrapper{PSY.DynamicExponentialLoad},
+    device::PSY.StaticInjection,
+    op::OperatingPoint,
+    ::AbstractVector,
+)
+    references = _get_load_references(device, op)
+    set_P_ref(dynamic_wrapper, references.P_ref)
+    set_Q_ref(dynamic_wrapper, references.Q_ref)
+    set_V_ref(dynamic_wrapper, references.V_ref)
+    return ones(PSY.get_n_states(dynamic_wrapper))
+end
+
+# Power on the base of the model, and voltage, at the operating point
+function _get_load_references(device::PSY.StaticInjection, op::OperatingPoint)
+    P_ref, Q_ref = get_model_power(op, device)
+    V_ref, _ = get_voltage(op, PSY.get_bus(device))
+    return (; P_ref, Q_ref, V_ref)
+end
+
+function initialize_dynamic_device!(
     dynamic_wrapper::DynamicWrapper{PSY.ActiveConstantPowerLoad},
     device::PSY.StaticInjection,
     op::OperatingPoint,

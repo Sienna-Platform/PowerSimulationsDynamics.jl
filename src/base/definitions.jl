@@ -156,6 +156,8 @@ const LARGE_SYSTEM_SIZE = 500
 const BOUNDS_TOLERANCE = 1e-6
 # Largest difference between `frequency_ref` and the frequency of the system without a warning
 const FREQUENCY_REF_TOLERANCE = 0.05
+# Band below the limit of a PriorityOutputCurrentLimiter, as a share of `I_max`
+const PRIORITY_LIMITER_BAND = 1e-3
 
 const SIMULATION_LOG_FILENAME = "power-simulations-dynamics.log"
 

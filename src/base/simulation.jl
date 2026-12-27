@@ -131,7 +131,7 @@ Builds the simulation object and conducts the indexing process.
 - `simulation_folder::String` : Folder directory
 - `tspan::NTuple{2, Float64}` : Time span for simulation
 - `perturbations::Vector{<:Perturbation}` : Vector of Perturbations for the Simulation. Default: No Perturbations
-- `initialize_simulation::Bool` : Default `true`. Runs the initialization routine. If false, the simulation starts from `initial_conditions` and does not calculate the set points of the devices: `P_ref` and `V_ref` are the values in the components of the system, and `Q_ref` comes from the operating point. A `CSVGN1` gets its `V_ref` from the operating point, and so does an `AggregateDistributedGenerationA` if its `V_ref` is zero, or outside its dead band at the start.
+- `initialize_simulation::Bool` : Default `true`. Runs the initialization routine. If false, the simulation starts from `initial_conditions` and does not calculate the set points of the devices: `P_ref` and `V_ref` are the values in the components of the system, and `Q_ref` comes from the operating point. A `CSVGN1` gets its `V_ref` from the operating point, and so does an `AggregateDistributedGenerationA` if its `V_ref` is zero, or outside its dead band at the start. A `DynamicExponentialLoad` gets all its references from the operating point.
 - `initial_conditions::Vector{Float64}` : Allows the user to pass a vector with the initial condition values desired in the simulation. If initialize_simulation = true, these values are used as a first guess and overwritten.
 - `power_flow` : Default `nothing`. Gives the operating point to initialize from. There are three options available:
     - `nothing` solves an AC power flow of the system, with KLU as the linear solver.
@@ -208,7 +208,7 @@ Builds the simulation object and conducts the indexing process. The original sys
 - `simulation_folder::String` : Folder directory
 - `tspan::NTuple{2, Float64}` : Time span for simulation
 - `perturbations::Vector{<:Perturbation}` : Vector of Perturbations for the Simulation. Default: No Perturbations
-- `initialize_simulation::Bool` : Default `true`. Runs the initialization routine. If false, the simulation starts from `initial_conditions` and does not calculate the set points of the devices: `P_ref` and `V_ref` are the values in the components of the system, and `Q_ref` comes from the operating point. A `CSVGN1` gets its `V_ref` from the operating point, and so does an `AggregateDistributedGenerationA` if its `V_ref` is zero, or outside its dead band at the start.
+- `initialize_simulation::Bool` : Default `true`. Runs the initialization routine. If false, the simulation starts from `initial_conditions` and does not calculate the set points of the devices: `P_ref` and `V_ref` are the values in the components of the system, and `Q_ref` comes from the operating point. A `CSVGN1` gets its `V_ref` from the operating point, and so does an `AggregateDistributedGenerationA` if its `V_ref` is zero, or outside its dead band at the start. A `DynamicExponentialLoad` gets all its references from the operating point.
 - `initial_conditions::Vector{Float64}` : Allows the user to pass a vector with the initial condition values desired in the simulation. If initialize_simulation = true, these values are used as a first guess and overwritten.
 - `power_flow` : Default `nothing`. Gives the operating point to initialize from. There are three options available:
     - `nothing` solves an AC power flow of the system, with KLU as the linear solver.

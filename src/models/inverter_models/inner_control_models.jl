@@ -274,9 +274,6 @@ function mdl_inner_ode!(
     #Voltage Control PI Blocks
     Id_pi, dξd_dt = pi_block(Vd_filter_ref - V_dq_filter[d], ξ_d, kpv, kiv)
     Iq_pi, dξq_dt = pi_block(Vq_filter_ref - V_dq_filter[q], ξ_q, kpv, kiv)
-    #PI Integrator (internal state)
-    output_ode[local_ix[1]] = dξd_dt
-    output_ode[local_ix[2]] = dξq_dt
 
     #Compensate output Control Signal - Links to SRF Current Controller
     Id_cnv_ref = Id_pi - cf * ω_oc * V_dq_filter[q] + kffi * I_dq_filter[d]
@@ -285,6 +282,11 @@ function mdl_inner_ode!(
     #Get limiter and apply output current limiting
     limiter = PSY.get_current_limitation(dynamic_device)
     Id_cnv_ref2, Iq_cnv_ref2 = limit_output_current(limiter, Id_cnv_ref, Iq_cnv_ref)
+
+    #PI Integrator (internal state)
+    integrator_share = 1 - _limited_share(limiter, Id_cnv_ref, Iq_cnv_ref)
+    output_ode[local_ix[1]] = integrator_share * dξd_dt
+    output_ode[local_ix[2]] = integrator_share * dξq_dt
 
     ## SRF Current Control ##
     #Current Control PI Blocks

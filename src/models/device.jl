@@ -1099,6 +1099,86 @@ end
 
 function device_mass_matrix_entries!(
     mass_matrix::AbstractArray,
+    dynamic_device::DynamicWrapper{PSY.DynamicExponentialLoad},
+)
+    global_index = get_global_index(dynamic_device)
+    load = get_device(dynamic_device)
+    mass_matrix[global_index[:x_p], global_index[:x_p]] = PSY.get_T_p(load)
+    mass_matrix[global_index[:x_q], global_index[:x_q]] = PSY.get_T_q(load)
+    return
+end
+
+# Voltages, in per unit of the start, below which a characteristic goes to zero with the square of
+# the voltage. The transient value is a choice of this package. The static one only keeps the
+# derivative finite at zero voltage.
+const MIN_TRANSIENT_LOAD_VOLTAGE = 0.7
+const MIN_STATIC_LOAD_VOLTAGE = 1e-6
+
+"""
+Characteristic `v^exponent` of a load divided by `v^2`, from `v^2`: an admittance.
+It is constant below `v_min`, so the current and its derivative are finite at zero voltage.
+"""
+_exponential_admittance(v2, exponent, v_min) = max(v2, v_min^2)^((exponent - 2) / 2)
+
+"""
+Current that a `DynamicExponentialLoad` takes from its bus, in per unit of its base power, with the
+recovery factors `x_p` and `x_q`.
+"""
+function _exponential_load_current(load, P0, Q0, V0, x_p, x_q, voltage_r, voltage_i)
+    v2 = (voltage_r^2 + voltage_i^2) / V0^2
+    transient(exponent) = _exponential_admittance(v2, exponent, MIN_TRANSIENT_LOAD_VOLTAGE)
+    G = P0 * x_p * transient(PSY.get_alpha(load)) / V0^2
+    B = Q0 * x_q * transient(PSY.get_beta(load)) / V0^2
+    return G * voltage_r + B * voltage_i, G * voltage_i - B * voltage_r
+end
+
+"""
+Model of 2-state DynamicExponentialLoad in Julia. The power follows the transient exponents after a
+change of the voltage, and recovers to the static ones. Equations (3) to (5), (8) and (9) of
+[arXiv 2108.02409](https://arxiv.org/pdf/2108.02409), which gives the model of W. Xu and Y. Mansour,
+"Voltage stability analysis using generic dynamic load models", with an exponential transient
+characteristic.
+"""
+function device!(
+    device_states::AbstractArray{T},
+    output_ode::AbstractArray{T},
+    voltage_r::T,
+    voltage_i::T,
+    current_r::AbstractArray{T},
+    current_i::AbstractArray{T},
+    ::AbstractArray{T},
+    ::AbstractArray{T},
+    dynamic_wrapper::DynamicWrapper{PSY.DynamicExponentialLoad},
+    h,
+    t,
+) where {T <: ACCEPTED_REAL_TYPES}
+    if get_connection_status(dynamic_wrapper) < 1.0
+        output_ode .= .-device_states
+        return
+    end
+    x_p, x_q = device_states[1], device_states[2]
+    load = get_device(dynamic_wrapper)
+    V0 = get_V_ref(dynamic_wrapper)
+
+    v2 = (voltage_r^2 + voltage_i^2) / V0^2
+    static(exponent) =
+        v2 * _exponential_admittance(v2, exponent, MIN_STATIC_LOAD_VOLTAGE)
+    transient(exponent) =
+        v2 * _exponential_admittance(v2, exponent, MIN_TRANSIENT_LOAD_VOLTAGE)
+    output_ode[1] = static(PSY.get_a(load)) - x_p * transient(PSY.get_alpha(load))
+    output_ode[2] = static(PSY.get_b(load)) - x_q * transient(PSY.get_beta(load))
+
+    P0, Q0 = get_P_ref(dynamic_wrapper), get_Q_ref(dynamic_wrapper)
+    I_r, I_i =
+        _exponential_load_current(load, P0, Q0, V0, x_p, x_q, voltage_r, voltage_i)
+    ratio = PSY.get_base_power(load) / get_system_base_power(dynamic_wrapper)
+    current_r[1] -= ratio * I_r
+    current_i[1] -= ratio * I_i
+    return
+end
+
+function device_mass_matrix_entries!(
+    mass_matrix::AbstractArray,
     dynamic_device::DynamicWrapper{PSY.AggregateDistributedGenerationA},
 )
     global_index = get_global_index(dynamic_device)

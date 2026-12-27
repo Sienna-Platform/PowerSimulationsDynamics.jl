@@ -122,6 +122,43 @@ function compute_output_current(
 end
 
 """
+Function to obtain the output current time series of a DynamicExponentialLoad.
+
+"""
+function compute_output_current(
+    res::SimulationResults,
+    dynamic_device::PSY.DynamicExponentialLoad,
+    V_R::Vector{Float64},
+    V_I::Vector{Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    name = PSY.get_name(dynamic_device)
+    system = get_system(res)
+    ts, x_p = post_proc_state_series(res, (name, :x_p), dt, unique_timestamps)
+    _, x_q = post_proc_state_series(res, (name, :x_q), dt, unique_timestamps)
+    device = PSY.get_component(PSY.StaticInjection, system, name)
+    start = _get_load_references(device, get_operating_point(res))
+    P0, Q0, V0 = (
+        _reference_series(res, name, signal, start[signal], ts) for
+        signal in (:P_ref, :Q_ref, :V_ref)
+    )
+    currents =
+        _exponential_load_current.(
+            Ref(dynamic_device),
+            P0,
+            Q0,
+            V0,
+            x_p,
+            x_q,
+            V_R,
+            V_I,
+        )
+    ratio = PSY.get_base_power(dynamic_device) / PSY.get_base_power(system)
+    return ts, -ratio .* first.(currents), -ratio .* last.(currents)
+end
+
+"""
 Function to obtain the output current time series of a CSVGN1.
 
 """

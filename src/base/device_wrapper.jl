@@ -6,6 +6,7 @@ get_inner_vars_count(::PSY.SimplifiedSingleCageInductionMachine) = 0
 get_inner_vars_count(::PSY.CSVGN1) = 0
 get_inner_vars_count(::PSY.AggregateDistributedGenerationA) = 0
 get_inner_vars_count(::PSY.ActiveConstantPowerLoad) = 0
+get_inner_vars_count(::PSY.DynamicExponentialLoad) = 0
 
 index(::Type{<:PSY.TurbineGovernorDynamics}) = 1
 index(::Type{<:PSY.PowerSystemStabilizerDynamics}) = 2
@@ -243,7 +244,7 @@ function DynamicWrapper(
         Base.Ref(1.0),
         Base.Ref(_start_V_ref(dynamic_device, device, op, sys_base_power)),
         Base.Ref(ω_ref),
-        Base.Ref(PSY.get_P_ref(dynamic_device)),
+        Base.Ref(_start_P_ref(dynamic_device, device, op)),
         Base.Ref(_start_Q_ref(dynamic_device, device, op, ω_ref)),
         inner_var_range,
         ix_range,
@@ -467,6 +468,7 @@ _frequency_ref_pu(
     ::Union{
         PSY.CSVGN1,
         PSY.PeriodicVariableSource,
+        PSY.DynamicExponentialLoad,
         PSY.SingleCageInductionMachine,
         PSY.SimplifiedSingleCageInductionMachine,
     },
@@ -496,6 +498,14 @@ function _start_V_ref(dera::PSY.AggregateDistributedGenerationA, device, op, Sba
     in_dead_band = dbd1 <= (V_ref - V_abs) * PSY.get_K_qv(dera) <= dbd2
     return !iszero(V_ref) && in_dead_band ? V_ref : V_abs
 end
+
+_start_V_ref(::PSY.DynamicExponentialLoad, device, op, Sbase) =
+    _get_load_references(device, op).V_ref
+
+_start_P_ref(dynamic_device::PSY.DynamicInjection, device, op) =
+    PSY.get_P_ref(dynamic_device)
+_start_P_ref(::PSY.DynamicExponentialLoad, device, op) =
+    _get_load_references(device, op).P_ref
 
 # Reactive power reference at the start. With a filter, the control measures at its capacitor.
 _start_Q_ref(dynamic_device::PSY.DynamicInjection, device, op, ω_ref) =
@@ -542,6 +552,9 @@ function _converter_phasors(
     Z_source = complex(PSY.get_R_source(converter), PSY.get_X_source(converter))
     return V, I + V_cnv / Z_source
 end
+
+_start_Q_ref(::PSY.DynamicExponentialLoad, device, op, ω_ref) =
+    _get_load_references(device, op).Q_ref
 
 # The reference of this load is the current of its converter on the q axis of the PLL.
 function _start_Q_ref(load::PSY.ActiveConstantPowerLoad, device, op, ω_ref)
