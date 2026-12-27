@@ -136,6 +136,8 @@ get_vars_ix() = Dict{Int, Int}(GLOBAL_VAR_SYS_FREQ_INDEX => -1)
 const RELAXED_NLSOLVE_F_TOLERANCE = :1e-6
 const STRICT_NLSOLVE_F_TOLERANCE = :1e-9
 const NLSOLVE_X_TOLERANCE = :1e-9
+# The Ybus has single precision, so above this condition number about one digit is left
+const MAXIMAL_ALGEBRAIC_CONDITION = 1e6
 const MINIMAL_ACCEPTABLE_NLSOLVE_F_TOLERANCE = :1e-4
 # Largest algebraic residual of given states without a warning. The states of a run at the default
 # tolerances have about 1e-5, but some have 5e-3 in a network with very short lines. The states of

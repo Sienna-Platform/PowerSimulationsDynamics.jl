@@ -6,7 +6,7 @@
         signal::Symbol
     end
 
-A control signal of a dynamic device, used as an input by [`InputSignal`](@ref).
+A control signal of a dynamic device, used as an input by [`InputSignal`](@ref) and [`linearize`](@ref).
 For a vector `v` of tuples `(device, signal)`, `ControlInput.(v)` gives the vector of inputs.
 
 # Arguments:
@@ -33,7 +33,7 @@ ControlInput(input::Tuple{AbstractString, Symbol}) = ControlInput(input...)
         signal::Symbol
     end
 
-A quantity of the system, for the condition of a [`StateEvent`](@ref).
+An output of the linear model of [`linearize`](@ref), or the condition of a [`StateEvent`](@ref).
 For a vector `v` of tuples `(component, signal)`, `ControlOutput.(v)` gives the vector of outputs.
 
 # Arguments:
@@ -41,8 +41,8 @@ For a vector `v` of tuples `(component, signal)`, `ControlOutput.(v)` gives the 
 - `component::String` : Name of a dynamic device, a branch or a bus
 - `signal::Symbol` : Signal of the component. All are in per unit, except the angles, in rad.
     - Any state of a dynamic device or dynamic branch, in the units of its model.
-    - `:Vm`, `:θ`: Voltage magnitude and angle of a bus. The angle is in the network frame, which turns at the frequency of the system.
-    - `:Im`: Current magnitude in the series element of a static or dynamic branch, on the system base power. With a tap ratio, it is the current at the `to` bus.
+    - `:Vm`, `:θ`: Voltage magnitude and angle of a bus. The angle is in the network frame, which turns at the frequency of the system. [`linearize`](@ref) gives `NaN` for a bus without voltage, because they have no slope at zero.
+    - `:Im`: Current magnitude in the series element of a static or dynamic branch, on the system base power. With a tap ratio, it is the current at the `to` bus. [`linearize`](@ref) gives zeros for a tripped branch, and `NaN` for another branch without current, because the magnitude has no slope at zero.
     - `:P`, `:Q`: Power that a dynamic device injects, on the system base power.
     - `:Vf`, `:τm`: Field voltage and mechanical torque that the machine and the shaft of a generator receive, with the inputs `:Vf` and `:τm` included.
     - `:ω`: Speed of a generator, or frequency of the outer control of an inverter.
@@ -99,8 +99,12 @@ function _evaluate_device(
     return (ode = ode, current = [current_r[1], current_i[1]], inner_vars = inner_vars)
 end
 
-# Steps in per unit. The large ones leave a dead band or the saturated region of a limiter
-const INPUT_PROBE_STEPS = (1e-4, -1e-4, 1e-2, -1e-2, 1.0, -1.0, 1e2, -1e2)
+# Step of the central differences of `linearize`, in per unit
+const INPUT_DIFFERENCE_STEP = 1e-4
+
+# The large steps leave a dead band or the saturated region of a limiter
+const INPUT_PROBE_STEPS =
+    (INPUT_DIFFERENCE_STEP, -INPUT_DIFFERENCE_STEP, 1e-2, -1e-2, 1.0, -1.0, 1e2, -1e2)
 
 """
 First of `steps` in a signal that changes the equations of the device, or `nothing`
@@ -127,7 +131,7 @@ function _check_not_tripped(wrapper::DynamicWrapper)
     get_connection_status(wrapper) < 1.0 || return
     throw(
         IS.ConflictingInputsError(
-            "$(PSY.get_name(wrapper)) tripped during the run, so it has no inputs and outputs.",
+            "$(PSY.get_name(wrapper)) tripped during the run, so it has no inputs and outputs. Remove it from the `inputs` and `outputs`.",
         ),
     )
 end

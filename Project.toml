@@ -22,9 +22,11 @@ SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
 
 [weakdeps]
+ControlSystemsBase = "aaaaaaaa-a6ca-5380-bf3e-84a91bcd477e"
 Sundials = "c3572dad-4567-51f8-b174-8c6c989267f4"
 
 [extensions]
+PowerSimulationsDynamicsControlSystemsBaseExt = "ControlSystemsBase"
 PowerSimulationsDynamicsSundialsExt = "Sundials"
 
 [sources]
@@ -34,6 +36,7 @@ PowerNetworkMatrices = {url = "https://github.com/Sienna-Platform/PowerNetworkMa
 PowerSystems = {url = "https://github.com/Sienna-Platform/PowerSystems.jl.git", rev = "psy6"}
 
 [compat]
+ControlSystemsBase = "1"
 DataFrames = "1"
 ForwardDiff = "1"
 DataStructures = "~0.19"

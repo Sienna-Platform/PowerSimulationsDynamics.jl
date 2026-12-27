@@ -13,7 +13,7 @@ struct JacobianFunctionWrapper{
     mass_matrix::LinearAlgebra.Diagonal{Float64}
 end
 
-# Without a time, this is the Jacobian at rest, for the steady state and the eigenvalues
+# Without a time, this is the Jacobian at rest, for the steady state and the linear model
 # This version of the function is type unstable should only be used for non-critial ops
 function (J::JacobianFunctionWrapper{NoDelays})(x::AbstractVector{Float64})
     J.x .= x

@@ -14,6 +14,7 @@ export SimulationResults
 export execute!
 export critical_clearing_time
 export read_results
+export get_final_operating_point
 
 # Frequency reference options
 export ReferenceBus
@@ -40,12 +41,17 @@ export get_jacobian
 export small_signal_analysis
 export summary_participation_factors
 export summary_eigenvalues
+export summary_mode_shape
+export linearize
+export LinearModel
 export ControlOutput
+export frequency_response
 export get_state_series
 export get_state_index
 export get_voltage_magnitude_series
 export get_voltage_angle_series
 export show_states_initial_value
+export show_states_final_value
 export read_initial_conditions
 export get_real_current_series
 export get_imaginary_current_series
@@ -138,6 +144,7 @@ include("base/switched_blocks.jl")
 include("base/synchronism.jl")
 include("base/simulation_initialization.jl")
 include("base/small_signal.jl")
+include("base/linear_model.jl")
 include("base/model_validation.jl")
 
 #Common Models

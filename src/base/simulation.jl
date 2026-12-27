@@ -26,6 +26,8 @@ mutable struct Simulation{T <: SimulationModel}
     dynamic_branches::Vector{PSY.Line}
     sparse_jacobian::Bool
     event_queue::EventQueue
+    # At the end of the last finished run
+    final_states::Vector{Float64}
 end
 
 get_system(sim::Simulation) = sim.sys
@@ -77,6 +79,7 @@ function Simulation(
         dynamic_branches,
         sparse_jacobian,
         EventQueue(),
+        Float64[],
     )
 end
 
@@ -839,6 +842,7 @@ function _execute!(sim::Simulation, solver; kwargs...)
         sim.status = SIMULATION_FAILED
     elseif SciMLBase.successful_retcode(integrator.sol)
         sim.status = SIMULATION_FINALIZED
+        sim.final_states = copy(integrator.u)
         if !isnothing(loss[])
             a, b = loss[].units
             @info "The run stopped at $(loss[].time) s, because $a and $b lost synchronism."
@@ -925,6 +929,29 @@ Return the [`SimulationResults`](@ref) stored in `sim` after [`execute!`](@ref) 
 """
 function read_results(sim::Simulation)
     return sim.results
+end
+
+"""
+    get_final_operating_point(sim::Simulation)
+
+Return the values of all the variables at the end of the run, as a new vector in the order of the solution. Use it as the `operating_point` of [`small_signal_analysis`](@ref) or [`linearize`](@ref). [`show_states_final_value`](@ref) prints them. A simulation without a finished run gives an error.
+
+# Arguments
+
+- **`sim`**: [`Simulation`](@ref) after [`execute!`](@ref)
+"""
+function get_final_operating_point(sim::Simulation)
+    sim.status == SIMULATION_FINALIZED && return copy(sim.final_states)
+    advice = if sim.status == BUILT
+        "Run it with `execute!` first."
+    else
+        "`execute!` cannot run it, so correct the inputs and make a new `Simulation`."
+    end
+    throw(
+        IS.ConflictingInputsError(
+            "The simulation has no finished run, because its status is $(sim.status). $advice",
+        ),
+    )
 end
 
 function get_dynamic_wrapper(sim::Simulation, name::AbstractString)

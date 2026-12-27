@@ -81,3 +81,15 @@ Function to print initial states.
 """
 show_states_initial_value(sim::Simulation) =
     _show_states(sim, get_initial_conditions(sim))
+
+"""
+    show_states_final_value(sim::Simulation)
+
+Function to print the bus voltages and the states at the end of the run, from [`get_final_operating_point`](@ref). The states of a unit that tripped are zero. A simulation without a finished run gives an error.
+
+# Arguments
+
+- `sim::Simulation` : Simulation object after [`execute!`](@ref)
+"""
+show_states_final_value(sim::Simulation) =
+    _show_states(sim, get_final_operating_point(sim))
