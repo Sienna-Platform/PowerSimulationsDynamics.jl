@@ -103,6 +103,17 @@ function _set_zero_after_trip!(
     return values
 end
 
+# The `dt` of a result getter: nothing, a time step, or the times, for example a range.
+_sample_times(::Nothing) = nothing
+_sample_times(dt::Real) = Float64(dt)
+_sample_times(dt::AbstractVector{<:Real}) = convert(Vector{Float64}, dt)
+
+function _get_bus_index(res::SimulationResults, bus_number::Int)
+    return get(get_bus_lookup(res), bus_number) do
+        error("Bus $bus_number is not in the network of the simulation.")
+    end
+end
+
 """
 Internal function to obtain as a Vector of Float64 of a specific state. It receives the solution and the
 global index for a state.
@@ -119,15 +130,42 @@ function _post_proc_state_series(solution, ix::Int, dt::Nothing, unique_timestam
     return ts, state
 end
 
+# Rounding error that a requested time can have at the ends of the results.
+_time_tolerance(t_start::Float64, t_end::Float64) = 1e-9 * (t_end - t_start)
+
 function _post_proc_state_series(solution, ix::Int, dt::Float64, ::Bool)
-    ts = collect(range(0; stop = solution.t[end], step = dt))
+    t_start, t_end = first(solution.t), last(solution.t)
+    ts = collect(range(t_start; stop = t_end, step = dt))
+    # The rounding of the last step can put it just after the end.
+    if last(ts) + dt - t_end <= _time_tolerance(t_start, t_end)
+        push!(ts, t_end)
+    end
     state = solution(ts; idxs = ix)
     return ts, state.u
 end
 
 function _post_proc_state_series(solution, ix::Int, dt::Vector{Float64}, ::Bool)
-    state = solution(dt; idxs = ix)
-    return dt, state.u
+    t_start, t_end = first(solution.t), last(solution.t)
+    tolerance = _time_tolerance(t_start, t_end)
+    outside = findfirst(t -> !(t_start - tolerance <= t <= t_end + tolerance), dt)
+    if !isnothing(outside)
+        throw(
+            IS.ConflictingInputsError(
+                "The time $(dt[outside]) s in `dt` is not in the simulation results, which go from $t_start to $t_end s.",
+            ),
+        )
+    end
+    # The getters find the times of the events in the series.
+    if !issorted(dt; lt = <=)
+        throw(
+            IS.ConflictingInputsError(
+                "The times in `dt` must increase. A getter with `unique_timestamps = false` returns the time of an event twice, so use the times of one with `unique_timestamps = true`.",
+            ),
+        )
+    end
+    ts = clamp.(dt, t_start, t_end)
+    state = solution(ts; idxs = ix)
+    return ts, state.u
 end
 
 """
@@ -158,6 +196,19 @@ function post_proc_state_series(
     return _post_proc_state_series(get_solution(res), ix, dt, unique_timestamps)
 end
 
+function _get_injector(res::SimulationResults, name::String)
+    device = PSY.get_component(PSY.StaticInjection, get_system(res), name)
+    isnothing(device) && error("Device $(name) not found in the system")
+    return device
+end
+
+# Dynamic model of a device, for the outputs that only the dynamic models have
+function _get_dynamic_model(res::SimulationResults, name::String)
+    model = PSY.get_dynamic_injector(_get_injector(res, name))
+    isnothing(model) && error("Dynamic model of $(name) not found in the system")
+    return model
+end
+
 """
 Function to obtain voltage and output currents for a dynamic device. It receives the simulation, and the name
 of the Dynamic Device.
@@ -169,19 +220,18 @@ function post_proc_voltage_current_series(
     unique_timestamps::Bool,
 )::NTuple{5, Vector{Float64}}
     #Note: Type annotation since get_dynamic_injector is type unstable and solution is Union{Nothing, DAESol}
-    system = get_system(res)
     bus_lookup = get_bus_lookup(res)
     n_buses = length(bus_lookup)
     solution = res.solution
-    device = PSY.get_component(PSY.StaticInjection, system, name)
-    if isnothing(device)
-        error("Device $(name) not found in the system")
-    end
-    bus_ix = get(bus_lookup, PSY.get_number(PSY.get_bus(device)), -1)
+    device = _get_injector(res, name)
+    bus_ix = _get_bus_index(res, PSY.get_number(PSY.get_bus(device)))
     ts, V_R, V_I =
         post_proc_voltage_series(solution, bus_ix, n_buses, dt, unique_timestamps)
     dyn_device = PSY.get_dynamic_injector(device)
-    if isnothing(dyn_device)
+    if !PSY.get_available(device)
+        # The simulation leaves out an unavailable device.
+        I_R, I_I = zero(V_R), zero(V_I)
+    elseif isnothing(dyn_device)
         _, I_R, I_I = compute_output_current(res, device, V_R, V_I, dt, unique_timestamps)
     else
         _, I_R, I_I =
@@ -204,7 +254,6 @@ function post_proc_voltage_series(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
-    bus_ix < 0 && error("Bus number $(bus_number) not found.")
     ts, V_R = _post_proc_state_series(solution, bus_ix, dt, unique_timestamps)
     _, V_I = _post_proc_state_series(solution, bus_ix + n_buses, dt, unique_timestamps)
     return collect(ts), collect(V_R), collect(V_I)
@@ -282,15 +331,14 @@ function post_proc_field_current_series(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
-    system = get_system(res)
     bus_lookup = get_bus_lookup(res)
     n_buses = length(bus_lookup)
     solution = res.solution
-    device = PSY.get_component(PSY.StaticInjection, system, name)
-    bus_ix = get(bus_lookup, PSY.get_number(PSY.get_bus(device)), -1)
+    dyn_device = _get_dynamic_model(res, name)
+    device = _get_injector(res, name)
+    bus_ix = _get_bus_index(res, PSY.get_number(PSY.get_bus(device)))
     ts, V_R, V_I =
         post_proc_voltage_series(solution, bus_ix, n_buses, dt, unique_timestamps)
-    dyn_device = PSY.get_dynamic_injector(device)
     _, I_fd = compute_field_current(res, dyn_device, V_R, V_I, dt, unique_timestamps)
     return ts, _set_zero_after_trip!(I_fd, res, name, ts)
 end
@@ -306,9 +354,7 @@ function post_proc_field_voltage_series(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
-    system = get_system(res)
-    device = PSY.get_component(PSY.StaticInjection, system, name)
-    dyn_device = PSY.get_dynamic_injector(device)
+    dyn_device = _get_dynamic_model(res, name)
     ts, Vf = compute_field_voltage(res, dyn_device, dt, unique_timestamps)
     return ts, _set_zero_after_trip!(Vf, res, name, ts)
 end
@@ -324,9 +370,7 @@ function post_proc_pss_output_series(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
-    system = get_system(res)
-    device = PSY.get_component(PSY.StaticInjection, system, name)
-    dyn_device = PSY.get_dynamic_injector(device)
+    dyn_device = _get_dynamic_model(res, name)
     ts, Vs = compute_pss_output(res, dyn_device, dt, unique_timestamps)
     return ts, _set_zero_after_trip!(Vs, res, name, ts)
 end
@@ -342,9 +386,7 @@ function post_proc_mechanical_torque_series(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
-    system = get_system(res)
-    device = PSY.get_component(PSY.StaticInjection, system, name)
-    dyn_device = PSY.get_dynamic_injector(device)
+    dyn_device = _get_dynamic_model(res, name)
     ts, τm = compute_mechanical_torque(res, dyn_device, dt, unique_timestamps)
     return ts, _set_zero_after_trip!(τm, res, name, ts)
 end
@@ -386,8 +428,8 @@ function post_proc_branch_series(
     end
     bus_from_number = PSY.get_number(PSY.get_from(PSY.get_arc(branch)))
     bus_to_number = PSY.get_number(PSY.get_to(PSY.get_arc(branch)))
-    bus_from_ix = get(bus_lookup, bus_from_number, -1)
-    bus_to_ix = get(bus_lookup, bus_to_number, -1)
+    bus_from_ix = _get_bus_index(res, bus_from_number)
+    bus_to_ix = _get_bus_index(res, bus_to_number)
     ts, V_R_from, V_I_from =
         post_proc_voltage_series(solution, bus_from_ix, n_buses, dt, unique_timestamps)
     _, V_R_to, V_I_to =
@@ -441,12 +483,7 @@ function post_proc_frequency_series(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
-    system = get_system(res)
-    device = PSY.get_component(PSY.StaticInjection, system, name)
-    dyn_device = PSY.get_dynamic_injector(device)
-    if isnothing(dyn_device)
-        error("Dynamic Injection $(name) not found in the system")
-    end
+    dyn_device = _get_dynamic_model(res, name)
     ts, ω = compute_frequency(res, dyn_device, dt, unique_timestamps)
     return ts, _set_zero_after_trip!(ω, res, name, ts)
 end
@@ -473,7 +510,7 @@ function get_state_series(
     dt = nothing,
     unique_timestamps = true,
 )
-    return post_proc_state_series(res, ref, dt, unique_timestamps)
+    return post_proc_state_series(res, ref, _sample_times(dt), unique_timestamps)
 end
 
 """
@@ -496,9 +533,15 @@ function get_voltage_magnitude_series(
     unique_timestamps = true,
 )
     n_buses = get_bus_count(res)
-    bus_ix = get(get_bus_lookup(res), bus_number, 0)
+    bus_ix = _get_bus_index(res, bus_number)
     ts, V_R, V_I =
-        post_proc_voltage_series(res.solution, bus_ix, n_buses, dt, unique_timestamps)
+        post_proc_voltage_series(
+            res.solution,
+            bus_ix,
+            n_buses,
+            _sample_times(dt),
+            unique_timestamps,
+        )
     return ts, sqrt.(V_R .^ 2 .+ V_I .^ 2)
 end
 
@@ -522,9 +565,15 @@ function get_voltage_angle_series(
     unique_timestamps = true,
 )
     n_buses = get_bus_count(res)
-    bus_ix = get(get_bus_lookup(res), bus_number, 0)
+    bus_ix = _get_bus_index(res, bus_number)
     ts, V_R, V_I =
-        post_proc_voltage_series(res.solution, bus_ix, n_buses, dt, unique_timestamps)
+        post_proc_voltage_series(
+            res.solution,
+            bus_ix,
+            n_buses,
+            _sample_times(dt),
+            unique_timestamps,
+        )
     return ts, atan.(V_I, V_R)
 end
 
@@ -534,7 +583,7 @@ end
             name::String,
     )
 
-Function to obtain the real current time series of a Dynamic Injection series out of the DAE Solution.
+Function to obtain the real current time series of a Dynamic Injection series out of the DAE Solution, in per unit of the base power of the system.
 
 # Arguments
 
@@ -547,7 +596,7 @@ function get_real_current_series(
     dt = nothing,
     unique_timestamps = true,
 )
-    return post_proc_real_current_series(res, name, dt, unique_timestamps)
+    return post_proc_real_current_series(res, name, _sample_times(dt), unique_timestamps)
 end
 
 """
@@ -556,7 +605,7 @@ end
             name::String,
     )
 
-Function to obtain the imaginary current time series of a Dynamic Injection series out of the DAE Solution.
+Function to obtain the imaginary current time series of a Dynamic Injection series out of the DAE Solution, in per unit of the base power of the system.
 
 # Arguments
 
@@ -569,7 +618,12 @@ function get_imaginary_current_series(
     dt = nothing,
     unique_timestamps = true,
 )
-    return post_proc_imaginary_current_series(res, name, dt, unique_timestamps)
+    return post_proc_imaginary_current_series(
+        res,
+        name,
+        _sample_times(dt),
+        unique_timestamps,
+    )
 end
 
 """
@@ -578,7 +632,7 @@ end
             name::String,
     )
 
-Function to obtain the active power output time series of a Dynamic Injection series out of the DAE Solution.
+Function to obtain the active power output time series of a Dynamic Injection series out of the DAE Solution, in per unit of the base power of the system.
 
 # Arguments
 
@@ -591,7 +645,7 @@ function get_activepower_series(
     dt = nothing,
     unique_timestamps = true,
 )
-    return post_proc_activepower_series(res, name, dt, unique_timestamps)
+    return post_proc_activepower_series(res, name, _sample_times(dt), unique_timestamps)
 end
 
 """
@@ -600,7 +654,7 @@ end
             name::String,
     )
 
-Function to obtain the reactive power output time series of a Dynamic Injection series out of the DAE Solution.
+Function to obtain the reactive power output time series of a Dynamic Injection series out of the DAE Solution, in per unit of the base power of the system.
 
 # Arguments
 
@@ -613,7 +667,7 @@ function get_reactivepower_series(
     dt = nothing,
     unique_timestamps = true,
 )
-    return post_proc_reactivepower_series(res, name, dt, unique_timestamps)
+    return post_proc_reactivepower_series(res, name, _sample_times(dt), unique_timestamps)
 end
 
 """
@@ -635,7 +689,7 @@ function get_field_current_series(
     dt = nothing,
     unique_timestamps = true,
 )
-    return post_proc_field_current_series(res, name, dt, unique_timestamps)
+    return post_proc_field_current_series(res, name, _sample_times(dt), unique_timestamps)
 end
 
 """
@@ -657,7 +711,7 @@ function get_field_voltage_series(
     dt = nothing,
     unique_timestamps = true,
 )
-    return post_proc_field_voltage_series(res, name, dt, unique_timestamps)
+    return post_proc_field_voltage_series(res, name, _sample_times(dt), unique_timestamps)
 end
 
 """
@@ -679,7 +733,7 @@ function get_pss_output_series(
     dt = nothing,
     unique_timestamps = true,
 )
-    return post_proc_pss_output_series(res, name, dt, unique_timestamps)
+    return post_proc_pss_output_series(res, name, _sample_times(dt), unique_timestamps)
 end
 
 """
@@ -701,7 +755,12 @@ function get_mechanical_torque_series(
     dt = nothing,
     unique_timestamps = true,
 )
-    return post_proc_mechanical_torque_series(res, name, dt, unique_timestamps)
+    return post_proc_mechanical_torque_series(
+        res,
+        name,
+        _sample_times(dt),
+        unique_timestamps,
+    )
 end
 
 """
@@ -709,7 +768,12 @@ end
             res::SimulationResults,
             name::String,
     )
-Function to obtain the real current flowing through the series element of a Branch
+Function to obtain the real part of the current in the series element of a Branch, in per unit on the system base.
+The current flows from the `from` bus to the `to` bus. It does not include the shunts of the branch.
+With a tap ratio or a phase shift, it is the current at the `to` bus, because the ideal transformer is at the `from` bus.
+
+A dynamic branch uses its current states. A static branch follows its [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref). The flow does not follow a [`NetworkSwitch`](@ref).
+An unavailable branch or an open switch has no flow.
 
 # Arguments
 
@@ -722,7 +786,8 @@ function get_real_current_branch_flow(
     dt = nothing,
     unique_timestamps = true,
 )
-    ts, _, _, _, _, Ir, _ = post_proc_branch_series(res, name, dt, unique_timestamps)
+    ts, _, _, _, _, Ir, _ =
+        post_proc_branch_series(res, name, _sample_times(dt), unique_timestamps)
     return ts, Ir
 end
 
@@ -731,7 +796,12 @@ end
             res::SimulationResults,
             name::String,
     )
-Function to obtain the imaginary current flowing through the series element of a Branch
+Function to obtain the imaginary part of the current in the series element of a Branch, in per unit on the system base.
+The current flows from the `from` bus to the `to` bus. It does not include the shunts of the branch.
+With a tap ratio or a phase shift, it is the current at the `to` bus, because the ideal transformer is at the `from` bus.
+
+A dynamic branch uses its current states. A static branch follows its [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref). The flow does not follow a [`NetworkSwitch`](@ref).
+An unavailable branch or an open switch has no flow.
 
 # Arguments
 
@@ -744,90 +814,88 @@ function get_imaginary_current_branch_flow(
     dt = nothing,
     unique_timestamps = true,
 )
-    ts, _, _, _, _, _, Ii = post_proc_branch_series(res, name, dt, unique_timestamps)
+    ts, _, _, _, _, _, Ii =
+        post_proc_branch_series(res, name, _sample_times(dt), unique_timestamps)
     return ts, Ii
+end
+
+function _check_side(side::Symbol)
+    side in (:from, :to) && return
+    throw(
+        IS.ConflictingInputsError(
+            "The side of a branch must be :from or :to, and it is $(repr(side)).",
+        ),
+    )
 end
 
 """
     get_activepower_branch_flow(
             res::SimulationResults,
             name::String,
-            location::Symbol,
+            side::Symbol,
     )
-Function to obtain the active power flowing through the series element of a Branch.
-The user must specified is the power should be computed in the :from or to :bus, by
-specifying a symbol.
+Function to obtain the active power that enters the series element of a Branch at one end, in per unit on the system base.
+The power does not include the shunts of the branch.
 
-If :from is specified, the power is computed flowing outwards the :from bus.
-If :to is specified, the power is computed flowing into the :to bus.
+With `:from`, it is the power that flows out of the `from` bus into the branch.
+With `:to`, it is the power that flows out of the `to` bus into the branch, so it is negative when the `to` bus receives power.
 
-A dynamic branch uses its current states. A static branch follows its [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref).
-The flow does not follow a [`NetworkSwitch`](@ref).
+A dynamic branch uses its current states. A static branch follows its [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref). The flow does not follow a [`NetworkSwitch`](@ref).
+An unavailable branch or an open switch has no flow.
 
 # Arguments
 
 - `res::SimulationResults` : Simulation Results object that contains the solution
 - `name::String` : Name to identify the specified line
-- `location::Symbol` : :from or :to to specify a bus
+- `side::Symbol` : Side of the branch, `:from` or `:to`
 """
 function get_activepower_branch_flow(
     res::SimulationResults,
     name::String,
-    location::Symbol;
+    side::Symbol;
     dt = nothing,
     unique_timestamps = true,
 )
+    _check_side(side)
     ts, V_R_from, V_I_from, V_R_to, V_I_to, Ir, Ii =
-        post_proc_branch_series(res, name, dt, unique_timestamps)
-    if location == :from
-        return ts, V_R_from .* Ir + V_I_from .* Ii
-    elseif location == :to
-        return ts, -(V_R_to .* Ir + V_I_to .* Ii)
-    else
-        error("The location symbol $(:location) must be :from or :to to specify the bus.")
-    end
-    return
+        post_proc_branch_series(res, name, _sample_times(dt), unique_timestamps)
+    side === :from && return ts, V_R_from .* Ir + V_I_from .* Ii
+    return ts, -(V_R_to .* Ir + V_I_to .* Ii)
 end
 
 """
     get_reactivepower_branch_flow(
             res::SimulationResults,
             name::String,
-            location::Symbol,
+            side::Symbol,
     )
-Function to obtain the reactive power flowing through the series element of a Branch.
-The user must specified is the power should be computed in the :from or to :bus, by
-specifying a symbol.
+Function to obtain the reactive power that enters the series element of a Branch at one end, in per unit on the system base.
+The power does not include the shunts of the branch.
 
-If :from is specified, the power is computed flowing outwards the :from bus.
-If :to is specified, the power is computed flowing into the :to bus.
+With `:from`, it is the power that flows out of the `from` bus into the branch.
+With `:to`, it is the power that flows out of the `to` bus into the branch, so it is negative when the `to` bus receives power.
 
-A dynamic branch uses its current states. A static branch follows its [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref).
-The flow does not follow a [`NetworkSwitch`](@ref).
+A dynamic branch uses its current states. A static branch follows its [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref). The flow does not follow a [`NetworkSwitch`](@ref).
+An unavailable branch or an open switch has no flow.
 
 # Arguments
 
 - `res::SimulationResults` : Simulation Results object that contains the solution
 - `name::String` : Name to identify the specified line
-- `location::Symbol` : :from or :to to specify a bus
+- `side::Symbol` : Side of the branch, `:from` or `:to`
 """
 function get_reactivepower_branch_flow(
     res::SimulationResults,
     name::String,
-    location::Symbol;
+    side::Symbol;
     dt = nothing,
     unique_timestamps = true,
 )
+    _check_side(side)
     ts, V_R_from, V_I_from, V_R_to, V_I_to, Ir, Ii =
-        post_proc_branch_series(res, name, dt, unique_timestamps)
-    if location == :from
-        return ts, V_I_from .* Ir - V_R_from .* Ii
-    elseif location == :to
-        return ts, -(V_I_to .* Ir - V_R_to .* Ii)
-    else
-        error("The location symbol $(:location) must be :from or :to to specify the bus.")
-    end
-    return
+        post_proc_branch_series(res, name, _sample_times(dt), unique_timestamps)
+    side === :from && return ts, V_I_from .* Ir - V_R_from .* Ii
+    return ts, -(V_I_to .* Ir - V_R_to .* Ii)
 end
 
 """
@@ -837,6 +905,7 @@ end
     )
 
 Function to obtain the frequency time series of a Dynamic Injection out of the DAE Solution.
+It is zero after a [`GeneratorTrip`](@ref) of the device.
 
 # Arguments
 
@@ -849,7 +918,7 @@ function get_frequency_series(
     dt = nothing,
     unique_timestamps = true,
 )
-    return post_proc_frequency_series(res, name, dt, unique_timestamps)
+    return post_proc_frequency_series(res, name, _sample_times(dt), unique_timestamps)
 end
 
 """
@@ -862,52 +931,16 @@ Function to print initial states.
 - `res::SimulationResults` : Simulation Results object that contains the solution
 """
 function show_states_initial_value(res::SimulationResults)
-    bus_size = get_bus_count(res)
-    system = get_system(res)
-    x0_init = res.solution.u[1]
-    println("Voltage Variables")
-    println("====================")
-    buses_sorted =
-        sort(collect(PSY.get_components(PSY.Bus, system)); by = x -> PSY.get_number(x))
-    for bus in buses_sorted
-        name = PSY.get_name(bus)
-        println(name)
-        println("====================")
-        bus_n = PSY.get_number(bus)
-        bus_ix = get_bus_lookup(res)[bus_n]
-        V_R = x0_init[bus_ix]
-        V_I = x0_init[bus_ix + bus_size]
-        Vm = sqrt(V_R^2 + V_I^2)
-        θ = angle(V_R + V_I * 1im)
-        print("Vm ", round(Vm; digits = 4), "\n")
-        print("θ ", round(θ; digits = 4), "\n")
-        println("====================")
-    end
-    println("====================")
-    for device in PSY.get_components(PSY.DynamicInjection, system)
-        states = PSY.get_states(device)
+    global_index = get_global_index(res)
+    devices = map(get_injectors_with_dynamics(get_system(res))) do unit
+        device = PSY.get_dynamic_injector(unit)
         name = PSY.get_name(device)
-        println("Differential States")
-        println(name)
-        println("====================")
-        global_index = get_global_index(res)[name]
-        for s in states
-            print(s, " ", round(x0_init[global_index[s]]; digits = 4), "\n")
-        end
-        println("====================")
+        return name => [s => global_index[name][s] for s in PSY.get_states(device)]
     end
-    dyn_branches = filter(entry -> haskey(entry.second, :Il_R), get_global_index(res))
-    if !isempty(dyn_branches)
-        println("====================")
-        println("Line Current States")
-        for (name, global_index) in dyn_branches
-            println("====================")
-            println("Line " * name)
-            for s in DYNAMIC_BRANCH_STATES
-                print(s, " ", round(x0_init[global_index[s]]; digits = 5), "\n")
-            end
-            println("====================")
-        end
-    end
-    return
+    branches = [
+        name => sort(index; byvalue = true) for
+        (name, index) in sort!(collect(global_index); by = first) if haskey(index, :Il_R)
+    ]
+    x0 = first(res.solution.u)
+    return _show_states(get_system(res), get_bus_lookup(res), x0, devices, branches)
 end

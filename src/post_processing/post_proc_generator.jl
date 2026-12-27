@@ -92,7 +92,7 @@ function compute_output_current(
     # Get Params
     Tg = PSY.get_Tg(dynamic_device)
     rrpwr = PSY.get_rrpwr(dynamic_device)
-    P_ref = PSY.get_P_ref(dynamic_device)
+    P_ref = _get_reference_series(res, name, :P_ref, PSY.get_P_ref(dynamic_device), ts)
 
     I_R = similar(Ip)
     I_I = similar(Iq)
@@ -106,7 +106,7 @@ function compute_output_current(
             Rup = Inf
         end
         if Freq_Flag == 0
-            Ip_input = clamp(P_ref / max(Vmeas[ix], 0.01), Ip_min, Ip_max) * Mult[ix]
+            Ip_input = clamp(P_ref[ix] / max(Vmeas[ix], 0.01), Ip_min, Ip_max) * Mult[ix]
             Ip_limited, _ = low_pass_nonwindup_ramp_limits(
                 Ip_input,
                 Ip[ix],
@@ -564,6 +564,39 @@ function _field_current(
 end
 
 """
+Function to obtain the field current time series of a Dynamic Generator with a machine without saturation.
+
+"""
+function _field_current(
+    machine::Union{
+        PSY.OneDOneQMachine,
+        PSY.SauerPaiMachine,
+        PSY.MarconatoMachine,
+        PSY.SimpleMarconatoMachine,
+        PSY.AndersonFouadMachine,
+        PSY.SimpleAFMachine,
+    },
+    name::String,
+    V_R::Vector{Float64},
+    V_I::Vector{Float64},
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, δ = post_proc_state_series(res, (name, :δ), dt, unique_timestamps)
+    states = map(PSY.get_states(machine)) do state
+        return last(post_proc_state_series(res, (name, state), dt, unique_timestamps))
+    end
+    I_fd = map(eachindex(δ)) do ix
+        machine_states = getindex.(states, ix)
+        V_dq = ri_dq(δ[ix]) * [V_R[ix]; V_I[ix]]
+        i_d = first(_stator_currents(machine, machine_states, V_dq))
+        return _machine_field_current(machine, machine_states, i_d)
+    end
+    return ts, I_fd
+end
+
+"""
 Function to obtain the field current time series of a Dynamic Generator with machine type GENROU/GENROE.
 
 """
@@ -748,11 +781,11 @@ function _field_voltage(
 end
 
 """
-Function to obtain the field voltage time series of a Dynamic Generator with avr ESAC1A and EXAC1.
+Function to obtain the field voltage time series of a Dynamic Generator with avr ESAC1A.
 
 """
 function _field_voltage(
-    avr::Union{PSY.ESAC1A, PSY.EXAC1},
+    avr::PSY.ESAC1A,
     name::String,
     res::SimulationResults,
     dt::Union{Nothing, Float64, Vector{Float64}},
@@ -769,6 +802,56 @@ end
 function _get_terminal_voltage(res::SimulationResults, name::String, dt, unique_timestamps)
     _, V_R, V_I, _, _ = post_proc_voltage_current_series(res, name, dt, unique_timestamps)
     return hypot.(V_R, V_I)
+end
+
+"""
+Function to obtain the field voltage time series of a Dynamic Generator with avr EXST1.
+
+"""
+function _field_voltage(
+    avr::PSY.EXST1,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, Vr = post_proc_state_series(res, (name, :Vr), dt, unique_timestamps)
+    _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
+    Vt = _get_terminal_voltage(res, name, dt, unique_timestamps)
+    Vr_min, Vr_max = PSY.get_Vr_lim(avr)
+    load = PSY.get_Kc(avr) .* Ifd
+    return ts, clamp.(Vr, Vt .* Vr_min .- load, Vt .* Vr_max .- load)
+end
+
+"""
+Function to obtain the field voltage time series of a Dynamic Generator with avr EXAC1.
+
+"""
+function _field_voltage(
+    avr::PSY.EXAC1,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, Ve = post_proc_state_series(res, (name, :Ve), dt, unique_timestamps)
+    _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
+    return ts, rectified_voltage.(Ve, PSY.get_Kc(avr) .* Ifd)
+end
+
+# Terminal voltage and current of a generator, per unit of the machine, as `_terminal_current`
+function _terminal_phasor_series(
+    res::SimulationResults,
+    name::String,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    _, V_R, V_I, I_R, I_I =
+        post_proc_voltage_current_series(res, name, dt, unique_timestamps)
+    sys = get_system(res)
+    device = PSY.get_component(PSY.DynamicGenerator, sys, name)
+    ratio = PSY.get_base_power(sys) / PSY.get_base_power(device)
+    return complex.(V_R, V_I), ratio .* complex.(I_R, I_I)
 end
 
 """
@@ -910,7 +993,7 @@ function _field_voltage(
     K_m = PSY.get_K_m(avr)
     K_ci = PSY.get_K_ci(avr) #K_cl in pss
     K_lr = PSY.get_K_lr(avr)
-    I_lr = PSY.get_I_lr(avr)
+    I_lr = get(get_setpoints(res)[name], "I_lr", PSY.get_I_lr(avr))
     Vr_min, Vr_max = PSY.get_Vr_lim(avr)
     Kg = PSY.get_Kg(avr)
     Tg = PSY.get_Tg(avr) #T_g>0
@@ -948,24 +1031,9 @@ function _field_voltage(
     # Obtain state Xad_Ifd
     ts, Xad_Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
 
-    #Get parameters
-    K_c1 = PSY.get_K_c1(avr)
-    K_p = PSY.get_K_p(avr)
-    VB1_max = PSY.get_VB1_max(avr)
-
-    Efd = zeros(length(ts))
-    for (ix, t) in enumerate(ts)
-        #TODO: Get proper V_e and V_b2
-        V_e = K_p
-        V_b2 = 0.0
-        Ifd = Xad_Ifd[ix]
-        I_N1 = K_c1 * Ifd / V_e
-        F_ex = rectifier_function(I_N1)
-        V_b1 = min(F_ex * V_e, VB1_max)
-        Efd[ix] = V_b1 * x_a3[ix] + V_b2
-    end
-
-    return ts, Efd
+    V, I = _terminal_phasor_series(res, name, dt, unique_timestamps)
+    V_b = _st8c_rectifier_voltages.(Ref(avr), V, I, Xad_Ifd)
+    return ts, first.(V_b) .* x_a3 .+ last.(V_b)
 end
 
 """
@@ -1156,6 +1224,13 @@ function _mechanical_torque(
     return ts, τm
 end
 
+# Values of a state at the times `ts .- delay`. Before the start all is at rest
+function _delayed_state_series(res::SimulationResults, name::String, state, ts, delay)
+    solution = get_solution(res)
+    index = get_global_index(res)[name][state]
+    return [solution(max(t - delay, first(solution.t)); idxs = index) for t in ts]
+end
+
 """
 Function to obtain the mechanical torque time series of a Dynamic Generator with GasTG (GAST) Turbine Governor.
 
@@ -1185,15 +1260,11 @@ function _mechanical_torque(
     tg::PSY.DEGOV,
     name::String,
     res::SimulationResults,
-    dt::Union{Nothing, Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
     ts, _ = post_proc_state_series(res, (name, :x_act3), dt, unique_timestamps)
-    # Before the start all is at rest
-    solution = get_solution(res)
-    index = get_global_index(res)[name][:x_act3]
-    delayed_times = max.(ts .- PSY.get_Td(tg), first(solution.t))
-    return ts, [solution(t; idxs = index) for t in delayed_times]
+    return ts, _delayed_state_series(res, name, :x_act3, ts, PSY.get_Td(tg))
 end
 
 """
@@ -1201,14 +1272,14 @@ Function to obtain the mechanical torque time series of a Dynamic Generator with
 
 """
 function _mechanical_torque(
-    ::PSY.DEGOV1,
+    tg::PSY.DEGOV1,
     name::String,
     res::SimulationResults,
-    dt::Union{Nothing, Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
-    ts, x_g5 = post_proc_state_series(res, (name, :x_g5), dt, unique_timestamps)
-    return ts, x_g5
+    ts, _ = post_proc_state_series(res, (name, :x_g5), dt, unique_timestamps)
+    return ts, _delayed_state_series(res, name, :x_g5, ts, PSY.get_Td(tg))
 end
 
 """
@@ -1251,6 +1322,7 @@ function _mechanical_torque(
     D_turb = PSY.get_D_turb(tg)
     gate_openings = PSY.get_gate_openings(tg)
     power_gate_openings = PSY.get_power_gate_openings(tg)
+    G_min, G_max = PSY.get_G_lim(tg)
     A_tw = PSY.get_A_tw(tg)
     Tw = PSY.get_Tw(tg)
     # Get state results
@@ -1260,7 +1332,7 @@ function _mechanical_torque(
     Δω = ω .- _get_speed_reference_series(res, name, ts)
     Pe = similar(x_g7)
     for (ix, x7) in enumerate(x_g7)
-        x6 = x_g6[ix]
+        x6 = clamp(x_g6[ix], G_min, G_max)
         power_at_gate =
             three_level_gate_to_power_map(x6, gate_openings, power_gate_openings)
         Tz = A_tw * Tw
@@ -1312,7 +1384,7 @@ function _mechanical_torque(
     ::PSY.TGSimple,
     name::String,
     res::SimulationResults,
-    dt::Union{Nothing, Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
     ts, τm = post_proc_state_series(res, (name, :τm), dt, unique_timestamps)

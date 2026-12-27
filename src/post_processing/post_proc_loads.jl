@@ -84,25 +84,63 @@ function compute_output_current(
     v_qs = V_I
     v_ds = V_R
 
-    # TODO: Read proper sys_ω
-    sys_ω = 1.0
-
-    # Stator and rotor currents in QD 
+    # Stator currents in QD, with the reactances at nominal frequency
     i_qs =
-        1 / (R_s^2 + (sys_ω * X_p)^2) * (
-            (R_s * v_qs - sys_ω * X_p * v_ds) -
-            (R_s * sys_ω * X_m / X_rr * ψ_dr + sys_ω * X_p * sys_ω * X_m / X_rr * ψ_qr)
+        1 / (R_s^2 + X_p^2) * (
+            (R_s * v_qs - X_p * v_ds) -
+            (R_s * X_m / X_rr * ψ_dr + X_p * X_m / X_rr * ψ_qr)
         )
     i_ds =
-        1 / (R_s^2 + (sys_ω * X_p)^2) * (
-            (R_s * v_ds + sys_ω * X_p * v_qs) -
-            (-R_s * sys_ω * X_m / X_rr * ψ_qr + sys_ω * X_p * sys_ω * X_m / X_rr * ψ_dr)
+        1 / (R_s^2 + X_p^2) * (
+            (R_s * v_ds + X_p * v_qs) -
+            (-R_s * X_m / X_rr * ψ_qr + X_p * X_m / X_rr * ψ_dr)
         )
 
     I_R = -base_power_ratio * (i_ds - v_qs * B_sh)
     I_I = -base_power_ratio * (i_qs + v_ds * B_sh)
 
     return ts, I_R, I_I
+end
+
+"""
+Function to obtain the output current time series of an ActiveConstantPowerLoad.
+
+"""
+function compute_output_current(
+    res::SimulationResults,
+    dynamic_device::PSY.ActiveConstantPowerLoad,
+    ::Vector{Float64},
+    ::Vector{Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    name = PSY.get_name(dynamic_device)
+    ratio = PSY.get_base_power(dynamic_device) / PSY.get_base_power(get_system(res))
+    ts, ir_filter = post_proc_state_series(res, (name, :ir_filter), dt, unique_timestamps)
+    _, ii_filter = post_proc_state_series(res, (name, :ii_filter), dt, unique_timestamps)
+    return ts, -ratio * ir_filter, -ratio * ii_filter
+end
+
+"""
+Function to obtain the output current time series of a CSVGN1.
+
+"""
+function compute_output_current(
+    res::SimulationResults,
+    dynamic_device::PSY.CSVGN1,
+    V_R::Vector{Float64},
+    V_I::Vector{Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    name = PSY.get_name(dynamic_device)
+    ts, thy = post_proc_state_series(res, (name, :thy), dt, unique_timestamps)
+    Sbase = PSY.get_base_power(get_system(res))
+    Mbase = PSY.get_base_power(dynamic_device)
+    # The output of the thyristor block of the model
+    y_r = clamp.(thy, PSY.get_Rmin(dynamic_device) / Mbase, 1.0)
+    Y = (PSY.get_CBase(dynamic_device) .- y_r .* Mbase) ./ Sbase
+    return ts, Y .* V_I, -Y .* V_R
 end
 
 _is_load_event(::Perturbation, ::PSY.ElectricLoad) = false
@@ -132,12 +170,12 @@ function _get_load_term_series(res::SimulationResults, ld::PSY.ElectricLoad, ts)
 end
 
 """
-Function to obtain the output current time series of a PowerLoad model. 
+Function to obtain the output current time series of a constant power load.
 
 """
 function compute_output_current(
     res::SimulationResults,
-    device::PSY.PowerLoad,
+    device::ConstantPowerLoads,
     V_R::Vector{Float64},
     V_I::Vector{Float64},
     dt::Union{Nothing, Float64, Vector{Float64}},
@@ -147,7 +185,6 @@ function compute_output_current(
     #      require to properly have access to it in the SimResults.
     ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
 
-    V0 = sqrt(V_R[1]^2 + V_I[1]^2)
     V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
     terms = _get_load_term_series(res, device, ts)
     P, Q = terms[:P_power], terms[:Q_power]
@@ -193,12 +230,12 @@ function compute_output_current(
 end
 
 """
-Function to obtain the output current time series of a PowerLoad model. 
+Function to obtain the output current time series of a load with constant power, current and impedance.
 
 """
 function compute_output_current(
     res::SimulationResults,
-    device::PSY.StandardLoad,
+    device::ZIPLoads,
     V_R::Vector{Float64},
     V_I::Vector{Float64},
     dt::Union{Nothing, Float64, Vector{Float64}},
@@ -226,4 +263,39 @@ function compute_output_current(
     I_I = I_I_power + I_I_current + I_I_impedance
 
     return ts, I_R, I_I
+end
+
+"""
+Function to obtain the current time series that a SwitchedAdmittance takes from its bus.
+
+"""
+function compute_output_current(
+    res::SimulationResults,
+    device::PSY.SwitchedAdmittance,
+    V_R::Vector{Float64},
+    V_I::Vector{Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    n_buses = length(get_bus_lookup(res))
+    ts, _, _ = post_proc_voltage_series(res.solution, 1, n_buses, dt, unique_timestamps)
+    P, Q = _get_shunt_power(device)
+    return ts, P .* V_R .+ Q .* V_I, P .* V_I .- Q .* V_R
+end
+
+"""
+Function to obtain the current time series that a FixedAdmittance takes from its bus.
+
+"""
+function compute_output_current(
+    res::SimulationResults,
+    device::PSY.FixedAdmittance,
+    V_R::Vector{Float64},
+    V_I::Vector{Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
+    G, B = reim(PSY.get_Y(device))
+    return ts, G .* V_R .- B .* V_I, G .* V_I .+ B .* V_R
 end

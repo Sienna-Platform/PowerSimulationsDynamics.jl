@@ -303,37 +303,14 @@ function _output_current(
     Id_cnv = G_lv .* Ip_sat
     Iq_cnv = -Iq - Iq_extra
     θ = atan.(V_I, V_R)
-    Id_cnv = G_lv .* Ip_sat
-    Iq_cnv = -Iq - Iq_extra
     Ir_cnv = Id_cnv .* cos.(θ) - Iq_cnv .* sin.(θ)
     Ii_cnv = Id_cnv .* sin.(θ) + Iq_cnv .* cos.(θ)
 
-    #Compute filter current
-    Zf = rf + lf * 1im
-    Z_source = R_source + X_source * 1im
+    # The current source is in parallel with its impedance, behind the filter.
+    Z_source = complex(R_source, X_source)
+    I_filt =
+        (Z_source * complex.(Ir_cnv, Ii_cnv) - complex.(V_R, V_I)) /
+        (Z_source + complex(rf, lf))
 
-    function V_cnv_calc(Ir_cnv, Ii_cnv, Vr_inv, Vi_inv)
-        I_cnv = Ir_cnv + 1im * Ii_cnv
-        V_inv = Vr_inv + 1im * Vi_inv
-        if lf != 0.0 || rf != 0.0
-            V_cnv = (I_cnv + V_inv / Zf) / (1.0 / Z_source + 1.0 / Zf)
-        else
-            V_cnv = V_inv
-        end
-        return V_cnv
-    end
-
-    V_cnv = V_cnv_calc(Ir_cnv, Ii_cnv, V_R, V_I)
-    Vr_cnv = real(V_cnv)
-    Vi_cnv = imag(V_cnv)
-    if lf != 0.0 || rf != 0.0
-        Zmag = rf^2 + lf^2
-        Ir_filt = (1.0 / Zmag) * ((Vr_cnv - V_R) * rf + (Vi_cnv - V_I) * lf)
-        Ii_filt = (1.0 / Zmag) * ((Vi_cnv - V_I) * rf - (Vr_cnv - V_I) * lf)
-    else
-        Ir_filt = Ir_cnv
-        Ii_filt = Ii_cnv
-    end
-
-    return ts, base_power_ratio * Ir_filt, base_power_ratio * Ii_filt
+    return ts, base_power_ratio * real(I_filt), base_power_ratio * imag(I_filt)
 end
