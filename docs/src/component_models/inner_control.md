@@ -130,4 +130,4 @@ on which ``I_\text{oc,qcmd}`` comes from the Outer Controller and the output cur
 
 The lower limit of ``I_\text{pcmd}`` is zero, so this control cannot take active power from the network, for example to charge a battery.
 The build stops with an error if the operating point has negative active power.
-A negative `P_ref` during a simulation gives zero active power.
+A negative `P_ref` during a simulation gives zero active power, and the build gives a warning for a [`ControlReferenceChange`](@ref) to a negative `P_ref`.

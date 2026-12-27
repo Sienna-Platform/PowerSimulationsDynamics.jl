@@ -42,7 +42,13 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 - `simulation_inputs.jl`: `SimulationInputs`, with the wrappers, the Ybus, the mass matrix and the index ranges.
 - `simulation_model.jl`, `system_model.jl`: the formulations, and `SystemModel`, the function that the solver calls, with its inputs and its cache.
 - `frequency_reference.jl`: `ReferenceBus` and `ConstantFrequency`, which give the speed of the network frame.
-- `perturbations.jl`: perturbation types and their effect on the inputs.
+- `switched_blocks.jl`: blocks that change their equations at a limit. Only events change their side.
+- `perturbations.jl`, `network_perturbations.jl`, `load_perturbations.jl`: perturbation types and their effect on the inputs. The network file also has the entries of the Ybus.
+- `event_queue.jl`, `events.jl`, `state_events.jl`: the events that a run still has to do, their callbacks, and the events that start at a condition on the states.
+- `event_solve.jl`, `failure_diagnosis.jl`: the algebraic equations after an event, and the causes of a run that fails.
+- `device_evaluation.jl`, `output_functions.jl`: one device on its own with its inputs and outputs, and the outputs as functions of the state vector.
+- `branch_state.jl`: which static branches are in service during a run, for the events and for the results.
+- `synchronism.jl`: loss of synchronism and `critical_clearing_time`.
 - `simulation.jl`, `simulation_initialization.jl`, `nlsolve_wrapper.jl`: build, start values and `execute!`.
 - `caches.jl`, `jacobian.jl`: buffers for `Float64` and dual numbers, and the Jacobian.
 - `small_signal.jl`: eigenvalues and participation factors.
@@ -60,13 +66,14 @@ The other folders:
 
 All exports are in the main module file.
 
-- Build and run: `Simulation`, `Simulation!`, `execute!`, `read_results`, `SimulationResults`.
+- Build and run: `Simulation`, `Simulation!`, `execute!`, `read_results`, `SimulationResults`, `critical_clearing_time`.
 - Formulations: `ResidualModel`, `MassMatrixModel`.
 - Frequency references: `ReferenceBus`, `ConstantFrequency`.
-- Perturbations of the network: `NetworkSwitch`, `BranchTrip`, `BranchImpedanceChange`.
+- Perturbations of the network: `NetworkSwitch`, `BusFault`, `BranchTrip`, `BranchImpedanceChange`.
 - Perturbations of devices: `ControlReferenceChange`, `SourceBusVoltageChange`, `GeneratorTrip`, `LoadTrip`, `LoadChange`, `PerturbState`.
+- Signals and state events: `InputSignal` with a `ControlInput`, and `StateEvent`.
 - Analysis: `small_signal_analysis`, `summary_eigenvalues`, `summary_participation_factors`, `get_jacobian`.
-- Results: the `get_*_series` functions, the `get_*_branch_flow` functions, `get_setpoints`, `get_solution`, `read_initial_conditions`, `show_states_initial_value`.
+- Results: the `get_*_series` functions, the `get_*_branch_flow` functions, `get_state_event_times`, `get_loss_of_synchronism`, `get_setpoints`, `get_solution`, `read_initial_conditions`, `show_states_initial_value`.
 - Loads: `transform_load_to_constant_impedance`, `transform_load_to_constant_current`, `transform_load_to_constant_power`.
 
 ## Formulations and Jacobian

@@ -1,3 +1,5 @@
+get!(ENV, "GKSwstype", "100")  # GR draws without a window
+
 using Documenter, PowerSystems, DocStringExtensions, PowerSimulationsDynamics
 using DocumenterInterLinks
 
@@ -12,6 +14,8 @@ links = InterLinks(
 makedocs(;
     modules = [PowerSimulationsDynamics],
     format = Documenter.HTML(;
+        # The page of the internal docstrings grows with the package.
+        size_threshold_ignore = ["api/internal.md"],
         prettyurls = haskey(ENV, "GITHUB_ACTIONS"),
         mathengine = Documenter.MathJax(),
     ),

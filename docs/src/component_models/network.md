@@ -5,7 +5,13 @@ This is based on a standard current injection model as defined in [Power System 
 The numerical advantages of current injection models outweigh the complexities of
 implementing constant power loads for longer-term transient stability analysis.
 The network is defined in a synchronous reference frame (SRF), named the RI (real-imaginary)
-reference frame, rotating at the constant base frequency ``\Omega_b``.
+reference frame, rotating at ``\omega_{\text{sys}} \Omega_b``, where ``\Omega_b`` is the base frequency.
+The speed ``\omega_{\text{sys}}`` is 1.0 with [`ConstantFrequency`](@ref) or with an infinite source at
+any bus.
+Otherwise, it is the speed of the device at the reference bus with [`ReferenceBus`](@ref).
+
+With `Freq_Flag = 1`, an `AggregateDistributedGenerationA` applies its ramp limits `dP_lim` to a lag of 1 ms after its PI controller, so `small_signal_analysis` gives an eigenvalue near -1000 for this lag.
+With `Freq_Flag = 0`, it ignores `Tpord`, `dP_lim` and `P_lim`, and the build gives a warning with the ignored values.
 
 In simple terms, `PowerSimulationsDynamics.jl` internally tracks the current-injection
 balances at the nodal level from all the devices on the system. Based on the buses and
@@ -44,10 +50,22 @@ Y_{mn} &+\!= \frac{-1}{r+jx} \\
 \end{align}
 ```
 
-### Two-Windings Transformers
+### Two-Winding Transformers
 
-Similarly to lines these are defined by a series reactance and impedance. The equations are
-equivalently of the lines without the shunt capacitance.
+A two-winding transformer has a series resistance ``r`` and reactance ``x``, a complex tap
+``a = \tau e^{j\alpha}`` at the from bus ``n``, and the magnetizing admittance ``g + jb``.
+It contributes to the admittance matrix as follows:
+
+```math
+\begin{align}
+Y_{nn} &+\!= \frac{1}{|a|^2} \frac{1}{r+jx} + g_n + jb_n \\
+Y_{nm} &+\!= \frac{-1}{a^*} \frac{1}{r+jx} \\
+Y_{mm} &+\!= \frac{1}{r+jx} + g_m + jb_m \\
+Y_{mn} &+\!= \frac{-1}{a} \frac{1}{r+jx}
+\end{align}
+```
+
+The shunt location of the transformer divides ``g + jb`` between the two ends.
 
 ## Dynamic Branches
 

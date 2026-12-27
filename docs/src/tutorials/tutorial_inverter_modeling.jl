@@ -85,9 +85,10 @@ for g in get_components(ThermalStandard, sys)
     )
 end
 p2
-# It is also possible to explore the small signal stability of this system we created.
+# It is also possible to explore the small signal stability of this system we created. The trip
+# changed the network of `sim`, so we build a new simulation for the system before the trip:
 
-res = small_signal_analysis(sim)
+res = small_signal_analysis(Simulation(ResidualModel, sys, mktempdir(), (0.0, 20.0)))
 
 # ## The eigenvalues can be explored
 

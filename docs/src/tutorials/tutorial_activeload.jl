@@ -87,8 +87,8 @@ sm = small_signal_analysis(sim);
 df = summary_eigenvalues(sm);
 show(df; allrows = true, allcols = true)
 
-# Observe that now the system is small-signal stable (since there is only one device the
-# angle of the inverter is used as a reference, and hence is zero).
+# Observe that now the system is small-signal stable. With only one device, nothing fixes the
+# angle of the inverter, so one eigenvalue is zero.
 #
 # ## Adding a dynamic active load model
 #

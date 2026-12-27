@@ -20,6 +20,7 @@ There is currently limited support for including models with time delays. The fo
   - Only constant delays are supported (state dependent delays are not).
   - System models with delays must use [`MassMatrixModel`](@ref) formulation ([`ResidualModel`](@ref) is not currently compatible).
   - System models with delays are not compatible with small signal analysis tools.
+  - If a [`StateEvent`](@ref) acts at the start of the simulation, the solver also stops at the multiples of the delay. The simulation then fails with `DtLessThanMin` if the time of another perturbation differs from one of these multiples only by the rounding error. Move this perturbation by 1e-6 s.
 
 Pass the solver inside `MethodOfSteps`, for example `MethodOfSteps(Rodas4())`.
 Its default automatic differentiation works with delays.
