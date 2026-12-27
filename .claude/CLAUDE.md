@@ -42,9 +42,9 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 - `device_wrapper.jl`, `branch_wrapper.jl`: wrappers of PSY components with their indexes in the state vector.
 - `simulation_inputs.jl`: `SimulationInputs`, with the wrappers, the Ybus, the mass matrix and the index ranges.
 - `simulation_model.jl`, `system_model.jl`: the formulations, and `SystemModel`, the function that the solver calls, with its inputs and its cache.
-- `frequency_reference.jl`: `ReferenceBus` and `ConstantFrequency`, which give the speed of the network frame.
+- `frequency_reference.jl`: `ReferenceBus`, `ConstantFrequency` and `CenterOfInertia`, which give the speed of the network frame.
 - `algebraic_bus.jl`: buses without capacitance that connect dynamic branches.
-- `voltage_lag.jl`: extra states for the lag of the voltage of a bus.
+- `frequency_measurement.jl`, `voltage_lag.jl`: extra states for the measured frequency of a bus and for the lag of its voltage.
 - `switched_blocks.jl`: blocks that change their equations at a limit. Only events change their side.
 - `perturbations.jl`, `network_perturbations.jl`, `load_perturbations.jl`: perturbation types and their effect on the inputs. The network file also has the entries of the Ybus.
 - `event_queue.jl`, `events.jl`, `state_events.jl`: the events that a run still has to do, their callbacks, and the events that start at a condition on the states.
@@ -72,7 +72,7 @@ All exports are in the main module file.
 
 - Build and run: `Simulation`, `Simulation!`, `execute!`, `read_results`, `SimulationResults`, `critical_clearing_time`.
 - Formulations: `ResidualModel`, `MassMatrixModel`.
-- Frequency references: `ReferenceBus`, `ConstantFrequency`.
+- Frequency references: `ReferenceBus`, `ConstantFrequency`, `CenterOfInertia`.
 - Perturbations of the network: `NetworkSwitch`, `BusFault`, `BranchTrip`, `BranchImpedanceChange`.
 - Perturbations of devices: `ControlReferenceChange`, `SourceBusVoltageChange`, `GeneratorTrip`, `LoadTrip`, `LoadChange`, `PerturbState`.
 - Signals and state events: `InputSignal` with a `ControlInput`, and `StateEvent`.
@@ -104,7 +104,7 @@ A zero on the diagonal of `M` makes an equation algebraic: the network without d
 - **Dual numbers.** ForwardDiff differentiates the model equations. Do not type a buffer as `Float64`, do not convert a state to `Float64`, and take buffers from the caches.
 - **Hot path.** `device!`, `mdl_*` and `network_model` run at each step of the solver. Keep them type stable, and do not allocate a buffer there.
 - **State indexes.** Find a state with `get_global_index`, `get_local_state_ix` or `get_input_port_ix`, never with a fixed offset in the global vector.
-- **Frame speed.** `ω_sys` is only for the change of frame. A control reads a physical speed, such as that of its machine or PLL.
+- **Frame speed.** `ω_sys` is only for the change of frame. A control reads a physical speed, such as that of its machine or PLL. The results must be the same in all frames.
 - **Start values must converge.** A failed start gives `BUILD_FAILED` with the cause in the log. Do not hide it with a default value or a looser tolerance.
 - **Errors name the device.** Data that a user can give needs an `IS.ConflictingInputsError` or an `error` with the name of the device, the value and the remedy. `IS.@assert_op` is only for internal conditions.
 - **Order of components.** A `System` stores its components in a `Dict`. Use `_sort_by_name` where the order gives indexes.
@@ -119,7 +119,7 @@ A zero on the diagonal of `M` makes an equation algebraic: the network without d
 3. **Equations.** Add a method of `mdl_<kind>_ode!` in the file of the kind, such as `avr_models.jl`. Use the blocks of `common_controls.jl`. Mirror the closest model: a difference must have a reason.
 4. **Start values.** Add a method of `initialize_<kind>!`. Use the closed solution if there is one. Give an error with the name of the device if the start point is outside a limit.
 5. **Validation.** Add a method of `is_valid` or of its checks for data that the model does not support.
-6. **A new type of injector** also needs `DynamicWrapper`, `get_inner_vars_count`, `device_mass_matrix_entries!`, `device!` and `initialize_dynamic_device!`. Add `_get_frequency_state` or `_is_infinite_source` where the default is wrong. The sparse Jacobian needs no method.
+6. **A new type of injector** also needs `DynamicWrapper`, `get_inner_vars_count`, `device_mass_matrix_entries!`, `device!` and `initialize_dynamic_device!`. Add `_get_frequency_state`, `_is_infinite_source` or `_inertias` where the default is wrong. The sparse Jacobian needs no method.
 7. **Tests.** Add the model to `FRAME_CASES` in `test/test_equations.jl`, which compares the frames and tests the Jacobian. Test the start values, the eigenvalues and a transient against a transfer function, a closed formula or an independent solution of the equations.
 8. **Docs.** Describe the model in `docs/src/component_models/`, then run the formatter, the full suite and the docs build.
 

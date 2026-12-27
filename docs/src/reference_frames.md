@@ -48,3 +48,63 @@ locks in ``\theta``, or when both SRF lock between each other.
 Given the predominancy of both convention in current work, the software uses both conventions
 depending on the device modeled. For synchronous machines we used the standard convention (1a)-(1d),
 while for inverter models we use the predominant convention used nowadays in such models, i.e. (2a)-(2c).
+
+## Speed of the Network Frame
+
+The speed ``\omega_{\text{sys}}`` of the network frame is a choice of the simulation, the argument `frequency_reference`:
+
+| `frequency_reference`                   | ``\omega_{\text{sys}}``                                                         | Use it when                                   |
+|:--------------------------------------- |:------------------------------------------------------------------------------- |:--------------------------------------------- |
+| [`ReferenceBus`](@ref)`()`, the default | Speed of the device at the reference bus                                        | The unit at the reference bus stays connected |
+| [`CenterOfInertia`](@ref)`()`           | [Frequency of the center of inertia](@ref "Frequency of the Center of Inertia") | The unit at the reference bus can trip        |
+| [`ConstantFrequency`](@ref)`()`         | 1.0                                                                             | The frequency stays at its nominal value      |
+
+Voltage magnitudes, powers and speeds do not depend on this choice.
+For this, the models use ``\omega_{\text{sys}}`` only to change frame:
+
+  - The angle of a rotor, a PLL or an oscillator changes with its own speed minus ``\omega_{\text{sys}}``.
+  - The differential equations of fluxes, lines and filters have the rotation terms of the frame.
+
+A control compares a physical speed with its reference, never ``\omega_{\text{sys}}``.
+An algebraic stator, line or filter has its reactances at nominal frequency.
+
+The choice changes the number of steps.
+When the network settles at another speed than the frame, all its phasors turn in the frame, and the solver must follow them.
+These are the points of `Rodas5P` for a system of three buses with two machines, with tolerances of 1e-6:
+
+| Case                                     | `ReferenceBus` | `ConstantFrequency` | `CenterOfInertia` |
+|:---------------------------------------- |:-------------- |:------------------- |:----------------- |
+| The unit at the reference bus trips, 5 s | 24,567         | 3,552               | 63                |
+| The other unit trips, 5 s                | 62             | 3,637               | 62                |
+| Load step with governors, 300 s          | 167            | 81,830              | 162               |
+
+In the WECC system of 240 buses, the trip of a large unit at the reference bus took 30,743 steps and 71 s with `ReferenceBus`, and 95 steps and 0.25 s with `CenterOfInertia`, for 10 s with `Rodas5P` and the sparse Jacobian.
+After the trip of another unit, the two frames took the same time.
+
+With `ReferenceBus`, the speed of the unit is zero after its trip, so the frame stands still and the phasors turn at the full frequency of the network.
+The build gives a warning for such a [`GeneratorTrip`](@ref).
+
+### Center of inertia
+
+With [`CenterOfInertia`](@ref), ``\omega_{\text{sys}}`` is one more algebraic state of the simulation, after the states of the devices:
+
+```math
+0 = \frac{\sum_k u_k H_k S_k \omega_k}{\sum_k u_k H_k S_k} - \omega_{\text{sys}}
+```
+
+``u_k`` is 1 for a connected unit and 0 after its trip.
+The sums have the devices of [Frequency of the Center of Inertia](@ref), so `get_state_series(results, ("CenterOfInertia", :ω))` and [`get_coi_frequency_series`](@ref)`(results)` give the same values.
+
+  - A trip changes the weights, so ``\omega_{\text{sys}}`` jumps. The speeds of the units, the voltages and the powers do not jump because of it.
+  - After the trip of the last unit with inertia, ``\omega_{\text{sys}} = 1``.
+  - All the islands have the same frame. The results are correct, but after a split the phasors of each island turn in it, and the solver needs about as many steps as with `ConstantFrequency`.
+  - An inverter with a droop or an oscillator has no inertia in its data, so it does not count. A system with only such units has a frame at constant speed. For two droops after a load step, 20 s took 2,171 points, and a frame with their speed needed 94.
+  - A system with an infinite source also has a frame at constant speed.
+
+The eigenvalues, damping ratios and transfer functions of a [small signal analysis](@ref "Small Signal Analysis") do not depend on the frame, with one exception.
+With [`ConstantFrequency`](@ref), an operating point at another frequency than the nominal one is not at rest in the frame, so the eigenvalues of a system with dynamic lines or filters are wrong there.
+The participation factors of angles, and of currents and voltages in the network frame, depend on the frame.
+
+Some controls need the frequency of their bus.
+They measure it with a filter on the angle of the bus voltage: see [Measured Frequency of a Bus](@ref).
+[`get_frequency_series`](@ref) gives the frequency of a bus after the simulation: see [Frequency Results](@ref).

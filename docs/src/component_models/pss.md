@@ -47,7 +47,8 @@ V_s &= \text{clamp}(y_{out}, \text{Ls}_\text{min}, \text{Ls}_\text{max})
 \end{align*}
 ```
 
-on which ``u`` is the input signal to the PSS, that depends on the flag. Currently, rotor speed, electrical power, mechanical torque and voltage magnitude are supported inputs.
+on which ``u`` is the input signal to the PSS, that depends on the flag. Currently, rotor speed, bus frequency, electrical power, mechanical torque and voltage magnitude are supported inputs.
+The bus frequency (code 2) is ``\omega - 1`` with the [measured frequency](@ref "Measured Frequency of a Bus") ``\omega``.
 The electrical power (code 3) is the power at the terminals, in per unit of the base power of the generator.
 
 ## STAB1 PSS [`PowerSystems.STAB1`](@extref)

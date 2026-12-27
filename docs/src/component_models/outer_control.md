@@ -157,7 +157,7 @@ with
 ```
 
 The droop power ``p_\text{droop}`` is ``D_{dn} f_\text{err}`` for a negative ``f_\text{err}`` and ``D_{up} f_\text{err}`` for a positive one.
-``f_\text{err}`` is ``\omega_\text{ref} - \omega_\text{sys}`` after the dead band, with the speed ``\omega_\text{sys}`` of the network frame.
+``f_\text{err}`` is ``\omega_\text{ref} - \omega`` after the dead band, with the [measured frequency](@ref "Measured Frequency of a Bus") ``\omega`` of the bus.
 Both gains must be zero or positive.
 With a negative ``D_{dn}`` the unit raises its power at a high frequency, and with a negative ``D_{up}`` it lowers its power at a low one, so the build gives a warning.
 

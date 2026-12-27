@@ -49,6 +49,7 @@ The [REGCA](https://www.powerworld.com/WebHelp/Content/TransientModels_HTML/Mach
 ### Active Controller
 
 For the active controller, both `Freq_Flag = 0` (ignoring frequency regulation) and `Freq_Flag = 1` (considering frequency regulation) are available.
+With `Freq_Flag = 1` and a droop, the plant [measures the frequency of its bus](@ref "Measured Frequency of a Bus").
 
 ### Reactive Controller
 

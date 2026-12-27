@@ -222,8 +222,8 @@ g = get_component(DynamicGenerator, sys, "generator-102-1")
 g_trip = GeneratorTrip(1.0, g)
 ```
 
-If the generator is at the reference bus, build the simulation with `frequency_reference = ConstantFrequency()`.
-The reference bus then has no speed to give to the network.
+If the generator is at the reference bus, build the simulation with `frequency_reference = CenterOfInertia()`.
+The solver then needs far fewer steps after the trip: see [Speed of the Network Frame](@ref).
 
 ### Example 6: [`ControlReferenceChange`](@ref)
 

@@ -131,7 +131,7 @@ p_{ki} = \frac{|w_{ik}| |v_{ki}|}{\sum_j |w_{ij}| |v_{ji}|}
 ```
 
 So the factors of one eigenvalue sum to one.
-The factors of angles, and of currents and voltages in the network frame, depend on the speed of the network frame, and the eigenvalues do not.
+The factors of angles, and of currents and voltages in the network frame, depend on the [speed of the network frame](@ref "Speed of the Network Frame"), and the eigenvalues do not.
 If two eigenvalues are equal, their eigenvectors are not unique, and neither are their participation factors and mode shapes.
 
 [`summary_mode_shape`](@ref) compares the entries of ``v_i`` for the same state of each device, by default the rotor speed.
@@ -166,8 +166,10 @@ Both give the largest residual and the equation that has it.
 
 A system without an infinite source can settle at another frequency than the nominal one, for example after the trip of a unit.
 Its angles then turn for ever in the frame of [`ConstantFrequency`](@ref), so the end of the run is not at rest.
-Build the simulation with `frequency_reference = ReferenceBus()`, whose frame turns with the system.
+Build the simulation with `frequency_reference = ReferenceBus()` or `CenterOfInertia()`, whose frame turns with the system.
+`CenterOfInertia()` needs a unit with inertia, because without one its frame has constant speed.
 After a split, each island can have its own frequency, and then no frame is at rest for all of them.
+See [Speed of the Network Frame](@ref).
 
 The analysis uses the network and the devices at the end of the run.
 So states from the middle of the run do not fit if a later event changed the system.

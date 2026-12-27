@@ -69,3 +69,90 @@ v_{d,\text{out}} + jv_{q,\text{out}} &= (v_r + jv_i)e^{-\delta\theta_\text{pll}}
 on which ``v_r + jv_i`` is the voltage in the grid reference frame on which the PLL is
 measuring (i.e. point of common coupling), that could be in the capacitor of an LCL filter
 or the last branch of such filter.
+
+## Measured Frequency of a Bus
+
+These controls need the frequency of their bus, and their models have no PLL.
+The simulation adds a filter to each of them, with one more state `:θ_freq`:
+
+| Device                                             | Measures when                                          | Time constant ``T`` |
+|:-------------------------------------------------- |:------------------------------------------------------ |:------------------- |
+| `AggregateDistributedGenerationA`                  | `Freq_Flag = 1`                                        | `Trf`               |
+| An inverter with `ActiveRenewableControllerAB`     | `Freq_Flag = 1`, and `D_dn` or `D_up` is not zero      | 0.02 s              |
+| A machine with `IEEEST`, `PSS2A`, `PSS2B`, `PSS2C` | The input code is 2, for one or both of the two inputs | 0.02 s              |
+
+In an `AggregateDistributedGenerationA`, `:θ_freq` replaces the state `:Fmeas`.
+In the others, it is the last state of the device.
+A plant with `Freq_Flag = 1` and both droops at zero has no filter, because the frequency has no effect on it.
+[`get_frequency_series`](@ref) gives the frequency of its bus as for any other bus.
+
+The state ``\psi`` follows the angle of the bus voltage ``v_r + jv_i``:
+
+```math
+\begin{align}
+\varepsilon &= \text{angle}\left((v_r + jv_i) e^{-j\psi}\right), \quad -\pi < \varepsilon \le \pi \tag{3a} \\
+\dot{\psi} &= \frac{\varepsilon}{T} - \Omega_b (\omega_{\text{sys}} - 1) \tag{3b} \\
+\omega &= 1 + \frac{\varepsilon}{T \Omega_b} \tag{3c}
+\end{align}
+```
+
+With the speed ``\omega_b`` of the voltage angle, this is a first-order lag, ``T \dot{\omega} = \omega_b - \omega``.
+It does not depend on the speed of the network frame, so [the results are the same in all frames](@ref "Speed of the Network Frame").
+The state ``\psi`` is an angle in the frame and turns with it, so its participation factors depend on the frame.
+
+A jump of the voltage angle by ``\Delta\theta`` is an impulse of its speed.
+The output then jumps by ``\Delta\theta / (T \Omega_b)``: with 0.02 s at 60 Hz, 1 degree gives 0.0023 per unit, or 0.14 Hz.
+
+The filter measures at most ``1 / (2 T f)`` per unit above or below nominal, with the nominal frequency ``f`` in Hz.
+With 0.02 s at 60 Hz this is 0.42 per unit.
+The build gives a warning for a `Trf` with a range below 0.05 per unit, which is above 0.167 s at 60 Hz.
+A `Trf` of zero is an error with `Freq_Flag = 1`, unless `D_dn` and `D_up` are both zero and the frequency has no effect.
+An `IEEEST` with input code 2 and `A5` above zero needs a lag, a value above zero for one of `A1` to `A4`, because the output has no derivative at a jump.
+
+### Hold at a Low Voltage
+
+A very low voltage has no useful angle.
+When the voltage of the bus falls below 0.3 per unit, the output holds its last value.
+At an event, this is the value before the event.
+The hold ends when the voltage stayed above 0.33 per unit for 0.05 s, and the output continues from the held value without a jump.
+If the voltage falls below 0.33 per unit in this delay, the same hold goes on with its first value.
+
+The NERC guideline for the DER_A model also gives 0.3 per unit, for units that follow IEEE 1547-2018, and 0.8 per unit for older units.
+The other two values are a choice of this package.
+
+The hold has consequences:
+
+  - It has no limit in time.
+  - The controls see the frequency 0.05 s later after a deep fault.
+  - The filter does not know that a fault comes. A jump of the angle shortly before the fault stays in the held value.
+  - A fault that leaves the voltage above the limit gives a peak of the output, because the angle jumps.
+
+A run that starts at a low voltage holds 1.0.
+Saved states do not contain the hold.
+A run that starts from states saved in the delay has no hold: its output starts at the value of the filter, which can have the peak of the next section.
+Do not start from states saved while the voltage is between 0.3 and 0.33 per unit in a hold: the filter does not have the angle of the bus, and the output is wrong by some Hz for some time constants of the filter.
+
+### Peak after a Fault
+
+When a fault clears, the stator current of a machine with stator fluxes cannot jump.
+In a model with static lines, all of it must flow through the network at once.
+The voltage then starts high, and its angle turns fast for some milliseconds.
+This is a property of the model, because a real fault current ends near a zero of its wave.
+
+The delay of the hold keeps most of this peak from the controls.
+In a system with three buses, two machines and a fault of 0.1 s at the bus of the control, the largest differences from the speed of a machine were:
+
+| Machines and lines             | ``T``  | Filter in the delay | Output, from the clearing | Output, later than 0.1 s after it |
+|:------------------------------ |:------ |:------------------- |:------------------------- |:--------------------------------- |
+| Stator fluxes, static lines    | 0.02 s | 6.6 Hz              | 0.9 Hz                    | 0.5 Hz                            |
+| Stator fluxes, static lines    | 0.05 s | 2.4 Hz              | 0.8 Hz                    | 0.6 Hz                            |
+| Stator fluxes, static lines    | 0.1 s  | 0.9 Hz              | 0.8 Hz                    | 0.7 Hz                            |
+| No stator fluxes, static lines | 0.02 s | 0.6 Hz              | 0.9 Hz                    | 0.3 Hz                            |
+
+The last row has no fast peak, so the delay only makes the output late.
+A fault that leaves the voltage above 0.33 per unit has no hold at its clearing, so the controls get the peak.
+
+With dynamic lines, a bolted fault can start a resonance of the lines with their charging.
+In one such case it was at about 2 kHz, and the voltage crossed the limits of the hold more than 100 times.
+This is a property of the line models and not a movement of the frequency.
+The filter then had peaks above 20 Hz in the delay, and the hold ended 0.14 s after the clearing.

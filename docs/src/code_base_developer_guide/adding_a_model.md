@@ -352,23 +352,32 @@ voltage dips and recovers.
 An exciter needs nothing more.
 A new type of dynamic injector also has to work with the speed of the reference frame, `ω_sys`, that its `device!` method gets.
 The equations of the network and of the devices are in a frame that turns at this speed, so the angle of a machine changes with `ω - ω_sys`.
-Use `ω_sys` only for this change of frame, because the results cannot depend on the frame.
+Use `ω_sys` only for this change of frame, because [the results cannot depend on the frame](@ref "Speed of the Network Frame").
 A control reads a physical speed, such as that of its machine or PLL.
-Add your model to `FRAME_CASES` in `test/test_equations.jl`, which compares the results in the two frames and tests the sparse Jacobian.
+Add your model to `FRAME_CASES` in `test/test_equations.jl`, which compares the results in the three frames and tests the sparse Jacobian.
 
 The sparse Jacobian needs no method for a new device.
 It has an entry for each pair of the states of the device, the voltage of its bus and `ω_sys`, which are all that its `device!` method gets.
 
-[`ReferenceBus`](@ref) and [`ConstantFrequency`](@ref) get the speed from these functions.
+[`ReferenceBus`](@ref) and [`ConstantFrequency`](@ref) get the speed from the first two of these functions.
 Define a method for your type when the default is wrong:
 
-| Function                                                     | Returns                                                                                                                                                     | Default                                                    |
-|:------------------------------------------------------------ |:----------------------------------------------------------------------------------------------------------------------------------------------------------- |:---------------------------------------------------------- |
-| `PSID._get_frequency_state(::PSID.DynamicWrapper{MyDevice})` | The global index of the state with the speed of the device in per unit. `0` for a frame at constant speed. `nothing` if the device cannot be the reference. | The state `:ω`, or else `:ω_oc`, or else `nothing`         |
-| `PSID._is_infinite_source(::PSID.DynamicWrapper{MyDevice})`  | `true` if the device holds its voltage at constant frequency. The frame of the whole system then has constant speed.                                        | `false`, so the voltage of the device turns with the frame |
+| Function                                                            | Returns                                                                                                                                                                                                      | Default                                                              |
+|:------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |:-------------------------------------------------------------------- |
+| `PSID._get_frequency_state(::PSID.DynamicWrapper{MyDevice})`        | The global index of the state with the speed of the device in per unit. `0` for a frame at constant speed. `nothing` if the device cannot be the reference.                                                  | The state `:ω`, or else `:ω_oc`, or else `nothing`                   |
+| `PSID._is_infinite_source(::PSID.DynamicWrapper{MyDevice})`         | `true` if the device holds its voltage at constant frequency. The frame of the whole system then has constant speed.                                                                                         | `false`, so the voltage of the device turns with the frame           |
+| `PSID._inertias(::MyDevice)`                                        | A tuple of `(state, H)`, one for each speed with an inertia constant `H` in seconds, for [`CenterOfInertia`](@ref) and [`get_coi_frequency_series`](@ref). `state` is `nothing` if the speed is not a state. | The masses of a shaft and `VirtualInertia`, or else `()`             |
+| `PSID._get_frame_speed(::PSID.DynamicWrapper{MyDevice}, ::Nothing)` | For the state `nothing`: `(index, offset)` of a state that follows this speed. [`CenterOfInertia`](@ref) uses the value of the state plus the offset.                                                        | `nothing`, so the device does not count in [`CenterOfInertia`](@ref) |
+| `PSID._measures_frequency(::MyDevice)`                              | `true` if a control of the device needs the frequency of its bus. The device then has one more state, `:θ_freq`, after its own states.                                                                       | `false`                                                              |
 
 The default of `_get_frequency_state` goes by the name of the state.
 Define a method if your device has a state `:ω` or `:ω_oc` that is not its speed in per unit.
+
+A device with `_measures_frequency` calls these functions of the [filter](@ref "Measured Frequency of a Bus"):
+
+  - `PSID._initialize_frequency!(device_states, wrapper, static, op)` in `initialize_dynamic_device!`.
+  - `PSID._mdl_frequency_ode!(device_states, output_ode, voltage_r, voltage_i, ω_sys, wrapper)` in `device!`.
+  - `PSID._get_measured_frequency(wrapper, device_states, voltage_r, voltage_i)` gives the frequency in per unit.
 
 ## Production checklist
 

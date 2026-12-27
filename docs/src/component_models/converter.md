@@ -104,7 +104,7 @@ With the slip ``s = \Omega_b (\omega_{\text{sys}} - 1)`` of the network frame, t
 ```
 
 The REGCA has (3a) and (3b), and the DERA has (3c).
-The terms with ``s`` keep the results the same in all frames.
+The terms with ``s`` keep the results [the same in all frames](@ref "Speed of the Network Frame").
 At the start, the states are equal to the voltage of the bus, so the operating point does not change.
 
 **Time constant.** The default is 1 ms.

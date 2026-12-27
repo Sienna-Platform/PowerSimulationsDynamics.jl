@@ -87,7 +87,7 @@ An `AggregateDistributedGenerationA` does so too if its `V_ref` is zero, or outs
 The log gives a warning with both values if the dead band is the reason.
 A `RECurrentControlB` with `V_ref0 = 0` takes the voltage of the given states as its reference. For a start in the middle of a transient, give `V_ref0`.
 A second `execute!` of the simulation starts from the same given states, also after a change of a parameter.
-It gives an error if a bus, a device or a dynamic branch is new or not there any more, or has another type or other states.
+It gives an error if a bus, a device, a dynamic branch or the state of [`CenterOfInertia`](@ref) is new or not there any more, or has another type or other states.
 Then make a new `Simulation` with the states of the new system.
 Do so also after a change of a control flag.
 [`Simulation!`](@ref) writes the set points of the equilibrium in the components of `sys`, and [`Simulation`](@ref) works on a copy, so `sys` keeps its values.

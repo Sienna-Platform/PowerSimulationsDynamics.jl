@@ -198,6 +198,12 @@ It is an error for a branch that is unavailable in the `System` if the simulatio
 
 For the differences from version 0.16, see [Changes from 0.16](@ref).
 
+### Explore frequencies
+
+The function [`get_frequency_series`](@ref)`(results, BusNumber)` gives the frequency of a bus, and [`get_coi_frequency_series`](@ref)`(results)` gives the frequency of the center of inertia.
+[`get_rocof_series`](@ref) and [`get_coi_rocof_series`](@ref) give their rates of change.
+See [Frequency Results](@ref) for the equations and the limits.
+
 ### Explore dynamic states
 
 The function [`get_state_series`](@ref)`(results, ("DeviceName", :StateSymbol)` can be used to obtain the specified state time series of the specified device.

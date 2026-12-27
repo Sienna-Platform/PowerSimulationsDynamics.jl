@@ -41,6 +41,7 @@ makedocs(;
         "Small Signal" => "small.md",
         "Linear Model" => "linear_model.md",
         "Reference Frames" => "reference_frames.md",
+        "Frequency Results" => "frequency.md",
         "Perturbations" => "perturbations.md",
         "Time Delays" => "time_delays.md",
         "Industrial Renewable Models" => "generic.md",

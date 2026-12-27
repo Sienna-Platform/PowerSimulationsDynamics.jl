@@ -260,6 +260,7 @@ jacobian = get_jacobian(ResidualModel, sys; sparse_jacobian = false)
   - With a voltage source at any bus, the network frame has constant speed. 0.16 looked only at the reference bus.
   - With several units at the reference bus, [`ReferenceBus`](@ref) uses the largest one. 0.16 used the smallest.
   - The entry `"is_not_reference"` in the `ext` of an `ActivePowerDroop` or an `ActiveVirtualOscillator` has no effect. 0.16 kept the angle of the unit constant with the value 0.
+  - A dynamic line uses the speed of the network frame in its equations. 0.16 used the nominal speed.
 
 ### States
 
@@ -269,7 +270,9 @@ A result file or an index into the state vector can change, because some models 
 |:--------------------------------- |:-------------------- |:------------------------------------------------------------ |
 | `RenewableEnergyConverterTypeA`   | `:Vr_lag`, `:Vi_lag` | [Lag of the Voltage](@ref), so a run continues after a fault |
 | `AggregateDistributedGenerationA` | `:θ_lag`             | [Lag of the Voltage](@ref)                                   |
+| Controls that use the frequency   | `:θ_freq`            | [Measured Frequency of a Bus](@ref)                          |
 
+In an `AggregateDistributedGenerationA` with `Freq_Flag = 1`, `:θ_freq` replaces `:Fmeas`.
 Use [`get_state_series`](@ref) or [`get_state_index`](@ref) with the name of the state, not a number.
 
 The states follow the names of the units, and then the names of the dynamic branches.
@@ -327,6 +330,7 @@ These corrections change the results of the model, or its start:
 | `DEGOV1`, `PIDGOV`, `WPIDHY`                                                                 | They measure the electrical power at the terminals. 0.16 used the electrical torque of the evaluation before                                   |
 | `IEEEST`, `PSS2A`, `PSS2B`, `PSS2C`                                                          | The input code 3 and the output switch of `PSS2C` use the electrical power at the terminals. 0.16 used the electrical torque                   |
 | `PSS2A`, `PSS2B`, `PSS2C`                                                                    | With `T7 = 0`, the second input acts. In 0.16 it was lost                                                                                      |
+| `IEEEST`, `PSS2A`, `PSS2B`, `PSS2C`                                                          | The input code 2 measures the frequency of the bus. 0.16 used the speed of the network frame                                                   |
 | `IEEEST`                                                                                     | The input code 3 is on the base power of the generator. In 0.16 it was on that of the system. Undo a correction of `Ks` that you made for this |
 | `PSSFixed`                                                                                   | A `V_pss` that is not zero is part of the start                                                                                                |
 | `RenewableEnergyConverterTypeA`, `RenewableEnergyVoltageConverterTypeA`                      | The rate limits `Rrpwr` and `Iqr_lims` are in per unit per second. In 0.16 they were higher by the factor `1 / T_g`                            |
@@ -344,6 +348,7 @@ These corrections change the results of the model, or its start:
 | `ReactiveRenewableControllerAB`                                                              | The line drop compensation uses `X_c`. 0.16 used `R_c` in its place                                                                            |
 | `ReactiveRenewableControllerAB`                                                              | With `T_ft` above zero, the unit starts at the voltage of the power flow                                                                       |
 | `ReactiveRenewableControllerAB`                                                              | The start includes `R_c`, `X_c` and `K_c`. In 0.16 the simulation could start away from the power flow                                         |
+| `ActiveRenewableControllerAB`                                                                | The frequency droop measures the frequency of the bus. 0.16 used the speed of the network frame                                                |
 | `ActiveVirtualOscillator`                                                                    | The droop is relative to `frequency_ref`. In 0.16 it was relative to the network frame                                                         |
 | `AggregateDistributedGenerationA`                                                            | The current has the correct direction for all voltage angles. The power control with `Freq_Flag = 1` follows the published model               |
 | `AggregateDistributedGenerationA`, `CSVGN1`                                                  | They add their current to the bus. In 0.16 they replaced the current of other devices there                                                    |
@@ -369,6 +374,8 @@ These corrections change the results of the model, or its start:
   - [`summary_mode_shape`](@ref) for the shape of a mode.
   - [Large Systems](@ref): the option `sparse_jacobian`, and KLU for `IDA`.
   - The second simulation of a session starts faster, because systems of all sizes share the compiled Jacobian of a model.
+  - [Frequency Results](@ref): the frequency of a bus and of the center of inertia, and their rates of change.
+  - [`CenterOfInertia`](@ref) as the frequency reference.
   - The option `power_flow` of [`Simulation`](@ref): start from your own power flow.
   - Exciters: `IEEET1`, `ESDC1A`, `ESDC2A`, `ESAC6A`, `ESAC8B`, `ESST4B`, `EXAC1A`, `EXAC2`, `EXPIC1` and `EX4VSA`. `ST8C` can take its source from the terminal. See [Automatic Voltage Regulators (AVR)](@ref).
   - Governors: `IEEETurbineGov1` and `GeneralGovModel`. See [Prime Movers and Turbine Governors (TG)](@ref).

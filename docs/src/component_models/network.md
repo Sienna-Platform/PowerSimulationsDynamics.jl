@@ -8,7 +8,9 @@ The network is defined in a synchronous reference frame (SRF), named the RI (rea
 reference frame, rotating at ``\omega_{\text{sys}} \Omega_b``, where ``\Omega_b`` is the base frequency.
 The speed ``\omega_{\text{sys}}`` is 1.0 with [`ConstantFrequency`](@ref) or with an infinite source at
 any bus.
-Otherwise, it is the speed of the device at the reference bus with [`ReferenceBus`](@ref).
+Otherwise, it is the speed of the device at the reference bus with [`ReferenceBus`](@ref), or the one of the center of inertia with [`CenterOfInertia`](@ref): see [Speed of the Network Frame](@ref).
+
+The controls that need the frequency of their bus measure it, and do not use ``\omega_{\text{sys}}``: see [Measured Frequency of a Bus](@ref).
 
 With `Freq_Flag = 1`, an `AggregateDistributedGenerationA` applies its ramp limits `dP_lim` to a lag of 1 ms after its PI controller, so `small_signal_analysis` gives an eigenvalue near -1000 for this lag.
 Its current follows a [lag of the voltage](@ref "Lag of the Voltage") with a default of 1 ms, which gives an eigenvalue near -1000 for both values of `Freq_Flag`.
@@ -90,6 +92,11 @@ The system does not change, so the same system can be used with and without dyna
 A dynamic branch leaves the admittance matrix ``\boldsymbol{Y}`` and modifies the vector of
 complex currents in (1).
 
+In a frame that rotates at ``\omega_{\text{sys}} \Omega_b``, the voltage of an inductance has the term
+``j\omega_{\text{sys}} x \boldsymbol{i}``, and the current of a capacitance has the term
+``j\omega_{\text{sys}} c \boldsymbol{v}``.
+The static branches keep the admittances of the nominal frequency.
+
 ### Series Current
 
 For a branch ``\ell`` with a series resistance ``r`` and reactance ``x``, the real and imaginary
@@ -97,7 +104,7 @@ parts of the current are the states `Il_R` and `Il_I`:
 
 ```math
 \begin{align}
-    \frac{x}{\Omega_b} \frac{d\boldsymbol{i}_{\ell}}{dt} &= \left(\frac{\boldsymbol{v}_n}{a} - \boldsymbol{v}_m\right) - (r+jx) \boldsymbol{i}_{\ell}
+    \frac{x}{\Omega_b} \frac{d\boldsymbol{i}_{\ell}}{dt} &= \left(\frac{\boldsymbol{v}_n}{a} - \boldsymbol{v}_m\right) - (r+j\omega_{\text{sys}}x) \boldsymbol{i}_{\ell}
 \end{align}
 ```
 
@@ -112,7 +119,7 @@ For a bus ``n`` with a total shunt ``c_n`` larger than zero, the voltage is a di
 
 ```math
 \begin{align}
-     \frac{c_n}{\Omega_b} \frac{d\boldsymbol{v}_n}{dt} &=  \boldsymbol{i}_n^{\text{cap}} - jc_n\boldsymbol{v}_n
+     \frac{c_n}{\Omega_b} \frac{d\boldsymbol{v}_n}{dt} &=  \boldsymbol{i}_n^{\text{cap}} - j\omega_{\text{sys}}c_n\boldsymbol{v}_n
 \end{align}
 ```
 
@@ -126,7 +133,7 @@ An inductive shunt ``b_n < 0`` of a transformer adds a current with the states `
 
 ```math
 \begin{align}
-     \frac{1}{\Omega_b} \frac{d\boldsymbol{i}_{\mu}}{dt} &= -b_n \boldsymbol{v}_n - j\boldsymbol{i}_{\mu}
+     \frac{1}{\Omega_b} \frac{d\boldsymbol{i}_{\mu}}{dt} &= -b_n \boldsymbol{v}_n - j\omega_{\text{sys}}\boldsymbol{i}_{\mu}
 \end{align}
 ```
 
