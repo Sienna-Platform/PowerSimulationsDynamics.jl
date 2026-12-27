@@ -1,18 +1,15 @@
 # This is where we do some type piracy on the PSY types
 get_n_buses(sys::PSY.System) = length(sys.bus_numbers)
 
-function _filter_function(x::T) where {T <: PSY.StaticInjection}
-    if PSY.get_dynamic_injector(x) === nothing
-        return false
-    end
+_is_online(::PSY.StaticInjection) = true
+_is_online(unit::Union{PSY.ThermalGen, PSY.HydroGen, PSY.LogicalGenerationUnit}) =
+    PSY.get_status(unit) == PSY.OperationalStates.ONLINE
 
-    if hasfield(T, :status)
-        return PSY.get_status(x) == PSY.OperationalStates.ONLINE && PSY.get_available(x)
-    else
-        return PSY.get_available(x)
-    end
-    error("Filtering of $(PSY.get_name(x)) failed")
-end
+_filter_function(x::PSY.StaticInjection) =
+    !isnothing(PSY.get_dynamic_injector(x)) && PSY.get_available(x) && _is_online(x)
+
+_is_load(::PSY.StaticInjection) = false
+_is_load(::PSY.ElectricLoad) = true
 
 """
 Warn about each available unit with a dynamic model that the simulation ignores because the
@@ -30,21 +27,26 @@ function _warn_offline_units(sys::PSY.System)
     return
 end
 
-# The order of the types in a `System` can be different in each session. The states follow the order
-# of the units, so sort them by name.
+# A System stores its components in a Dict, so indices must not follow its iteration order.
+_sort_by_name(components) =
+    sort!(collect(components); by = x -> (PSY.get_name(x), string(nameof(typeof(x)))))
+
 function get_injectors_with_dynamics(sys::PSY.System)
-    units = collect(PSY.get_components(_filter_function, PSY.StaticInjection, sys))
-    return sort!(units; by = PSY.get_name)
+    return _sort_by_name(
+        PSY.get_components(x -> _filter_function(x), PSY.StaticInjection, sys),
+    )
 end
 
 function get_injection_without_dynamics(sys::PSY.System)
-    return PSY.get_components(
-        x ->
-            PSY.get_dynamic_injector(x) === nothing &&
-                PSY.get_available(x) &&
-                !isa(x, PSY.ElectricLoad),
-        PSY.StaticInjection,
-        sys,
+    return _sort_by_name(
+        PSY.get_components(
+            x ->
+                isnothing(PSY.get_dynamic_injector(x)) &&
+                    PSY.get_available(x) &&
+                    !_is_load(x),
+            PSY.StaticInjection,
+            sys,
+        ),
     )
 end
 
@@ -76,6 +78,15 @@ function get_dynamic_branches(
         throw(
             IS.ConflictingInputsError(
                 "Only an available Line can be a dynamic branch, and these are not: $(join(wrong, ", ")).",
+            ),
+        )
+    end
+    devices = PSY.get_dynamic_injector.(get_injectors_with_dynamics(sys))
+    repeated = intersect(PSY.get_name.(branches), PSY.get_name.(devices))
+    if !isempty(repeated)
+        throw(
+            IS.ConflictingInputsError(
+                "A dynamic branch and a dynamic device have the same name: $(join(repeated, ", ")). The simulation finds the states of both by name, so rename one of them.",
             ),
         )
     end

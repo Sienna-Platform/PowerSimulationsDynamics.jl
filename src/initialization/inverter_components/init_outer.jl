@@ -369,6 +369,10 @@ function initialize_outer!(
     if Freq_Flag == 1
         #Obtain Parameters
         K_ig = PSY.get_K_ig(active_power_control)
+        P_lim = PSY.get_P_lim(active_power_control)
+        P_lim_inner = PSY.get_P_lim_inner(active_power_control)
+        check_start_limits(dynamic_device, "active power p_ext", p_elec_out, P_lim)
+        check_start_limits(dynamic_device, "active power p_ord", p_elec_out, P_lim_inner)
         #Update States
         internal_states[state_ct] = p_elec_out
         internal_states[state_ct + 1] = p_elec_out / K_ig
@@ -398,6 +402,15 @@ function initialize_outer!(
         _set_start_voltage!(dynamic_device, inner_control, V_t)
         V_ref0 = _start_voltage(dynamic_device, inner_control)
         q_cmd -= V_t * _get_reactive_injection(inner_control, V_ref0, V_t)
+    end
+    Q_lim = PSY.get_Q_lim(reactive_power_control)
+    check_start_limits(dynamic_device, "reactive power q_oc", q_cmd, Q_lim)
+    # The current control uses the output of the voltage block only with Q_Flag = 1
+    if V_Flag == 1 && Q_Flag == 1
+        Q_lim_inner = PSY.get_Q_lim_inner(reactive_power_control)
+        V_lim = PSY.get_V_lim(reactive_power_control)
+        check_start_limits(dynamic_device, "reactive power Q_ext", q_elec_out, Q_lim_inner)
+        check_start_limits(dynamic_device, "voltage V_oc", V_t, V_lim)
     end
     # The lead gives the rest of the output
     lag_share =
@@ -457,12 +470,12 @@ function initialize_outer!(
 end
 
 # Start of the integrator of the voltage. With Q_Flag = 0, the current control does not use this
-# block, and an input that is not zero is steady only with the output outside a limit.
+# block, and an input that is not zero is steady only with the output on a limit.
 function _start_voltage_block(control, Q_Flag, q_cmd, q_elec_out, V_t)
     K_qi = PSY.get_K_qi(control)
     V_pi_in = clamp(q_cmd, PSY.get_Q_lim_inner(control)...) - q_elec_out
     (Q_Flag == 1 || iszero(V_pi_in)) && return V_t / K_qi
     V_min, V_max = PSY.get_V_lim(control)
-    V_out = V_pi_in > 0.0 ? V_max + BOUNDS_TOLERANCE : V_min - BOUNDS_TOLERANCE
+    V_out = V_pi_in > 0.0 ? V_max : V_min
     return (V_out - PSY.get_K_qp(control) * V_pi_in) / K_qi
 end

@@ -157,6 +157,9 @@ function initialize_avr!(
         @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
     else
         sol_x0 = sol.zero
+        y_ll1, _ = lead_lag(sol_x0[1] - Vm, sol_x0[2], K0, T2, T1)
+        y_ll2, _ = lead_lag(y_ll1, K0 * sol_x0[3], 1.0, K0 * T4, K0 * T3)
+        check_start_limits(dynamic_device, "regulator output Vr", y_ll2, (Va_min, Va_max))
         #Update V_ref
         PSY.set_V_ref!(avr, sol_x0[1])
         set_V_ref(dynamic_device, sol_x0[1])
@@ -167,11 +170,6 @@ function initialize_avr!(
         avr_states[2] = sol_x0[2] #Vr1
         avr_states[3] = sol_x0[3] #Vr2
         avr_states[4] = Vm #Vm
-        y_ll1, _ = lead_lag(sol_x0[1] - Vm, sol_x0[2], K0, T2, T1)
-        y_ll2, _ = lead_lag(y_ll1, K0 * sol_x0[3], 1.0, K0 * T4, K0 * T3)
-        if (y_ll2 > Va_max) || (y_ll2 < Va_min)
-            @error("Regulator Voltage V_r = $(y_ll2) outside the limits")
-        end
     end
     return
 end
@@ -233,15 +231,13 @@ function initialize_avr!(
     Se0 = saturation_function(avr, V_e0) #To do saturation function
     V_FE0 = Kd * Xad_Ifd0 + Ke * V_e0 + Se0 * V_e0
     V_r20 = V_FE0
-    if (V_r20 > Vr_max) || (V_r20 < Vr_min)
-        @error("Regulator Voltage V_R = $(V_r20) outside the limits")
-    end
-    if Tb <= eps() && Tc > eps()
-        error("AVR of $(PSY.get_name(dynamic_device)) has Tc = $Tc with Tb = $Tb")
+    for limits in ((Va_min, Va_max), (Vr_min, Vr_max))
+        check_start_limits(dynamic_device, "Vr2", V_r20, limits)
     end
     Tc_Tb_ratio = Tb <= eps() ? 0.0 : Tc / Tb
     V_r30 = -(Kf / Tf) * V_FE0
-    V_r10 = (V_r20 / Ka) - (Tc_Tb_ratio) * (V_r20 / Ka)
+    name = PSY.get_name(dynamic_device)
+    V_r10 = _lead_lag_start(name, V_r20 / Ka, ("Tc", Tc), ("Tb", Tb))
     V_ref0 = Vm0 + V_r20 / Ka
 
     #States of ESAC1A are Vm, Vr1, Vr2, Ve, Vr3
@@ -329,12 +325,7 @@ function initialize_avr!(
         @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
     else
         sol_x0 = sol.zero
-        if (sol_x0[2] >= V_max + BOUNDS_TOLERANCE) ||
-           (sol_x0[2] <= V_min - BOUNDS_TOLERANCE)
-            @error(
-                "Vr limits for AVR in $(PSY.get_name(dynamic_device)) (Vr = $(sol_x0[2])), outside its limits V_max = $V_max, Vmin = $V_min.  Consider updating the operating point."
-            )
-        end
+        check_start_limits(dynamic_device, "Vf", Vf0, (V_min, V_max))
         #Update V_ref
         PSY.set_V_ref!(avr, sol_x0[1])
         set_V_ref(dynamic_device, sol_x0[1])
@@ -416,12 +407,7 @@ function initialize_avr!(
     else # if converge
         sol_x0 = sol.zero
         Vr2_0 = (sol_x0[2] + Ta_Tb * (sol_x0[1] - Vm)) * K # K * V_LL
-        #check the limits
-        if (Vr2_0 >= V_max + BOUNDS_TOLERANCE) || (Vr2_0 <= V_min - BOUNDS_TOLERANCE)
-            @error(
-                "Vr limits for AVR in $(PSY.get_name(dynamic_device)) (Vr = $(sol_x0[2])), outside its limits V_max = $V_max, Vmin = $V_min.  Consider updating the operating point."
-            )
-        end
+        check_start_limits(dynamic_device, "Vr2", Vr2_0, (V_min, V_max))
         #Update V_ref
         PSY.set_V_ref!(avr, sol_x0[1])
         set_V_ref(dynamic_device, sol_x0[1])
@@ -461,12 +447,9 @@ function initialize_avr!(
     Kc = PSY.get_Kc(avr)
     Vr_min, Vr_max = PSY.get_Vr_lim(avr)
 
-    # Check limits to field voltage 
-    if (Vt * Vr_min - Kc * Ifd > Vf0) || (Vf0 > Vt * Vr_max - Kc * Ifd)
-        @error(
-            "Field Voltage for AVR in $(PSY.get_name(dynamic_device)) is $(Vf0) pu, which is outside its limits.  Consider updating the operating point."
-        )
-    end
+    Vf_lim = (Vt * Vr_min - Kc * Ifd, Vt * Vr_max - Kc * Ifd)
+    check_start_limits(dynamic_device, "field voltage Vf", Vf0, Vf_lim)
+    check_start_limits(dynamic_device, "voltage error Vi", Vf0 / Ka, PSY.get_Vi_lim(avr))
 
     #Update V_ref
     Vref0 = Vt + Vf0 / Ka
@@ -480,7 +463,8 @@ function initialize_avr!(
     avr_ix = get_local_state_ix(dynamic_device, PSY.EXST1)
     avr_states = @view device_states[avr_ix]
     avr_states[1] = Vt
-    avr_states[2] = (1.0 - Tc / Tb) * Vf0 / Ka
+    name = PSY.get_name(dynamic_device)
+    avr_states[2] = _lead_lag_start(name, Vf0 / Ka, ("Tc", Tc), ("Tb", Tb))
     avr_states[3] = Vf0
     avr_states[4] = -Kf / Tf * Vf0
     return
@@ -535,15 +519,10 @@ function initialize_avr!(
     Se = saturation_function(avr, Ve) #To do saturation function
     VFE = Kd * Ifd0 + Ke * Ve + Se * Ve
     Vr2 = VFE
-    if (Vr2 > Vr_max) || (Vr2 < Vr_min)
-        @error("Regulator Voltage V_R = $(Vr2) outside the limits")
-    end
+    check_start_limits(dynamic_device, "Vr2", Vr2, (Vr_min, Vr_max))
     Vr3 = -(Kf / Tf) * VFE
-    if Tb <= eps() && Tc > eps()
-        @warn "The EXAC1 of $(PSY.get_name(dynamic_device)) has Tc = $Tc with Tb = $Tb. The simulation ignores a lead without its lag."
-    end
-    Tc_Tb_ratio = Tb <= eps() ? 0.0 : Tc / Tb
-    Vr1 = (1 - Tc_Tb_ratio) * (VFE / Ka)
+    name = PSY.get_name(dynamic_device)
+    Vr1 = _lead_lag_start(name, VFE / Ka, ("Tc", Tc), ("Tb", Tb))
     Vm = Vt0
     Vref0 = Vt0 + VFE / Ka
 
@@ -596,12 +575,8 @@ function initialize_avr!(
     K_lr = PSY.get_K_lr(avr)
     I_lr = PSY.get_I_lr(avr)
 
-    # Check limits to field voltage 
-    if (Vt * Vr_min > Vf0) || (Vf0 > Vt * Vr_max - Kc * Ifd)
-        @error(
-            "Field Voltage for AVR in $(PSY.get_name(dynamic_device)) is $(Vf0) pu, which is outside its limits.  Consider updating the operating point."
-        )
-    end
+    Vf_lim = (Vt * Vr_min, Vt * Vr_max - Kc * Ifd)
+    check_start_limits(dynamic_device, "field voltage Vf", Vf0, Vf_lim)
 
     #Compute auxiliary parameters
     Itemp = K_lr * (Ifd - I_lr)
@@ -610,6 +585,8 @@ function initialize_avr!(
     # With PSS_flags = 2, the signal of the stabilizer adds to the regulator output
     pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     Va = Vf0 + Iresult - (_adds_to_V_ref(avr) ? 0.0 : _start_signal(pss))
+    check_start_limits(dynamic_device, "Va", Va, PSY.get_Va_lim(avr))
+    check_start_limits(dynamic_device, "voltage error Vi", Va / Ka, PSY.get_Vi_lim(avr))
 
     #Update V_ref
     Vref0 = Vt + Va / Ka
@@ -623,8 +600,9 @@ function initialize_avr!(
     avr_ix = get_local_state_ix(dynamic_device, PSY.ESST1A)
     avr_states = @view device_states[avr_ix]
     avr_states[1] = Vt
-    avr_states[2] = (1 - Tc / Tb) * Va / Ka
-    avr_states[3] = (1 - Tc1 / Tb1) * Va / Ka
+    name = PSY.get_name(dynamic_device)
+    avr_states[2] = _lead_lag_start(name, Va / Ka, ("Tc", Tc), ("Tb", Tb))
+    avr_states[3] = _lead_lag_start(name, Va / Ka, ("Tc1", Tc1), ("Tb1", Tb1))
     avr_states[4] = Va
     avr_states[5] = -Kf / Tf * Vf0
     return
@@ -669,40 +647,25 @@ function initialize_avr!(
     Vr = Vf0 / Vt0
     Vg = Kg * Vf0
 
-    Vr2 = max(Vr_min, ((I_lr * K_ci) - Ifd0) * K_lr)
-    if (Vr - Vr2 > eps()) # or using STRICT_NLSOLVE_F_TOLERANCE?
-
-        #Check saturation
-
-        Va = (Vr + K_m * Vg) / (K_ff + K_m)
-
-        #Check ss error according to control parameters
-        if K_ia < eps()
-            Vref0 = Va / K_pa + Vt0
-            error(
-                "AVR in $(PSY.get_name(dynamic_device)) has non positive integrator gain. Please update it.",
-            )
-        else
-            Vref0 = Vt0
-        end
-
-        if !((Vr < Vr_max) && (Vr > Vr_min))
-            @error(
-                "AVR controller in $(PSY.get_name(dynamic_device)) is saturated. Consider updating the operating point."
-            )
-        end
-    else
-        error(
-            "Current limiter of AVR in $(PSY.get_name(dynamic_device)) is activated. Consider updating the operating point.",
-        )
+    check_start_limits(dynamic_device, "Vr", Vr, (Vr_min, Vr_max))
+    # An active limiter of the field current leaves no steady state for the voltage regulator.
+    Vr1 = max(((I_lr * K_ci) - Ifd0) * K_lr, Vr_min)
+    delete!(PSY.get_ext(avr), _get_start_key("I_lr"))
+    if Vr1 < Vr - BOUNDS_TOLERANCE
+        _replace_parameter!(dynamic_device, avr, "I_lr", I_lr, 10.0 * Ifd0)
+        @warn "The field current limiter of the ST6B in $(PSY.get_name(dynamic_device)) is active at the operating point: I_lr = $I_lr allows Vr = $Vr1, and the field needs Vr = $Vr. This simulation uses I_lr = $(10.0 * Ifd0), ten times the field current, so the unit has no useful limiter. Increase I_lr or change the operating point."
     end
 
-    PSY.set_V_ref!(avr, Vref0)
-    set_V_ref(dynamic_device, Vref0)
-    @warn(
-        "I_LR parameter was updated from $(I_lr) to $(Ifd0 * 10.0) of $(PSY.get_name(dynamic_device)) to have zero current field error."
-    )
-    PSY.set_I_lr!(avr, Ifd0 * 10.0)
+    Va = (Vr + K_m * Vg) / (K_ff + K_m)
+    if K_ia < eps()
+        error(
+            "AVR in $(PSY.get_name(dynamic_device)) has non positive integrator gain. Please update it.",
+        )
+    end
+    check_start_limits(dynamic_device, "regulator output Va", Va, (Va_min, Va_max))
+
+    PSY.set_V_ref!(avr, Vt0)
+    set_V_ref(dynamic_device, Vt0)
 
     #States of ST6B [:Vm, :x_i, :x_d, :Vg]
     #Update AVR states
@@ -736,13 +699,6 @@ function initialize_avr!(
 
     #Get parameters
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
-    SW1_Flag = PSY.get_SW1_Flag(avr)
-    if SW1_Flag == 1
-        error("Source from generator terminal voltage not supported.")
-    end
-    if SW1_Flag < 1
-        @warn "The ST8C of $(PSY.get_name(dynamic_device)) has SW1_Flag = $SW1_Flag, the source from the terminal voltage. The simulation does not support this source and uses the constant source K_p."
-    end
     K_pr = PSY.get_K_pr(avr)
     K_ir = PSY.get_K_ir(avr)
     Vpi_min, Vpi_max = PSY.get_Vpi_lim(avr)
@@ -754,18 +710,17 @@ function initialize_avr!(
     Vr_min, Vr_max = PSY.get_Vr_lim(avr)
     K_f = PSY.get_K_f(avr)
     T_f = PSY.get_T_f(avr)
-    K_c1 = PSY.get_K_c1(avr)
-    K_p = PSY.get_K_p(avr)
-    K_i2 = PSY.get_K_i2(avr)
 
-    if K_i2 != 0.0
-        error("Feedforward Current for AVR ST8C not implemented yet.")
-    end
     if K_ia == 0.0
         error(
             "Integrator gain cannot be zero for AVR ST8C of $(PSY.get_name(dynamic_device))",
         )
     end
+    # The rectifiers do not depend on the states of the exciter
+    V = complex(inner_vars[VR_gen_var], inner_vars[VI_gen_var])
+    I = _terminal_current(device_states, inner_vars, dynamic_device)
+    V_b1, V_b2 = _st8c_rectifier_voltages(avr, V, I, Ifd)
+    V_b1 > 0.0 || _error_no_rectifier_voltage(avr, PSY.get_name(static), V, I, Ifd)
     #To solve V_ref, Vr
     function f!(out, x)
         V_ref = x[1]
@@ -775,24 +730,14 @@ function initialize_avr!(
         x_a3 = x[5] # Controller Integrator
         x_a4 = x[6] # Regulator Feedback
 
-        #TODO: Implement Terminal Current FF for AVR
-        V_b2 = 0.0
-        #TODO: Implement Voltage Compensation if needed
-        V_e = K_p
-
         # Compute block derivatives
         Vs = 0.0
         V_pi_in = V_ref + Vs - Vm
-        Ifd_ref, dxa1_dt = pi_block_nonwindup(V_pi_in, x_a1, K_pr, K_ir, Vpi_min, Vpi_max)
+        Ifd_ref, dxa1_dt = pi_block(V_pi_in, x_a1, K_pr, K_ir)
         Ifd_diff = Ifd_ref - x_a4
-        pi_out, dxa2_dt = pi_block_nonwindup(Ifd_diff, x_a2, K_pa, K_ia, Va_min, Va_max)
-        _, dxa3_dt = low_pass_nonwindup_mass_matrix(pi_out, x_a3, K_a, T_a, Vr_min, Vr_max)
+        pi_out, dxa2_dt = pi_block(Ifd_diff, x_a2, K_pa, K_ia)
+        _, dxa3_dt = low_pass_mass_matrix(pi_out, x_a3, K_a, T_a)
         _, dxa4_dt = low_pass_mass_matrix(Ifd, x_a4, K_f, T_f)
-
-        # Compute V_b1
-        I_n1 = K_c1 * Ifd / V_e
-        F_ex = rectifier_function(I_n1)
-        V_b1 = F_ex * V_e
 
         Efd = V_b1 * x_a3 + V_b2
 
@@ -805,24 +750,28 @@ function initialize_avr!(
         out[6] = dxa4_dt
     end
     # Initial Guess
-    V_e0 = K_p
-    I_n10 = K_c1 * Ifd / V_e0
-    F_ex0 = rectifier_function(I_n10)
-    V_b10 = F_ex0 * V_e0
-    x_a30 = Vf0 / V_b10
+    x_a30 = (Vf0 - V_b2) / V_b1
     x_a20 = x_a30 / (K_a * K_ia)
+    Ifd_ref0 = K_f * Ifd
+    check_start_limits(
+        dynamic_device,
+        "field current Ifd_ref",
+        Ifd_ref0,
+        (Vpi_min, Vpi_max),
+    )
+    check_start_limits(
+        dynamic_device,
+        "regulator output Va",
+        K_ia * x_a20,
+        (Va_min, Va_max),
+    )
+    check_start_limits(dynamic_device, "x_a3", x_a30, (Vr_min, Vr_max))
     x0 = [Vt0, Vt0, K_f * Ifd / K_ir, x_a20, x_a30, Ifd * K_f]
     sol = NLsolve.nlsolve(f!, x0; ftol = STRICT_NLSOLVE_F_TOLERANCE)
     if !NLsolve.converged(sol)
         @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
     else # if converge
         sol_x0 = sol.zero
-        Vreg = sol_x0[6]
-        if (Vreg > Vr_max) || (Vreg < Vr_min)
-            @error(
-                "Regulator Voltage V_R = $(Vreg) outside the limits for AVR of $(PSY.get_name(dynamic_device)). Consider updating its limits."
-            )
-        end
         #Update V_ref
         PSY.set_V_ref!(avr, sol_x0[1])
         set_V_ref(dynamic_device, sol_x0[1])
@@ -835,4 +784,51 @@ function initialize_avr!(
         avr_states[4] = sol_x0[5]
         avr_states[5] = sol_x0[6]
     end
+end
+
+function _set_start_values!(device::DynamicWrapper, avr::PSY.ST6B, x0)
+    _restore_parameter!(device, avr, "I_lr", PSY.get_I_lr(avr))
+    return
+end
+
+# A rectifier multiplies the regulator output, so the start needs its voltage. `gains` has the data
+# of the source voltage `V_E`, and `limit` and `Kc` are pairs of a name and a value.
+function _error_no_rectifier_voltage(
+    rectifier,
+    name,
+    V_E,
+    Ifd;
+    gains,
+    Kc,
+    limit = "" => Inf,
+)
+    cause = if V_E <= 0.0
+        "its source voltage is $V_E, with $gains"
+    elseif last(limit) <= 0.0
+        "its limit is $(first(limit)) = $(last(limit))"
+    else
+        "the field current blocks it, with $(first(Kc)) = $(last(Kc)), field current = $Ifd and source voltage = $V_E"
+    end
+    error("The $rectifier of $name gives no voltage at the start: $cause.")
+end
+
+function _error_no_rectifier_voltage(avr::PSY.ST8C, name, V, I, Ifd)
+    flag, K_p = PSY.get_SW1_Flag(avr), PSY.get_K_p(avr)
+    gains = flag < 2 ? "K_p = $K_p and K_i1 = $(PSY.get_K_i1(avr))" : "K_p = $K_p"
+    return _error_no_rectifier_voltage(
+        "first rectifier of the ST8C",
+        name,
+        _st8c_source_voltage(avr, V, I),
+        Ifd;
+        gains = "SW1_Flag = $flag, $gains",
+        limit = "VB1_max" => PSY.get_VB1_max(avr),
+        Kc = "K_c1" => PSY.get_K_c1(avr),
+    )
+end
+
+# Start of the state of a lead-lag block with the steady output `y0`. A lead needs its lag.
+function _lead_lag_start(name, y0, (lead, T_lead), (lag, T_lag))
+    T_lag > 0.0 && return (1 - T_lead / T_lag) * y0
+    T_lead > 0.0 && error("AVR of $name has $lead = $T_lead with $lag = 0")
+    return y0
 end

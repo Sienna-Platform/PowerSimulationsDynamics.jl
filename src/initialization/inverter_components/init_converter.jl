@@ -1,3 +1,14 @@
+# This converter measures the voltage of its bus. An LCLFilter gives another voltage, and `atan` gives
+# an angle between -π and π.
+function _check_filter_angle(static::PSY.StaticInjection, θ, bus_angle)
+    isapprox(θ, bus_angle) || throw(
+        IS.ConflictingInputsError(
+            "Device $(PSY.get_name(static)): its RenewableEnergyConverterTypeA starts at a voltage angle of $θ rad, and its bus has $bus_angle rad. Use an RLFilter, and a power flow with the angle of this bus between -π and π.",
+        ),
+    )
+    return
+end
+
 function initialize_converter!(
     device_states,
     static::PSY.StaticInjection,
@@ -34,12 +45,12 @@ function initialize_converter!(
     L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Get inner vars
-    V_R = inner_vars[Vr_cnv_var]
-    V_I = inner_vars[Vi_cnv_var]
+    V_R = inner_vars[Vr_filter_var]
+    V_I = inner_vars[Vi_filter_var]
     θ = atan(V_I, V_R)
     bus = PSY.get_bus(static)
     _, bus_angle = get_voltage(op, bus)
-    @assert isapprox(θ, bus_angle)
+    _check_filter_angle(static, θ, bus_angle)
     V_t = sqrt(V_R^2 + V_I^2)
     Iq_external = inner_vars[Ii_cnv_var]
     Ip_external = inner_vars[Ir_cnv_var]

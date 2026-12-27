@@ -9,6 +9,14 @@ function initialize_dynamic_device!(
 
     #Initialize Machine and Shaft: δ and ω
     initialize_mach_shaft!(device_states, static, op, dynamic_device, initial_inner_vars)
+    #Set the field current for the AVR
+    _update_inner_vars!(
+        device_states,
+        device_states,
+        1.0,
+        initial_inner_vars,
+        dynamic_device,
+    )
     #Initialize extra Shaft states
     initialize_shaft!(device_states, static, dynamic_device, initial_inner_vars)
     #Initialize AVR
@@ -47,7 +55,62 @@ function initialize_dynamic_device!(
     initialize_converter!(device_states, static, op, dynamic_device, initial_inner_vars)
     #Initialize InnerLoop
     initialize_inner!(device_states, static, dynamic_device, initial_inner_vars)
+    _check_start_current(
+        PSY.get_inner_control(dynamic_device),
+        dynamic_device,
+        device_states,
+        initial_inner_vars,
+    )
     return device_states
+end
+
+# Only this inner control uses the limiter.
+_check_start_current(::PSY.InnerControl, dynamic_device, device_states, inner_vars) =
+    nothing
+function _check_start_current(
+    ::PSY.VoltageModeControl,
+    dynamic_device,
+    device_states,
+    inner_vars,
+)
+    # At the start, the current reference is the current of the converter.
+    ix = get_input_port_ix(dynamic_device, PSY.VoltageModeControl)
+    I_ri = device_states[ix[3:4]]
+    Id, Iq = ri_dq(inner_vars[θ_oc_var] + pi / 2) * I_ri
+    limiter = PSY.get_current_limitation(dynamic_device)
+    return _check_start_current(limiter, dynamic_device, Id, Iq)
+end
+
+_check_start_current(
+    ::Union{Nothing, PSY.CurrentLimitation},
+    dynamic_device,
+    Id::Float64,
+    Iq::Float64,
+) = nothing
+function _check_start_current(
+    limiter::PSY.InstantaneousOutputCurrentLimiter,
+    dynamic_device,
+    Id::Float64,
+    Iq::Float64,
+)
+    Id_max, Iq_max = PSY.get_Id_max(limiter), PSY.get_Iq_max(limiter)
+    check_start_limits(dynamic_device, "current reference Id", Id, (-Id_max, Id_max))
+    check_start_limits(dynamic_device, "current reference Iq", Iq, (-Iq_max, Iq_max))
+    return
+end
+function _check_start_current(
+    limiter::Union{
+        PSY.MagnitudeOutputCurrentLimiter,
+        PSY.SaturationOutputCurrentLimiter,
+        PSY.HybridOutputCurrentLimiter,
+    },
+    dynamic_device,
+    Id::Float64,
+    Iq::Float64,
+)
+    limits = (0.0, PSY.get_I_max(limiter))
+    check_start_limits(dynamic_device, "current reference I", hypot(Id, Iq), limits)
+    return
 end
 
 function initialize_static_device!(::StaticLoadWrapper, ::OperatingPoint)
@@ -59,42 +122,22 @@ function initialize_static_device!(
     op::OperatingPoint,
 ) where {T <: BusCategory}
     #PowerFlow Data
-    P0, Q0 = get_power(op, device.device)
-    Vm, θ = get_voltage(op, PSY.get_bus(device))
-    S0 = P0 + Q0 * 1im
-    V_R = Vm * cos(θ)
-    V_I = Vm * sin(θ)
-    V = V_R + V_I * 1im
-    I = conj(S0 / V)
-    I_R = real(I)
-    I_I = imag(I)
-    R_th = PSY.get_R_th(device.device, u"CU")
-    X_th = PSY.get_X_th(device.device, u"CU")
-    Zmag = R_th^2 + X_th^2
-
-    function f!(out, x)
-        V_R_internal = x[1]
-        V_I_internal = x[2]
-
-        out[1] =
-            R_th * (V_R_internal - V_R) / Zmag + X_th * (V_I_internal - V_I) / Zmag - I_R
-        out[2] =
-            R_th * (V_I_internal - V_I) / Zmag - X_th * (V_R_internal - V_R) / Zmag - I_I
-    end
-    x0 = [V_R, V_I]
-    sol = NLsolve.nlsolve(f!, x0)
-    if !NLsolve.converged(sol)
-        @warn("Initialization in Source failed")
-    else
-        sol_x0 = sol.zero
-        #Update terminal voltages
-        V_internal = sqrt(sol_x0[1]^2 + sol_x0[2]^2)
-        θ_internal = atan(sol_x0[2], sol_x0[1])
-        PSY.set_internal_voltage!(device.device, V_internal * u"CU")
-        PSY.set_internal_angle!(device.device, θ_internal)
-        set_V_ref(device, PSY.get_internal_voltage(device.device, u"CU"))
-        set_θ_ref(device, PSY.get_internal_angle(device.device))
-    end
+    source = get_device(device)
+    base_conversion = get_system_base_power(device) / PSY.get_base_power(source)
+    P0, Q0 = get_power(op, source) ./ base_conversion # in pu (system base)
+    Vm, θ = get_voltage(op, PSY.get_bus(source))
+    V = Vm * cis(θ)
+    I = conj(complex(P0, Q0) / V)
+    R_th = PSY.get_R_th(source, u"CU") * base_conversion
+    X_th = PSY.get_X_th(source, u"CU") * base_conversion
+    # The current flows out of the source.
+    V_source = V + complex(R_th, X_th) * I
+    V_internal = abs(V_source)
+    θ_internal = angle(V_source)
+    PSY.set_internal_voltage!(source, V_internal * u"CU")
+    PSY.set_internal_angle!(source, θ_internal)
+    set_V_ref(device, V_internal)
+    set_θ_ref(device, θ_internal)
     return
 end
 
@@ -107,59 +150,51 @@ function initialize_dynamic_device!(
     device_states = zeros(PSY.get_n_states(dynamic_device))
 
     #PowerFlow Data
-    P0, Q0 = get_model_power(op, source)
+    Sbase = get_system_base_power(dynamic_device)
+    P0, Q0 = get_power(op, source) .* (PSY.get_base_power(source) / Sbase) # in pu (system base)
     Vm, θ = get_voltage(op, PSY.get_bus(source))
-    S0 = P0 + Q0 * 1im
-    V_R = Vm * cos(θ)
-    V_I = Vm * sin(θ)
-    V = V_R + V_I * 1im
-    I = conj(S0 / V)
-    I_R = real(I)
-    I_I = imag(I)
-    R_th = PSY.get_R_th(get_device(dynamic_device))
-    X_th = PSY.get_X_th(get_device(dynamic_device))
-    Zmag = R_th^2 + X_th^2
-    function f!(out, x)
-        V_R_internal = x[1]
-        V_I_internal = x[2]
-
-        out[1] =
-            R_th * (V_R_internal - V_R) / Zmag + X_th * (V_I_internal - V_I) / Zmag - I_R
-        out[2] =
-            R_th * (V_I_internal - V_I) / Zmag - X_th * (V_R_internal - V_R) / Zmag - I_I
-    end
-    x0 = [V_R, V_I]
-    sol = NLsolve.nlsolve(f!, x0)
-    if !NLsolve.converged(sol)
-        @warn("Initialization in Periodic Variable Source failed")
-    else
-        sol_x0 = sol.zero
-        #Update terminal voltages
-        V_internal = sqrt(sol_x0[1]^2 + sol_x0[2]^2)
-        θ_internal = atan(sol_x0[2], sol_x0[1])
-
-        V_internal_freqs = 0.0
-        V_freqs = PSY.get_internal_voltage_frequencies(get_device(dynamic_device))
-        V_coeff = PSY.get_internal_voltage_coefficients(get_device(dynamic_device))
-        for (ix, ω) in enumerate(V_freqs)
-            V_internal_freqs += V_coeff[ix][2]     #sin(0) = 0; cos(0)=1
-        end
-
-        θ_internal_freqs = 0.0
-        θ_freqs = PSY.get_internal_angle_frequencies(get_device(dynamic_device))
-        θ_coeff = PSY.get_internal_angle_coefficients(get_device(dynamic_device))
-        for (ix, ω) in enumerate(θ_freqs)
-            θ_internal_freqs += θ_coeff[ix][2]     #sin(0) = 0; cos(0)=1
-        end
-        V_internal_bias = V_internal - V_internal_freqs
-        θ_internal_bias = θ_internal - θ_internal_freqs
-
-        device_states[1] = V_internal
-        device_states[2] = θ_internal
-        PSY.set_internal_voltage_bias!(get_device(dynamic_device), V_internal_bias)
-        PSY.set_internal_angle_bias!(get_device(dynamic_device), θ_internal_bias)
-    end
+    V = Vm * cis(θ)
+    I = conj(complex(P0, Q0) / V)
+    base_conversion = Sbase / PSY.get_base_power(dynamic_device)
+    R_th = PSY.get_R_th(get_device(dynamic_device)) * base_conversion
+    X_th = PSY.get_X_th(get_device(dynamic_device)) * base_conversion
+    # The current flows out of the source.
+    V_source = V + complex(R_th, X_th) * I
+    device_states[1] = abs(V_source)
+    device_states[2] = angle(V_source)
     return device_states
+end
+
+# Value at time `t` of a series of a `PeriodicVariableSource`, which is at rest before t = 0
+_get_series(frequencies, coefficients, t) = sum(
+    a * sin(ω * max(t, 0.0)) + b * cos(ω * max(t, 0.0)) for
+    (ω, (a, b)) in zip(frequencies, coefficients);
+    init = 0.0,
+)
+
+"""
+Set the parts of a device that depend on the start time, from its initial states.
+"""
+_set_start_time!(::DynamicWrapper, ::AbstractVector, ::Float64) = nothing
+function _set_start_time!(
+    wrapper::DynamicWrapper{PSY.PeriodicVariableSource},
+    states::AbstractVector,
+    t_start::Float64,
+)
+    source = get_device(wrapper)
+    V_series = _get_series(
+        PSY.get_internal_voltage_frequencies(source),
+        PSY.get_internal_voltage_coefficients(source),
+        t_start,
+    )
+    θ_series = _get_series(
+        PSY.get_internal_angle_frequencies(source),
+        PSY.get_internal_angle_coefficients(source),
+        t_start,
+    )
+    PSY.set_internal_voltage_bias!(source, states[1] - V_series)
+    PSY.set_internal_angle_bias!(source, states[2] - θ_series)
+    return
 end
 
 function initialize_dynamic_device!(branch::BranchWrapper, op::OperatingPoint)
@@ -202,7 +237,6 @@ function initialize_dynamic_device!(
     A = PSY.get_A(dynamic_device)
     B = PSY.get_B(dynamic_device)
     C = PSY.get_C(dynamic_device)
-    base_power = PSY.get_base_power(dynamic_device)
     X_ad = PSY.get_X_ad(dynamic_device)
     X_aq = PSY.get_X_aq(dynamic_device)
 
@@ -294,7 +328,6 @@ function initialize_dynamic_device!(
     A = PSY.get_A(dynamic_device)
     B = PSY.get_B(dynamic_device)
     C = PSY.get_C(dynamic_device)
-    base_power = PSY.get_base_power(dynamic_device)
     X_ss = PSY.get_X_ss(dynamic_device)
     X_rr = PSY.get_X_rr(dynamic_device)
     X_p = PSY.get_X_p(dynamic_device)
@@ -393,17 +426,12 @@ function initialize_dynamic_device!(
     Rmin = PSY.get_Rmin(dynamic_device)
     Vmax = PSY.get_Vmax(dynamic_device)
     Vmin = PSY.get_Vmin(dynamic_device)
-    Cbase = PSY.get_CBase(dynamic_device)
     Mbase = PSY.get_base_power(dynamic_device)
     Rbase = Mbase
 
     # PowerFlow Data
-    Q0 = get_power(op, device)[2] * PSY.get_base_power(device) / Sbase # in pu (system base)
-    # TODO: V_abs is the voltage magnitude on the high side of generator step-up transformer, if present.
     V_abs, _ = get_voltage(op, PSY.get_bus(device))
-    Y = Q0 / V_abs^2
-
-    V_ref0 = V_abs - (Cbase / Sbase - Y) * 1 / K * Sbase / Mbase
+    V_ref0 = _start_V_ref(dynamic_device, device, op, Sbase)
 
     # update V_ref
     set_V_ref(dynamic_wrapper, V_ref0)
@@ -411,13 +439,8 @@ function initialize_dynamic_device!(
     thy = K * (V_abs - V_ref0)
     vr2 = thy
 
-    if (thy > Vmax) || (thy < Vmin)
-        @error("Thyristor state thy = $(thy) outside the limits")
-    end
-
-    if (vr2 > 1) || (vr2 < Rmin / Rbase)
-        @error("Regulator state vr2 = $(vr2) outside the limits")
-    end
+    check_start_limits(dynamic_wrapper, "thy", thy, (Rmin / Rbase, 1.0))
+    check_start_limits(dynamic_wrapper, "vr2", vr2, (Vmin, Vmax))
 
     device_states[1] = K * (V_abs - V_ref0) # thy
     device_states[2] = 0.0 # vr1
@@ -445,7 +468,6 @@ function initialize_dynamic_device!(
     lg = PSY.get_lg(dynamic_device)
     kiv = PSY.get_kiv(dynamic_device)
     kic = PSY.get_kic(dynamic_device)
-    base_power = PSY.get_base_power(dynamic_device)
 
     #PowerFlow Data
     P0, Q0 = get_model_power(op, device) # in pu (motor base)
@@ -524,6 +546,20 @@ function initialize_dynamic_device!(
     return device_states
 end
 
+function _start_power_factor_angle(
+    device::PSY.AggregateDistributedGenerationA,
+    P0::Float64,
+    Q0::Float64,
+)
+    abs(P0) > BOUNDS_TOLERANCE && return atan(Q0 / P0)
+    if PSY.get_Pf_Flag(device) == 1 && abs(Q0) > BOUNDS_TOLERANCE
+        error(
+            "Device $(PSY.get_name(device)) starts with an active power of $P0 pu and a reactive power of $Q0 pu, so `Pf_Flag = 1` has no power factor to hold. Use `Pf_Flag = 0`.",
+        )
+    end
+    return 0.0
+end
+
 function initialize_dynamic_device!(
     dynamic_wrapper::DynamicWrapper{PSY.AggregateDistributedGenerationA},
     static::PSY.StaticInjection,
@@ -554,23 +590,14 @@ function initialize_dynamic_device!(
     Ip_cmd = Ip / Mult
     Iq_cmd = Iq / Mult
     Ip_min, Ip_max, Iq_min, Iq_max = current_limit_logic(dynamic_device, Ip_cmd, Iq_cmd)
-    if Ip_cmd >= Ip_max + BOUNDS_TOLERANCE || Ip_min - BOUNDS_TOLERANCE >= Ip_cmd
-        @error(
-            "Inverter $(PSY.get_name(static)) active current $(Ip_cmd) out of limits $(Ip_min) $(Ip_max). Check Power Flow or Parameters"
-        )
-    end
-
-    if Iq_cmd >= Iq_max + BOUNDS_TOLERANCE || Iq_min - BOUNDS_TOLERANCE >= Iq_cmd
-        @error(
-            "Inverter $(PSY.get_name(static)) reactive current $(Iq_cmd) out of limits $(Iq_min) $(Iq_max). Check Power Flow or Parameters"
-        )
-    end
+    check_start_limits(dynamic_wrapper, "active current Ip", Ip_cmd, (Ip_min, Ip_max))
+    check_start_limits(dynamic_wrapper, "reactive current Iq", Iq_cmd, (Iq_min, Iq_max))
 
     Pord = Ip_cmd * max(Vmeas, 0.01)
     dPord = Pord
     Pmeas = Pord
     Q_V = Iq_cmd
-    pfaref = atan(Q0 / P0)
+    pfaref = _start_power_factor_angle(dynamic_device, P0, Q0)
     Qref = Iq_cmd * max(Vmeas, 0.01)
     Freq_Flag = PSY.get_Freq_Flag(dynamic_device)
     if Freq_Flag == 0
@@ -585,6 +612,7 @@ function initialize_dynamic_device!(
     elseif Freq_Flag == 1
         Pref = Pmeas
         PowerPI = dPord
+        check_start_limits(dynamic_wrapper, "Pord", Pord, PSY.get_P_lim(dynamic_device))
         device_states[1] = Vmeas
         device_states[2] = Pmeas
         device_states[3] = Q_V
@@ -599,18 +627,8 @@ function initialize_dynamic_device!(
         @error "Unsupported value of Freq_Flag"
     end
 
-    #See Note 2 on PSSE Documentation
-    Vref0 = PSY.get_V_ref(dynamic_device)
-    K_qv = PSY.get_K_qv(dynamic_device)
-    (dbd1, dbd2) = PSY.get_dbd_pnts(dynamic_device)
-    if Vref0 == 0.0
-        Vref = Vmeas
-    elseif dbd1 <= (Vref0 - Vmeas) * K_qv <= dbd2
-        Vref = Vref0
-    else
-        Vref = Vmeas
-    end
-
+    Vref =
+        _start_V_ref(dynamic_device, static, op, get_system_base_power(dynamic_wrapper))
     set_P_ref(dynamic_wrapper, Pref)
     PSY.set_P_ref!(dynamic_device, Pref)
     set_Q_ref(dynamic_wrapper, Qref)

@@ -23,6 +23,15 @@ function initialize_voltages!(
     return
 end
 
+# An operating point outside a limit is not a steady state.
+function check_start_limits(device, variable, value, limits)
+    low, high = limits
+    low - BOUNDS_TOLERANCE <= value <= high + BOUNDS_TOLERANCE && return
+    error(
+        "The operating point of $(PSY.get_name(device)) is outside a limit: $variable = $value, with limits ($low, $high). Change the operating point or the limits.",
+    )
+end
+
 function initialize_static_injection!(inputs::SimulationInputs)
     @debug "Updating Source internal voltage magnitude and angle"
     static_injection_devices = get_static_injectors(inputs)
@@ -58,7 +67,8 @@ function _initialization_debug(
         [1.0],
         zeros(100),
         dynamic_device,
-        0,
+        nothing,
+        REST_TIME,
     )
     for (ix, state) in enumerate(PSY.get_states(dynamic_device))
         @debug state residual[ix]
@@ -85,7 +95,7 @@ function initialize_dynamic_injection!(
             n_states = PSY.get_n_states(dynamic_device)
             _inner_vars = @view initial_inner_vars[get_inner_vars_index(dynamic_device)]
             x0_device = initialize_dynamic_device!(dynamic_device, static, op, _inner_vars)
-            @assert length(x0_device) == n_states
+            IS.@assert_op length(x0_device) == n_states
             ix_range = get_ix_range(dynamic_device)
             initial_guess[ix_range] = x0_device
             @debug _initialization_debug(dynamic_device, static, op, x0_device)
@@ -136,11 +146,9 @@ function check_valid_values(initial_guess::Vector{Float64}, inputs::SimulationIn
                 push!(invalid_initial_guess, "$(PSY.get_name(device)) - :ω")
             end
         end
-        all(isfinite, initial_guess) && continue
-        for state in get_global_index(device)
-            if state.second ∈ i
-                push!(invalid_initial_guess, "$device - $(state.first)")
-            end
+        for (state, ix) in device_index
+            isfinite(initial_guess[ix]) && continue
+            push!(invalid_initial_guess, "$(PSY.get_name(device)) - $(repr(state))")
         end
     end
 
@@ -152,35 +160,46 @@ function check_valid_values(initial_guess::Vector{Float64}, inputs::SimulationIn
     return BUILD_IN_PROGRESS
 end
 
+function _initialize_devices!(
+    x0_init::Vector{Float64},
+    inputs::SimulationInputs,
+    system::PSY.System,
+)
+    initialize_voltages!(x0_init, inputs, system)
+    TimerOutputs.@timeit BUILD_TIMER "Initialize Static Injectors" begin
+        status = initialize_static_injection!(inputs)
+    end
+    status == BUILD_FAILED && return status
+    TimerOutputs.@timeit BUILD_TIMER "Initialize Dynamic Injectors" begin
+        status = initialize_dynamic_injection!(x0_init, inputs, system)
+    end
+    status == BUILD_FAILED && return status
+    TimerOutputs.@timeit BUILD_TIMER "Initialize Dynamic Branches" begin
+        status = initialize_dynamic_branches!(x0_init, inputs)
+    end
+    return status
+end
+
 # Default implementation for both models. This implementation is to future proof if there is
 # a divergence between the required build methods
 function _calculate_initial_guess!(x0_init::Vector{Float64}, sim::Simulation)
     inputs = get_simulation_inputs(sim)
-    @assert sim.status == BUILD_INCOMPLETE
-    while sim.status == BUILD_INCOMPLETE
-        @debug "Start state intialization routine"
-        initialize_voltages!(sim.x0_init, inputs, get_system(sim))
-        TimerOutputs.@timeit BUILD_TIMER "Initialize Static Injectors" begin
-            sim.status = initialize_static_injection!(inputs)
-        end
-        TimerOutputs.@timeit BUILD_TIMER "Initialize Dynamic Injectors" begin
-            sim.status = initialize_dynamic_injection!(sim.x0_init, inputs, get_system(sim))
-        end
-        if has_dyn_lines(inputs)
-            TimerOutputs.@timeit BUILD_TIMER "Initialize Dynamic Branches" begin
-                sim.status = initialize_dynamic_branches!(sim.x0_init, inputs)
-            end
-        else
-            @debug "No Dynamic Branches in the system"
-        end
-        sim.status = check_valid_values(sim.x0_init, inputs)
-    end
+    IS.@assert_op sim.status == BUILD_INCOMPLETE
+    @debug "Start state intialization routine"
+    sim.status = _initialize_devices!(sim.x0_init, inputs, get_system(sim))
+    sim.status == BUILD_FAILED && return
+    sim.status = check_valid_values(sim.x0_init, inputs)
     return
 end
 
 function precalculate_initial_conditions!(x0_init::Vector{Float64}, sim::Simulation)
     _calculate_initial_guess!(x0_init, sim)
-    return sim.status != BUILD_FAILED
+    sim.status == BUILD_FAILED && return false
+    for device in get_dynamic_injectors(get_simulation_inputs(sim))
+        x0_device = view(sim.x0_init, get_ix_range(device))
+        _set_start_time!(device, x0_device, first(get_tspan(sim)))
+    end
+    return true
 end
 
 """
@@ -241,15 +260,7 @@ function set_operating_point!(
     inputs::SimulationInputs,
     system::PSY.System,
 )
-    status = BUILD_INCOMPLETE
-    while status == BUILD_INCOMPLETE
-        initialize_voltages!(x0_init, inputs, system)
-        status = initialize_static_injection!(inputs)
-        status = initialize_dynamic_injection!(x0_init, inputs, system)
-        status = initialize_dynamic_branches!(x0_init, inputs)
-        status = SIMULATION_INITIALIZED
-    end
-    if status != SIMULATION_INITIALIZED
+    if _initialize_devices!(x0_init, inputs, system) == BUILD_FAILED
         error("Failed to find operating point")
     end
     return

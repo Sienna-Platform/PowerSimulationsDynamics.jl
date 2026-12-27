@@ -10,7 +10,8 @@ struct ConstantFrequency end
 Frequency-reference mode that tracks the frequency state at the reference bus.
 
 If a dynamic injector at the slack bus provides a compatible frequency state,
-that state is used as the network frequency reference.
+that state is used as the network frequency reference. With several of them, the one with the
+largest base power is the reference, and the first name decides between equal ones.
 
 An infinite source, `Source` or `PeriodicVariableSource`, has constant frequency. A system with
 one at any bus uses [`ConstantFrequency`](@ref) instead.
@@ -22,13 +23,9 @@ _is_infinite_source(::DynamicWrapper) = false
 _is_infinite_source(::StaticWrapper{PSY.Source}) = true
 _is_infinite_source(::DynamicWrapper{PSY.PeriodicVariableSource}) = true
 
-function _get_frequency_state(d::DynamicWrapper{T}) where {T <: PSY.DynamicGenerator}
-    return get_global_index(d)[:ω]
-end
-
-function _get_frequency_state(d::DynamicWrapper{T}) where {T <: PSY.DynamicInverter}
-    return get_global_index(d)[:ω_oc]
-end
+# Index of the speed of a machine or of a grid-forming inverter, or `nothing` without such a state.
+_get_frequency_state(wrapper::DynamicWrapper) =
+    get(get_global_index(wrapper), :ω, get(get_global_index(wrapper), :ω_oc, nothing))
 
 _has_droop(control) = !iszero(PSY.get_D_dn(control)) || !iszero(PSY.get_D_up(control))
 
@@ -87,26 +84,22 @@ function get_frequency_reference!(
         )
     end
     ref_devices = filter(x -> get_bus_category(x) == SLACKBus, dynamic_injection_data)
-    if length(ref_devices) > 1
-        ref_devices = filter(
-            x ->
-                (haskey(get_global_index(x), :ω_oc) || haskey(get_global_index(x), :ω)),
-            ref_devices,
-        )
-        if isempty(ref_devices)
-            throw(
-                IS.ConflictingInputsError(
-                    "ReferenceBus model requires at least one generator with frequency controls.",
-                ),
-            )
-        end
-        ref_devices = sort(ref_devices; by = x -> PSY.get_base_power(x))
-    elseif length(ref_devices) < 1
+    if isempty(ref_devices)
         throw(
             IS.ConflictingInputsError(
                 "ReferenceBus model requires at least one bus of type ACBusTypes.REF with a DynamicInjection or Source device connected to it",
             ),
         )
     end
-    return _get_frequency_state(first(ref_devices))
+    candidates = filter(!isnothing ∘ _get_frequency_state, ref_devices)
+    if isempty(candidates)
+        throw(
+            IS.ConflictingInputsError(
+                "ReferenceBus model requires a unit with a frequency state at the bus of type ACBusTypes.REF, and $(join(PSY.get_name.(ref_devices), ", ")) has none. Use ConstantFrequency, or set another bus as reference.",
+            ),
+        )
+    end
+    # Base powers are in MVA. The name decides between units of equal size.
+    sort!(candidates; by = x -> (-PSY.get_base_power(x), PSY.get_name(x)))
+    return _get_frequency_state(first(candidates))
 end

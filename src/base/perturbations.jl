@@ -495,9 +495,9 @@ function _find_device_index(inputs::SimulationInputs, device::PSY.ElectricLoad)
 end
 
 # Term of the load model that each signal of a LoadChange sets
-_load_signals(::Union{PSY.PowerLoad, PSY.ExponentialLoad}) =
+_load_signals(::Union{ConstantPowerLoads, PSY.ExponentialLoad}) =
     (P_ref = :P_power, P_ref_power = :P_power, Q_ref = :Q_power, Q_ref_power = :Q_power)
-_load_signals(::PSY.StandardLoad) = (
+_load_signals(::ZIPLoads) = (
     P_ref = :P_impedance,
     P_ref_impedance = :P_impedance,
     P_ref_power = :P_power,
@@ -512,12 +512,12 @@ _load_signals(ld::PSY.ElectricLoad) = error(
 )
 
 # Terms of a load in the data of the System, on the base of the load
-_load_terms(ld::Union{PSY.PowerLoad, PSY.ExponentialLoad}) =
+_load_terms(ld::Union{ConstantPowerLoads, PSY.ExponentialLoad}) =
     Dict(
         :P_power => PSY.get_active_power(ld, u"CU"),
         :Q_power => PSY.get_reactive_power(ld, u"CU"),
     )
-_load_terms(ld::PSY.StandardLoad) = Dict(
+_load_terms(ld::ZIPLoads) = Dict(
     :P_power => PSY.get_constant_active_power(ld, u"CU"),
     :P_current => PSY.get_current_active_power(ld, u"CU"),
     :P_impedance => PSY.get_impedance_active_power(ld, u"CU"),
@@ -564,12 +564,12 @@ function _set_load_term!(
 end
 
 function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadChange)
-    wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
     ld = _get_simulation_load(sys, pert.device)
     if !PSY.get_available(ld)
         @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
         return Returns(nothing)
     end
+    wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
     term = get(_load_signals(ld), pert.signal, nothing)
     if isnothing(term)
         error(
@@ -636,12 +636,12 @@ function _trip_load!(
 end
 
 function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadTrip)
-    wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
     ld = _get_simulation_load(sys, pert.device)
     if !PSY.get_available(ld)
         @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
         return Returns(nothing)
     end
+    wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
     base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(sys)
     return (integrator) -> begin
         wrapper = get_static_loads(integrator.p)[wrapped_device_ix]
@@ -654,7 +654,7 @@ end
 function _find_zip_load_ix(
     inputs::SimulationInputs,
     device::U,
-) where {U <: Union{PSY.PowerLoad, PSY.StandardLoad, PSY.ExponentialLoad}}
+) where {U <: Union{ConstantPowerLoads, ZIPLoads, PSY.ExponentialLoad}}
     if !isnothing(PSY.get_dynamic_injector(device))
         throw(
             IS.ConflictingInputsError(

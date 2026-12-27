@@ -28,7 +28,7 @@ function _calculate_forwardiff_jacobian(
         dx0,            #derivatives equal to zero
         x,              #states
         sim.inputs,     #Parameters
-        0.0,            #time equals to zero.
+        REST_TIME,
     )
     out = zeros(var_count) #Define a vector of zeros for the output
     jacobian = ForwardDiff.jacobian(sysf!, out, x_eval)
@@ -44,7 +44,7 @@ function _calculate_forwardiff_jacobian(
         dx,            #derivatives equal to zero
         x,              #states
         sim.inputs,     #Parameters
-        0.0,            #time equals to zero.
+        REST_TIME,
     )
     dx = zeros(var_count) #Define a vector of zeros for the output
     jacobian = ForwardDiff.jacobian(sysf!, dx, x_eval)

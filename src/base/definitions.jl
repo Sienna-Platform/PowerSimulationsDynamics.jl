@@ -116,6 +116,7 @@ const SIMULATION_ACCEPTED_KWARGS = [
     :file_level,
     :console_level,
     :frequency_reference,
+    :power_flow,
     :use_constant_power_loads_in_pf,
     :dynamic_branches,
     :all_lines_dynamic,
@@ -130,14 +131,29 @@ const RELAXED_NLSOLVE_F_TOLERANCE = :1e-6
 const STRICT_NLSOLVE_F_TOLERANCE = :1e-9
 const NLSOLVE_X_TOLERANCE = :1e-9
 const MINIMAL_ACCEPTABLE_NLSOLVE_F_TOLERANCE = :1e-4
+# Largest algebraic residual of given states without a warning. The states of a run at the default
+# tolerances have about 1e-5, but some have 5e-3 in a network with very short lines. The states of
+# another network have 1e-2 or more.
+const MAX_GIVEN_STATES_RESIDUAL = 1e-3
 const MAX_INIT_RESIDUAL = 10.0
+# Time that gives the equilibrium: a `PeriodicVariableSource` is at rest before t = 0
+const REST_TIME = -Inf
 const MAX_NLSOLVE_INTERATIONS = 10
 const BOUNDS_TOLERANCE = 1e-6
+# Largest difference between `frequency_ref` and the frequency of the system without a warning
+const FREQUENCY_REF_TOLERANCE = 0.05
 
 const SIMULATION_LOG_FILENAME = "power-simulations-dynamics.log"
 
 const ACCEPTED_CONTROL_REFS = [:V_ref, :ω_ref, :P_ref, :Q_ref]
 
+# Loads without a dynamic model that the power flow holds at constant power.
+const ConstantPowerLoads = Union{
+    PSY.PowerLoad,
+    PSY.InterruptiblePowerLoad,
+    PSY.ShiftablePowerLoad,
+    PSY.MotorLoad,
+}
 const ZIPLoads = Union{PSY.StandardLoad, PSY.InterruptibleStandardLoad}
 
 const ACCEPTED_LOADCHANGE_REFS = [
@@ -151,10 +167,10 @@ const ACCEPTED_LOADCHANGE_REFS = [
     :Q_ref_current,
 ]
 
+# `save_idxs` is not here, because the results need all the states, in the order of the model.
 const DIFFEQ_SOLVE_KWARGS = [
     :dense,
     :saveat,
-    :save_idxs,
     :tstops,
     :d_discontinuities,
     :save_everystep,
@@ -171,17 +187,10 @@ const DIFFEQ_SOLVE_KWARGS = [
     :force_dtmin,
     :internalnorm,
     :controller,
-    :gamma,
-    :beta1,
-    :beta2,
-    :qmax,
-    :qmin,
-    :qsteady_min,
-    :qsteady_max,
-    :qoldinit,
     :failfactor,
     :calck,
     :alias_u0,
+    :alias,
     :maxiters,
     :callback,
     :isoutofdomain,
@@ -196,7 +205,7 @@ const DIFFEQ_SOLVE_KWARGS = [
     :dense_errors,
     :weak_timeseries_errors,
     :weak_dense_errors,
-    :calculate_errors,
+    :calculate_error,
     :initializealg,
     :alg,
     :save_noise,
@@ -213,6 +222,14 @@ const DIFFEQ_SOLVE_KWARGS = [
     :second_time,
     :prob_choice,
 ]
+const EXECUTE_ACCEPTED_KWARGS = [
+    DIFFEQ_SOLVE_KWARGS
+    :auto_abstol
+    :enable_progress_bar
+    :console_level
+    :file_level
+]
+
 """
 Defines the status of the simulation object
 """

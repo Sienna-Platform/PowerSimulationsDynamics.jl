@@ -104,11 +104,7 @@ function initialize_tg!(
         #Update states
         tg_ix = get_local_state_ix(dynamic_device, PSY.TGTypeI)
         tg_states = @view device_states[tg_ix]
-        if (sol_x0[2] > V_max) || (sol_x0[2] < V_min)
-            @error(
-                "Valve limits for TG in $(PSY.get_name(dynamic_device)) (x_g1 = $(sol_x0[2])), outside its limits V_max = $V_max, Vmin = $V_min. Consider updating the operating point."
-            )
-        end
+        check_start_limits(dynamic_device, "x_g1", sol_x0[2], (V_min, V_max))
         tg_states[1] = sol_x0[2]
         tg_states[2] = sol_x0[3]
         tg_states[3] = sol_x0[4]
@@ -183,8 +179,10 @@ function initialize_tg!(
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     D_turb = PSY.get_D_turb(tg)
     AT = PSY.get_AT(tg)
-    KT = PSY.get_Kt(tg)
     V_min, V_max = PSY.get_V_lim(tg)
+    # At rest x_g1 is the mechanical torque, and the temperature limit holds it at AT
+    check_start_limits(dynamic_device, "x_g1", τm0, (V_min, V_max))
+    check_start_limits(dynamic_device, "temperature limit AT", τm0, (-Inf, AT))
 
     function f!(out, x)
         P_ref = x[1]
@@ -192,10 +190,8 @@ function initialize_tg!(
         x_g2 = x[3]
         x_g3 = x[4]
 
-        x_in = min((P_ref - inv_R * Δω), (AT + KT * (AT - x_g3)))
-        out[1] = (x_in - x_g1) #dx_g1/dt
-        x_g1_sat = V_min < x_g1 < V_max ? x_g1 : max(V_min, min(V_max, x_g1))
-        out[2] = (x_g1_sat - x_g2)
+        out[1] = (P_ref - inv_R * Δω) - x_g1 #dx_g1/dt
+        out[2] = (x_g1 - x_g2)
         out[3] = (x_g2 - x_g3)
         out[4] = (x_g2 - D_turb * Δω) - τm0
     end
@@ -309,6 +305,8 @@ function initialize_tg!(
     T3 = PSY.get_T3(tg)
     V_min, V_max = PSY.get_valve_position_limits(tg)
     D_T = PSY.get_D_T(tg)
+    # At rest x_g1 is the mechanical torque
+    check_start_limits(dynamic_device, "x_g1", τm0, (V_min, V_max))
 
     function f!(out, x)
         P_ref = x[1]
@@ -319,8 +317,7 @@ function initialize_tg!(
         Pm = x_g2 + (T2 / T3) * x_g1
 
         out[1] = (1.0 / T1) * (ref_in - x_g1) #dx_g1/dt
-        x_g1_sat = V_min < x_g1 < V_max ? x_g1 : max(V_min, min(V_max, x_g1))
-        out[2] = (1.0 / T3) * (x_g1_sat * (1 - T2 / T3) - x_g2) #dx_g2/dt
+        out[2] = (1.0 / T3) * (x_g1 * (1 - T2 / T3) - x_g2) #dx_g2/dt
         out[3] = (Pm - D_T * Δω) - τm0
     end
     x0 = [1.0 / inv_R, τm0, τm0]
@@ -329,12 +326,6 @@ function initialize_tg!(
         @warn("Initialization in TG failed")
     else
         sol_x0 = sol.zero
-        if (sol_x0[2] >= V_max + BOUNDS_TOLERANCE) ||
-           (sol_x0[2] <= V_min - BOUNDS_TOLERANCE)
-            @error(
-                "Valve limits for TG in $(PSY.get_name(dynamic_device)) (x_g1 = $(sol_x0[2])), outside its limits V_max = $V_max, Vmin = $V_min.  Consider updating the operating point."
-            )
-        end
         #Update Control Refs
         PSY.set_P_ref!(tg, sol_x0[1])
         set_P_ref(dynamic_device, sol_x0[1])
@@ -399,12 +390,7 @@ function initialize_tg!(
         @warn("Initialization of Turbine Governor $(PSY.get_name(static)) failed")
     else
         sol_x0 = sol.zero
-        #Error if x_g3 is outside PI limits
-        if sol_x0[4] > G_max || sol_x0[4] < G_min
-            error(
-                "Hydro Turbine Governor $(PSY.get_name(static)) $(sol_x0[4]) outside its gate limits $G_min, $G_max. Consider updating the operating point.",
-            )
-        end
+        check_start_limits(dynamic_device, "x_g3", sol_x0[4], (G_min, G_max))
         #Update Control Refs
         PSY.set_P_ref!(tg, sol_x0[1])
         set_P_ref(dynamic_device, sol_x0[1])
@@ -497,12 +483,7 @@ function initialize_tg!(
         @warn("Initialization of Turbine Governor $(PSY.get_name(static)) failed")
     else
         sol_x0 = sol.zero
-        #Error if x_g3 is outside PI limits
-        if sol_x0[7] > G_max || sol_x0[7] < G_min
-            @error(
-                "PIDGOV Turbine Governor $(PSY.get_name(static)) $(sol_x0[4]) outside its gate limits $G_min, $G_max. Consider updating the operating point.",
-            )
-        end
+        check_start_limits(dynamic_device, "x_g6", sol_x0[7], (G_min, G_max))
         #Update Control Refs
         PSY.set_P_ref!(tg, sol_x0[1])
         set_P_ref(dynamic_device, sol_x0[1])
@@ -595,17 +576,8 @@ function initialize_tg!(
         @warn("Initialization of Turbine Governor $(PSY.get_name(static)) failed")
     else
         sol_x0 = sol.zero
-        #Error if x_g3 is outside PI limits
-        if sol_x0[7] > G_max || sol_x0[7] < G_min
-            @error(
-                "WPIDHY Turbine Governor $(PSY.get_name(static)) $(sol_x0[7]) outside its gate limits $G_min, $G_max. Consider updating the operating point.",
-            )
-        elseif τm0 > P_max || τm0 < P_min
-            @error(
-                "WPIDHY Turbine Governor $(PSY.get_name(static)) $(sol_x0[8]) outside its power limits $P_min, $P_max. Consider updating the operating point.",
-            )
-        end
-
+        check_start_limits(dynamic_device, "x_g6", sol_x0[7], (G_min, G_max))
+        check_start_limits(dynamic_device, "mechanical power", τm0, (P_min, P_max))
         #Update Control Refs
         PSY.set_P_ref!(tg, sol_x0[1])
         set_P_ref(dynamic_device, sol_x0[1])

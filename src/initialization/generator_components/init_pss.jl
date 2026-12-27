@@ -255,7 +255,8 @@ function initialize_pss!(
         )
     end
 
-    if T9 < eps()
+    # Without its filter, the model does not use T9
+    if T9 < eps() && M_rtf * N_rtf > 0
         error(
             "T9 is not allowed to be zero. Correct data in PSS associated with $(PSY.get_name(dynamic_device))",
         )
@@ -391,7 +392,8 @@ function initialize_pss!(
         )
     end
 
-    if T9 < eps()
+    # Without its filter, the model does not use T9
+    if T9 < eps() && M_rtf * N_rtf > 0
         error(
             "T9 is not allowed to be zero. Correct data in PSS associated with $(PSY.get_name(dynamic_device))",
         )
@@ -530,7 +532,8 @@ function initialize_pss!(
         )
     end
 
-    if T9 < eps()
+    # Without its filter, the model does not use T9
+    if T9 < eps() && M_rtf * N_rtf > 0
         error(
             "T9 is not allowed to be zero. Correct data in PSS associated with $(PSY.get_name(dynamic_device))",
         )
@@ -606,15 +609,15 @@ function initialize_pss!(
     device_states,
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSSSimple},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {M <: PSY.SynchronousMachineDynamics, S <: PSY.Shaft, A <: PSY.ExcitationSystemDynamics, TG <: PSY.TurbineGovernorDynamics}
 
     ω0 = get_ω_ref(dynamic_device)
     P0 = PSY.get_active_power(static)
     τe = get_inner_vars(dynamic_device)[τe_var]
 
     #Get parameters
-    pss = PSY.get_pss(dynamic_device)
-    K_ω = PSY.get_K_ω(pss)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
+    K_ω = PSY.get_K_frequency(pss)
     K_p = PSY.get_K_p(pss)
 
     #It assumes that the system is balanced so:

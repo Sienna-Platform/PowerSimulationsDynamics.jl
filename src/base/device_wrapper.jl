@@ -30,6 +30,18 @@ get_delays(
     P <: PSY.PowerSystemStabilizerDynamics,
 } =
     Float64[PSY.get_Td(PSY.get_turbine_governor_dynamics(dynamic_injector))]
+# Without a delay, it also works with a ResidualModel and in the small signal analysis.
+function get_delays(
+    dynamic_injector::PSY.DynamicGenerator{M, S, A, PSY.DEGOV1, P},
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    delay = PSY.get_Td(PSY.get_turbine_governor_dynamics(dynamic_injector))
+    return iszero(delay) ? nothing : Float64[delay]
+end
 
 """
 Wraps [`PowerSystems.DynamicInjection`](@extref) devices from [`PowerSystems.jl`](https://sienna-platform.github.io/PowerSystems.jl/stable/) to handle changes in controls and connection
@@ -104,6 +116,7 @@ end
 get_outer_control(d::PSY.DynamicInverter) =
     OuterControl(PSY.get_active_power_control(d), PSY.get_reactive_power_control(d))
 
+_get_modeled_components(::PSY.DynamicInjection) = ()
 _get_modeled_components(d::PSY.DynamicGenerator) = PSY.get_dynamic_components(d)
 _get_modeled_components(d::PSY.DynamicInverter) = (
     PSY.get_converter(d),
@@ -150,7 +163,7 @@ function DynamicWrapper(
     component_state_mapping, input_port_mapping =
         state_port_mappings(dynamic_device, device_states)
 
-    _, reactive_power = get_model_power(op, device)
+    ω_ref = _frequency_ref_pu(dynamic_device, sys_base_freq)
 
     return DynamicWrapper(
         dynamic_device,
@@ -159,10 +172,10 @@ function DynamicWrapper(
         T,
         BUS_MAP[PSY.get_bustype(PSY.get_bus(device))],
         Base.Ref(1.0),
-        Base.Ref(PSY.get_V_ref(dynamic_device)),
-        Base.Ref(_frequency_ref_pu(dynamic_device, sys_base_freq)),
+        Base.Ref(_start_V_ref(dynamic_device, device, op, sys_base_power)),
+        Base.Ref(ω_ref),
         Base.Ref(PSY.get_P_ref(dynamic_device)),
-        Base.Ref(reactive_power),
+        Base.Ref(_start_Q_ref(dynamic_device, device, op, ω_ref)),
         inner_var_range,
         ix_range,
         ode_range,
@@ -208,7 +221,7 @@ function DynamicWrapper(
         PSY.ThermalStandard,
         BUS_MAP[PSY.get_bustype(PSY.get_bus(device))],
         Base.Ref(1.0),
-        Base.Ref(PSY.get_V_ref(dynamic_device)),
+        Base.Ref(_start_V_ref(dynamic_device, device, op, sys_base_power)),
         Base.Ref(_frequency_ref_pu(dynamic_device, sys_base_freq)),
         Base.Ref(PSY.get_P_ref(dynamic_device)),
         Base.Ref(last(get_model_power(op, device))),
@@ -364,12 +377,108 @@ PSY.get_P_ref(wrapper::PSY.SimplifiedSingleCageInductionMachine) =
     PSY.get_torque_ref(wrapper)
 
 # PowerSystems stores the frequency reference in Hz; the models use per unit.
-_frequency_ref_pu(d::PSY.DynamicInjection, base_frequency::Float64) =
-    PSY.get_frequency_ref(d) / base_frequency
+function _frequency_ref_pu(d::PSY.DynamicInjection, base_frequency::Float64)
+    frequency_ref = PSY.get_frequency_ref(d)
+    frequency_ref > 0.5 * base_frequency && return frequency_ref / base_frequency
+    throw(
+        IS.ConflictingInputsError(
+            "Device $(PSY.get_name(d)) has frequency_ref = $frequency_ref Hz in a system of $base_frequency Hz. This value is in Hz and not in per unit. For the frequency of the system, use $base_frequency, or correct the frequency of the System.",
+        ),
+    )
+end
+# These models have no frequency reference.
 _frequency_ref_pu(
-    ::Union{PSY.SingleCageInductionMachine, PSY.SimplifiedSingleCageInductionMachine},
+    ::Union{
+        PSY.CSVGN1,
+        PSY.PeriodicVariableSource,
+        PSY.SingleCageInductionMachine,
+        PSY.SimplifiedSingleCageInductionMachine,
+    },
     ::Float64,
 ) = 1.0
+
+# Voltage reference of a simulation without initialization. A component without this data needs
+# the operating point.
+_start_V_ref(dynamic_device::PSY.DynamicInjection, device, op, Sbase) =
+    PSY.get_V_ref(dynamic_device)
+
+function _start_V_ref(svc::PSY.CSVGN1, device, op, Sbase)
+    # TODO: V_abs is the voltage magnitude on the high side of generator step-up transformer, if present.
+    V_abs, _ = get_voltage(op, PSY.get_bus(device))
+    Q = last(get_power(op, device)) * PSY.get_base_power(device) / Sbase
+    ΔY = PSY.get_CBase(svc) / Sbase - Q / V_abs^2
+    return V_abs - ΔY * Sbase / (PSY.get_K(svc) * PSY.get_base_power(svc))
+end
+
+# See Note 2 on PSSE Documentation
+function _start_V_ref(dera::PSY.AggregateDistributedGenerationA, device, op, Sbase)
+    V_ref = PSY.get_V_ref(dera)
+    V_abs, _ = get_voltage(op, PSY.get_bus(device))
+    dbd1, dbd2 = PSY.get_dbd_pnts(dera)
+    in_dead_band = dbd1 <= (V_ref - V_abs) * PSY.get_K_qv(dera) <= dbd2
+    return !iszero(V_ref) && in_dead_band ? V_ref : V_abs
+end
+
+# Reactive power reference at the start. With a filter, the control measures at its capacitor.
+_start_Q_ref(dynamic_device::PSY.DynamicInjection, device, op, ω_ref) =
+    last(get_model_power(op, device))
+_start_Q_ref(inverter::PSY.DynamicInverter, device, op, ω_ref) =
+    _start_Q_ref(PSY.get_reactive_power_control(inverter), inverter, device, op, ω_ref)
+_start_Q_ref(::PSY.ReactivePowerControl, inverter, device, op, ω_ref) =
+    _start_Q_ref(PSY.get_filter(inverter), device, op, ω_ref)
+_start_Q_ref(::PSY.Filter, device, op, ω_ref) = last(get_model_power(op, device))
+
+function _start_Q_ref(filter::PSY.LCLFilter, device, op, ω_ref)
+    V, I = _get_terminal_phasors(device, op)
+    V_filter = V + complex(PSY.get_rg(filter), ω_ref * PSY.get_lg(filter)) * I
+    return imag(V_filter * conj(I))
+end
+
+# The renewable plant control measures the current of the converter, and not that of the grid.
+function _start_Q_ref(::PSY.ReactiveRenewableControllerAB, inverter, device, op, ω_ref)
+    V_filter, I_cnv = _converter_phasors(
+        PSY.get_filter(inverter),
+        PSY.get_converter(inverter),
+        _get_terminal_phasors(device, op)...,
+        ω_ref,
+    )
+    return imag(V_filter * conj(I_cnv))
+end
+
+# Voltage that the controls measure and current of the converter
+_converter_phasors(::PSY.Filter, ::PSY.Converter, V, I, ω_ref) = (V, I)
+
+function _converter_phasors(filter::PSY.LCLFilter, ::PSY.Converter, V, I, ω_ref)
+    V_filter = V + complex(PSY.get_rg(filter), ω_ref * PSY.get_lg(filter)) * I
+    return V_filter, I + im * ω_ref * PSY.get_cf(filter) * V_filter
+end
+
+function _converter_phasors(
+    filter::PSY.RLFilter,
+    converter::PSY.RenewableEnergyConverterTypeA,
+    V,
+    I,
+    ω_ref,
+)
+    V_cnv = V + complex(PSY.get_rf(filter), PSY.get_lf(filter)) * I
+    Z_source = complex(PSY.get_R_source(converter), PSY.get_X_source(converter))
+    return V, I + V_cnv / Z_source
+end
+
+# The reference of this load is the current of its converter on the q axis of the PLL.
+function _start_Q_ref(load::PSY.ActiveConstantPowerLoad, device, op, ω_ref)
+    V, I = _get_terminal_phasors(device, op)
+    V_filter = V - complex(PSY.get_rg(load), PSY.get_lg(load)) * I
+    I_cnv = I - im * PSY.get_cf(load) * V_filter
+    return imag(I_cnv * conj(V_filter)) / abs(V_filter)
+end
+
+# Voltage and current of the operating point, on the base of the dynamic model
+function _get_terminal_phasors(device, op)
+    V_abs, θ = get_voltage(op, PSY.get_bus(device))
+    V = V_abs * cis(θ)
+    return V, conj(complex(get_model_power(op, device)...) / V)
+end
 
 function get_local_state_ix(
     wrapper::DynamicWrapper,
@@ -471,7 +580,15 @@ mutable struct StaticLoadWrapper
     bus_ix::Int
 end
 
-function _zip_load_terms(::PSY.ElectricLoad)
+_zip_load_terms(ld::PSY.ElectricLoad) = throw(
+    IS.ConflictingInputsError(
+        "The simulation has no model for $(typeof(ld)) $(PSY.get_name(ld)). Replace it by another load, or make it unavailable.",
+    ),
+)
+
+# The wrapper keeps the terms of an exponential load apart, and the switched shunts are in the
+# shunts of the network.
+function _zip_load_terms(::Union{PSY.ExponentialLoad, PSY.SwitchedAdmittance})
     return (
         P_power = 0.0,
         P_current = 0.0,
@@ -482,14 +599,7 @@ function _zip_load_terms(::PSY.ElectricLoad)
     )
 end
 
-function _zip_load_terms(
-    ld::Union{
-        PSY.PowerLoad,
-        PSY.InterruptiblePowerLoad,
-        PSY.ShiftablePowerLoad,
-        PSY.MotorLoad,
-    },
-)
+function _zip_load_terms(ld::ConstantPowerLoads)
     return (
         P_power = PSY.get_active_power(ld, u"SU"),
         P_current = 0.0,
@@ -500,7 +610,7 @@ function _zip_load_terms(
     )
 end
 
-function _zip_load_terms(ld::Union{PSY.StandardLoad, PSY.InterruptibleStandardLoad})
+function _zip_load_terms(ld::ZIPLoads)
     return (
         P_power = PSY.get_constant_active_power(ld, u"SU"),
         P_current = PSY.get_current_active_power(ld, u"SU"),
@@ -510,6 +620,9 @@ function _zip_load_terms(ld::Union{PSY.StandardLoad, PSY.InterruptibleStandardLo
         Q_impedance = PSY.get_impedance_reactive_power(ld, u"SU"),
     )
 end
+
+_is_exponential(::PSY.ElectricLoad) = false
+_is_exponential(::PSY.ExponentialLoad) = true
 
 function StaticLoadWrapper(
     bus::PSY.Bus,
@@ -536,7 +649,7 @@ function StaticLoadWrapper(
     end
 
     # Add Exponential Loads
-    exp_loads = filter(x -> isa(x, PSY.ExponentialLoad) && PSY.get_available(x), loads)
+    exp_loads = filter(x -> _is_exponential(x) && PSY.get_available(x), loads)
     exp_params = Vector{ExpLoadParams}(undef, length(exp_loads))
     dict_names = Dict{String, Int}()
     if !isempty(exp_loads)

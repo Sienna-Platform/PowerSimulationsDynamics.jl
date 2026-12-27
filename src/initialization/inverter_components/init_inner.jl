@@ -1,3 +1,10 @@
+_set_voltage_state!(outer_states, ::OuterControl, V) = nothing
+_set_voltage_state!(
+    outer_states,
+    ::OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
+    V,
+) = outer_states[2] = V
+
 function initialize_inner!(
     device_states,
     static::PSY.StaticInjection,
@@ -124,9 +131,7 @@ function initialize_inner!(
         )
         inner_vars[V_oc_var] = sol_x0[2]
         # Update state if OuterControl is VOC
-        if AP <: PSY.ActiveVirtualOscillator && RP <: PSY.ReactiveVirtualOscillator
-            outer_states[2] = sol_x0[2]
-        end
+        _set_voltage_state!(outer_states, get_outer_control(dynamic_device), sol_x0[2])
         #Update Converter modulation
         m0_dq = (ri_dq(sol_x0[1] + pi / 2) * [Vr_cnv0; Vi_cnv0]) ./ Vdc
         inner_vars[md_var] = m0_dq[d]
@@ -259,23 +264,14 @@ function initialize_inner!(
     inner_control = PSY.get_inner_control(dynamic_device)
     Q_Flag = PSY.get_Q_Flag(inner_control)
     PQ_Flag = PSY.get_PQ_Flag(inner_control)
+    _set_start_voltage!(dynamic_device, inner_control, V_t)
 
     Ip_min, Ip_max, Iq_min, Iq_max =
         current_limit_logic(inner_control, Val(PQ_Flag), V_t, Ip_oc, Iq_cmd)
 
-    if Ip_oc >= Ip_max + BOUNDS_TOLERANCE || Ip_min - BOUNDS_TOLERANCE >= Ip_oc
-        @error(
-            "Inverter $(PSY.get_name(static)) active current $(Ip_oc) out of limits $(Ip_min) $(Ip_max). Check Power Flow or Parameters"
-        )
-    end
+    check_start_limits(dynamic_device, "active current Ip", Ip_oc, (Ip_min, Ip_max))
+    check_start_limits(dynamic_device, "reactive current Iq", Iq_oc, (Iq_min, Iq_max))
 
-    if Iq_cmd >= Iq_max + BOUNDS_TOLERANCE || Iq_min - BOUNDS_TOLERANCE >= Iq_cmd
-        @error(
-            "Inverter $(PSY.get_name(static)) reactive current $(Iq_cmd) out of limits $(Iq_min) $(Iq_max). Check Power Flow or Parameters"
-        )
-    end
-
-    _set_start_voltage!(dynamic_device, inner_control, V_t)
     if Q_Flag == 0
         local_ix = get_local_state_ix(dynamic_device, PSY.RECurrentControlB)
         #Define internal states for Inner Control
@@ -285,13 +281,12 @@ function initialize_inner!(
     else
         local_ix = get_local_state_ix(dynamic_device, PSY.RECurrentControlB)
         K_vi = PSY.get_K_vi(inner_control)
+        V_ref0 = _start_voltage(dynamic_device, inner_control)
+        Iq_inj = _get_reactive_injection(inner_control, V_ref0, V_t)
         #Define internal states for Inner Control
         internal_states = @view device_states[local_ix]
         internal_states[1] = V_t
-        V_ref0 = _start_voltage(dynamic_device, inner_control)
-        Iq_inj = _get_reactive_injection(inner_control, V_ref0, V_t)
         internal_states[2] = (Iq_cmd - Iq_inj) / K_vi
     end
-
     return
 end

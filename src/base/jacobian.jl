@@ -34,7 +34,7 @@ function (J::JacobianFunctionWrapper{HasDelays})(
 ) where {U <: Union{Matrix{Float64}, SparseArrays.SparseMatrixCSC{Float64, Int64}}}
     h(p, t; idxs = nothing) = typeof(idxs) <: Number ? x[idxs] : x
     J.x .= x
-    J.Jf(JM, x, h, 0.0)
+    J.Jf(JM, x, h, REST_TIME)
     return
 end
 
@@ -93,7 +93,7 @@ function JacobianFunctionWrapper(
 )
     x0 = deepcopy(x0_guess)
     n = length(x0)
-    m_ = (residual, x) -> m!(residual, x, nothing, 0.0)
+    m_ = (residual, x) -> m!(residual, x, nothing, REST_TIME)
     jconfig = ForwardDiff.JacobianConfig(m_, similar(x0), x0, ForwardDiff.Chunk(x0))
     Jf = (Jv, x) -> begin
         @debug "Evaluating Jacobian Function"
@@ -133,7 +133,7 @@ function JacobianFunctionWrapper(
 )
     x0 = deepcopy(x0_guess)
     n = length(x0)
-    m_ = (residual, x) -> m!(residual, zeros(n), x, nothing, 0.0)
+    m_ = (residual, x) -> m!(residual, zeros(n), x, nothing, REST_TIME)
     jconfig = ForwardDiff.JacobianConfig(m_, similar(x0), x0, ForwardDiff.Chunk(x0))
     Jf = (Jv, x) -> begin
         @debug "Evaluating Jacobian Function"
@@ -189,7 +189,7 @@ function JacobianFunctionWrapper(
         for _ in 1:sparse_retrieve_loop
             temp = zeros(n, n)
             rng_state = copy(Random.default_rng())
-            Jf(temp, x0 + Random.randn(n), h, 0.0)
+            Jf(temp, x0 + Random.randn(n), h, REST_TIME)
             copy!(Random.default_rng(), rng_state)
             jac .+= abs.(temp)
         end

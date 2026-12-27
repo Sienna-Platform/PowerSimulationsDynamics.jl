@@ -94,6 +94,10 @@ function initialize_filter!(
     return
 end
 
+# Current in the parallel source impedance of the converter
+_source_current(converter::PSY.Converter, V_cnv) =
+    V_cnv / (PSY.get_R_source(converter) + PSY.get_X_source(converter) * 1im)
+
 function initialize_filter!(
     device_states,
     static::PSY.StaticInjection,
@@ -129,9 +133,6 @@ function initialize_filter!(
     filt = PSY.get_filter(dynamic_device)
     rf = PSY.get_rf(filt)
     lf = PSY.get_lf(filt)
-    converter = PSY.get_converter(dynamic_device)
-    R_source = PSY.get_R_source(converter)
-    X_source = PSY.get_X_source(converter)
 
     #Update terminal voltages
     inner_vars[Vr_inv_var] = V_R
@@ -142,14 +143,15 @@ function initialize_filter!(
 
     #Update converter currents
     V_cnv = V + (rf + lf * 1im) * I
-    I_aux = V_cnv / (R_source + X_source * 1im)
+    I_aux = _source_current(PSY.get_converter(dynamic_device), V_cnv)
     I_cnv = I + I_aux
 
     #Update converter currents and voltages
     inner_vars[Vr_cnv_var] = real(V_cnv)
     inner_vars[Vi_cnv_var] = imag(V_cnv)
-    inner_vars[Vr_filter_var] = real(V_cnv)
-    inner_vars[Vi_filter_var] = imag(V_cnv)
+    # The controls and the converter measure the terminal voltage.
+    inner_vars[Vr_filter_var] = V_R
+    inner_vars[Vi_filter_var] = V_I
     inner_vars[Ir_cnv_var] = real(I_cnv)
     inner_vars[Ii_cnv_var] = imag(I_cnv)
     inner_vars[Ir_filter_var] = real(I_cnv)

@@ -1,3 +1,14 @@
+# `τm0` comes from the voltage and the current of the bus. It is another number than `P0` only for a
+# voltage of zero or a value that is not a number.
+function _check_start_torque(static::PSY.StaticInjection, τm0, P0, Vm)
+    isapprox(τm0, P0; atol = STRICT_NLSOLVE_F_TOLERANCE) || throw(
+        IS.ConflictingInputsError(
+            "Device $(PSY.get_name(static)): the power flow gives an active power of $P0 per unit and a voltage of $Vm per unit at its bus, and the machine starts with $τm0 per unit. Correct the power of the device or the voltage of its bus.",
+        ),
+    )
+    return
+end
+
 """
 Initialitation of model of 0-state synchronous (classic model) machine in Julia.
 Refer to Power System Modelling and Scripting by F. Milano for the equations
@@ -32,7 +43,7 @@ function initialize_mach_shaft!(
     δ0 = angle(V + (R + Xd_p * 1im) * I)
     ω0 = 1.0
     τm0 = real(V * conj(I))
-    @assert isapprox(τm0, P0; atol = STRICT_NLSOLVE_F_TOLERANCE) τm0, P0
+    _check_start_torque(static, τm0, P0, Vm)
     #To solve: δ, τm, Vf0
     function f!(out, x)
         δ = x[1]
@@ -108,7 +119,7 @@ function initialize_mach_shaft!(
     δ0 = angle(V + (R + Xq * 1im) * I)
     ω0 = 1.0
     τm0 = real(V * conj(I))
-    @assert isapprox(τm0, P0; atol = STRICT_NLSOLVE_F_TOLERANCE) τm0, P0
+    _check_start_torque(static, τm0, P0, Vm)
     #To solve: δ, τm, Vf0, eq_p, ed_p
     function f!(out, x)
         δ = x[1]
@@ -203,7 +214,7 @@ function initialize_mach_shaft!(
     δ0 = angle(V + (R + Xq * 1im) * I)
     ω0 = 1.0
     τm0 = real(V * conj(I))
-    @assert isapprox(τm0, P0; atol = STRICT_NLSOLVE_F_TOLERANCE)
+    _check_start_torque(static, τm0, P0, Vm)
     #To solve: δ, τm, Vf0, eq_p, ed_p
     function f!(out, x)
         δ = x[1]
@@ -313,7 +324,7 @@ function initialize_mach_shaft!(
     δ0 = angle(V + (R + Xq * 1im) * I)
     ω0 = 1.0
     τm0 = real(V * conj(I))
-    @assert isapprox(τm0, P0; atol = STRICT_NLSOLVE_F_TOLERANCE)
+    _check_start_torque(static, τm0, P0, Vm)
     #To solve: δ, τm, Vf0, eq_p, ed_p
     function f!(out, x)
         δ = x[1]
@@ -423,7 +434,7 @@ function initialize_mach_shaft!(
     δ0 = angle(V + (R + Xq * 1im) * I)
     ω0 = 1.0
     τm0 = real(V * conj(I))
-    @assert isapprox(τm0, P0; atol = STRICT_NLSOLVE_F_TOLERANCE)
+    _check_start_torque(static, τm0, P0, Vm)
     #To solve: δ, τm, Vf0, eq_p, ed_p
     function f!(out, x)
         δ = x[1]
@@ -524,7 +535,7 @@ function initialize_mach_shaft!(
     ω0 = 1.0
     τm0 = real(V * conj(I))
 
-    @assert isapprox(τm0, P0; atol = STRICT_NLSOLVE_F_TOLERANCE)
+    _check_start_torque(static, τm0, P0, Vm)
     #To solve: δ, τm, Vf0, eq_p, ed_p
     function f!(out, x)
         δ = x[1]
@@ -628,7 +639,7 @@ function initialize_mach_shaft!(
     δ0 = angle(V + (R + Xq * 1im) * I)
     ω0 = 1.0
     τm0 = real(V * conj(I))
-    @assert isapprox(τm0, P0; atol = STRICT_NLSOLVE_F_TOLERANCE)
+    _check_start_torque(static, τm0, P0, Vm)
     #To solve: δ, τm, Vf0, eq_p, ed_p
     function f!(out, x)
         δ = x[1]
@@ -1109,13 +1120,13 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
 static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::PSY.DynamicGenerator{PSY.FullMachine, S, A, TG, P}},
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {S <: PSY.Shaft, A <: PSY.ExcitationSystemDynamics, TG <: PSY.TurbineGovernorDynamics, P <: PSY.PowerSystemStabilizerDynamics}
     #PowerFlow Data
 
-    P0, Q0 = get_start_power(static, dynamic_device)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -1123,7 +1134,7 @@ static::PSY.StaticInjection,
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     R_f = PSY.get_R_f(machine)
     R_1d = PSY.get_R_1d(machine)
