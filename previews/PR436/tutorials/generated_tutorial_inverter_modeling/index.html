@@ -319,7 +319,7 @@ for b in get_components(ACBus, sys)
         label = &quot;Bus - $(get_name(b))&quot;,
     )
 end
-p</code></pre><img src="e01583f3.svg" alt="Example block output"/><p>We can also explore the frequency of the different generators</p><pre><code class="language-julia hljs">p2 = plot();
+p</code></pre><img src="b5ebab36.svg" alt="Example block output"/><p>We can also explore the frequency of the different generators</p><pre><code class="language-julia hljs">p2 = plot();
 for g in get_components(ThermalStandard, sys)
     state_series = get_state_series(result, (get_name(g), :ω))
     plot!(
@@ -330,7 +330,7 @@ for g in get_components(ThermalStandard, sys)
         label = &quot;$(get_name(g)) - ω&quot;,
     )
 end
-p2</code></pre><img src="c10e19cd.svg" alt="Example block output"/><p>It is also possible to explore the small signal stability of this system we created.</p><pre><code class="language-julia hljs">res = small_signal_analysis(sim)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">The system is small signal stable
+p2</code></pre><img src="bcd6287e.svg" alt="Example block output"/><p>It is also possible to explore the small signal stability of this system we created.</p><pre><code class="language-julia hljs">res = small_signal_analysis(sim)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">The system is small signal stable
 </code></pre><h2 id="The-eigenvalues-can-be-explored"><a class="docs-heading-anchor" href="#The-eigenvalues-can-be-explored">The eigenvalues can be explored</a><a id="The-eigenvalues-can-be-explored-1"></a><a class="docs-heading-anchor-permalink" href="#The-eigenvalues-can-be-explored" title="Permalink"></a></h2><pre><code class="language-julia hljs">res.eigenvalues</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">58-element Vector{ComplexF64}:
   -1000.0000000000025 + 0.0im
   -1000.0000000000003 + 0.0im
@@ -380,7 +380,261 @@ storage = EnergyReservoirStorage(;
     input_basis = u&quot;CU&quot;,
 )
 
-add_component!(sys, storage)</code></pre><p>A good sanity check it running a power flow on the system to make sure all the components are properly scaled and that the system is properly balanced. We can use <a href="https://sienna-platform.github.io/PowerSystems.jl/stable/"><code>PowerSystems.jl</code></a> to perform this check. We can get the results back and perform a sanity check.</p><pre><code class="language-julia hljs">res = solve_power_flow(ACPowerFlow(), sys)
+add_component!(sys, storage)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi"><span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 527.26 MVA for BUS 01-BUS 05-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 405.0 MVA for BUS 09-BUS 14-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 426.35 MVA for BUS 06-BUS 12-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 658.72 MVA for BUS 03-BUS 04-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 312.07 MVA for BUS 13-BUS 14-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 828.18 MVA for BUS 06-BUS 13-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 1943.38 MVA for BUS 01-BUS 02-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 406.15 MVA for BUS 12-BUS 13-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 1099.9 MVA for BUS 07-BUS 09-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 1340.14 MVA for BUS 09-BUS 10-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 2739.08 MVA for BUS 04-BUS 05-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 548.97 MVA for BUS 06-BUS 11-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 661.32 MVA for BUS 02-BUS 05-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 579.33 MVA for BUS 10-BUS 11-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 594.68 MVA for BUS 02-BUS 03-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 651.77 MVA for BUS 02-BUS 04-i_1 is 2x larger than the max expected rating 115.0 MVA for Line at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:105</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 686.92 MVA for BUS 08-BUS 07-i_1 is 2x larger than the max expected rating 115.0 MVA for Transformer at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:585</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>Transformer BUS 04-BUS 07-i_1 per-unit reactance 0.20912 is higher than the typical range (min = 0.05, max = 0.2). Check if the reactance source data is correct.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:606</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 578.62 MVA for BUS 04-BUS 07-i_1 is 2x larger than the max expected rating 115.0 MVA for Transformer at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:585</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>Transformer BUS 05-BUS 06-i_1 per-unit reactance 0.25202 is higher than the typical range (min = 0.05, max = 0.2). Check if the reactance source data is correct.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:606</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>rating 480.12 MVA for BUS 05-BUS 06-i_1 is 2x larger than the max expected rating 115.0 MVA for Transformer at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:585</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>Transformer BUS 04-BUS 09-i_1 per-unit reactance 0.55618 is higher than the typical range (min = 0.05, max = 0.2). Check if the reactance source data is correct.
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ PowerSystems ~/.julia/packages/PowerSystems/BEI5z/src/utils/IO/branchdata_checks.jl:606</span>
+<span class="sgr36"><span class="sgr1">[ Info: </span></span>rating 217.56 MVA for BUS 04-BUS 09-i_1 is outside the expected range (min = 7.0, max = 115.0) MVA for Transformer at a 69.0 kV Voltage level.
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>Invalid range
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_info.struct_name = &quot;ThermalStandard&quot;
+<span class="sgr33"><span class="sgr1">│ </span></span>  field_name = &quot;active_power_limits&quot;
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_range = Dict{String, Any} with 2 entries: …
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_info.ist_struct =
+<span class="sgr33"><span class="sgr1">│ </span></span>   ThermalStandard: generator-6-1:
+<span class="sgr33"><span class="sgr1">│ </span></span>      name: generator-6-1
+<span class="sgr33"><span class="sgr1">│ </span></span>      available: true
+<span class="sgr33"><span class="sgr1">│ </span></span>      status: ONLINE
+<span class="sgr33"><span class="sgr1">│ </span></span>      bus: ACBus: BUS 06
+<span class="sgr33"><span class="sgr1">│ </span></span>      active_power_setpoint: 0.15 p.u. in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      reactive_power_setpoint: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      rating: 399.96115211355215 p.u. in component base
+<span class="sgr33"><span class="sgr1">│ </span></span>      active_power_limits: (min = -99.99 p.u., max = 99.99 p.u.) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      reactive_power_limits: (min = -0.06 p.u., max = 0.24 p.u.) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      ramp_limits: (up = 99.99 p.u. minute^-1, down = 99.99 p.u. minute^-1) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      operation_cost: ThermalGenerationCost composed of variable_operation_cost: CostCurve{QuadraticCurve, NaturalUnit}
+<span class="sgr33"><span class="sgr1">│ </span></span>      base_power: 25.0 MVA
+<span class="sgr33"><span class="sgr1">│ </span></span>      time_limits: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      commitment_mode: COMMITTED
+<span class="sgr33"><span class="sgr1">│ </span></span>      prime_mover_type: OT
+<span class="sgr33"><span class="sgr1">│ </span></span>      fuel: OTHER
+<span class="sgr33"><span class="sgr1">│ </span></span>      remote_regulated_bus: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      services: 0-element Vector{Service}
+<span class="sgr33"><span class="sgr1">│ </span></span>      time_at_status: 600000.0
+<span class="sgr33"><span class="sgr1">│ </span></span>      dynamic_injector: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      switching_times: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      ext: Dict{String, Any}(&quot;x&quot; =&gt; 0.12, &quot;RMPCT&quot; =&gt; 100.0, &quot;GTAP&quot; =&gt; 1.0, &quot;xt&quot; =&gt; 0.0, &quot;r&quot; =&gt; 0.0, &quot;WMOD&quot; =&gt; 0, &quot;IREG&quot; =&gt; 0, &quot;rt&quot; =&gt; 0.0, &quot;WPF&quot; =&gt; 1.0)
+<span class="sgr33"><span class="sgr1">│ </span></span>      System base power (MVA): 100.0
+<span class="sgr33"><span class="sgr1">│ </span></span>      has_supplemental_attributes: false
+<span class="sgr33"><span class="sgr1">│ </span></span>      has_time_series: false
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:219</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field frequency_ref does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field synchronous_machine_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field excitation_system_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field turbine_governor_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field power_system_stabilizer_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>Invalid range
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_info.struct_name = &quot;ThermalStandard&quot;
+<span class="sgr33"><span class="sgr1">│ </span></span>  field_name = &quot;active_power_limits&quot;
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_range = Dict{String, Any} with 2 entries: …
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_info.ist_struct =
+<span class="sgr33"><span class="sgr1">│ </span></span>   ThermalStandard: generator-8-1:
+<span class="sgr33"><span class="sgr1">│ </span></span>      name: generator-8-1
+<span class="sgr33"><span class="sgr1">│ </span></span>      available: true
+<span class="sgr33"><span class="sgr1">│ </span></span>      status: ONLINE
+<span class="sgr33"><span class="sgr1">│ </span></span>      bus: ACBus: BUS 08
+<span class="sgr33"><span class="sgr1">│ </span></span>      active_power_setpoint: 0.1 p.u. in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      reactive_power_setpoint: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      rating: 399.96115211355215 p.u. in component base
+<span class="sgr33"><span class="sgr1">│ </span></span>      active_power_limits: (min = -99.99 p.u., max = 99.99 p.u.) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      reactive_power_limits: (min = -0.06 p.u., max = 0.24 p.u.) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      ramp_limits: (up = 99.99 p.u. minute^-1, down = 99.99 p.u. minute^-1) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      operation_cost: ThermalGenerationCost composed of variable_operation_cost: CostCurve{QuadraticCurve, NaturalUnit}
+<span class="sgr33"><span class="sgr1">│ </span></span>      base_power: 25.0 MVA
+<span class="sgr33"><span class="sgr1">│ </span></span>      time_limits: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      commitment_mode: COMMITTED
+<span class="sgr33"><span class="sgr1">│ </span></span>      prime_mover_type: OT
+<span class="sgr33"><span class="sgr1">│ </span></span>      fuel: OTHER
+<span class="sgr33"><span class="sgr1">│ </span></span>      remote_regulated_bus: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      services: 0-element Vector{Service}
+<span class="sgr33"><span class="sgr1">│ </span></span>      time_at_status: 600000.0
+<span class="sgr33"><span class="sgr1">│ </span></span>      dynamic_injector: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      switching_times: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      ext: Dict{String, Any}(&quot;x&quot; =&gt; 0.12, &quot;RMPCT&quot; =&gt; 100.0, &quot;GTAP&quot; =&gt; 1.0, &quot;xt&quot; =&gt; 0.0, &quot;r&quot; =&gt; 0.0, &quot;WMOD&quot; =&gt; 0, &quot;IREG&quot; =&gt; 0, &quot;rt&quot; =&gt; 0.0, &quot;WPF&quot; =&gt; 1.0)
+<span class="sgr33"><span class="sgr1">│ </span></span>      System base power (MVA): 100.0
+<span class="sgr33"><span class="sgr1">│ </span></span>      has_supplemental_attributes: false
+<span class="sgr33"><span class="sgr1">│ </span></span>      has_time_series: false
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:219</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field frequency_ref does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field synchronous_machine_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field excitation_system_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field turbine_governor_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field power_system_stabilizer_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>Invalid range
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_info.struct_name = &quot;ThermalStandard&quot;
+<span class="sgr33"><span class="sgr1">│ </span></span>  field_name = &quot;active_power_limits&quot;
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_range = Dict{String, Any} with 2 entries: …
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_info.ist_struct =
+<span class="sgr33"><span class="sgr1">│ </span></span>   ThermalStandard: generator-3-1:
+<span class="sgr33"><span class="sgr1">│ </span></span>      name: generator-3-1
+<span class="sgr33"><span class="sgr1">│ </span></span>      available: true
+<span class="sgr33"><span class="sgr1">│ </span></span>      status: ONLINE
+<span class="sgr33"><span class="sgr1">│ </span></span>      bus: ACBus: BUS 03
+<span class="sgr33"><span class="sgr1">│ </span></span>      active_power_setpoint: 0.2 p.u. in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      reactive_power_setpoint: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      rating: 166.6513334613451 p.u. in component base
+<span class="sgr33"><span class="sgr1">│ </span></span>      active_power_limits: (min = -99.99 p.u., max = 99.99 p.u.) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      reactive_power_limits: (min = 0.0 p.u., max = 0.4 p.u.) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      ramp_limits: (up = 99.99 p.u. minute^-1, down = 99.99 p.u. minute^-1) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      operation_cost: ThermalGenerationCost composed of variable_operation_cost: CostCurve{QuadraticCurve, NaturalUnit}
+<span class="sgr33"><span class="sgr1">│ </span></span>      base_power: 60.0 MVA
+<span class="sgr33"><span class="sgr1">│ </span></span>      time_limits: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      commitment_mode: COMMITTED
+<span class="sgr33"><span class="sgr1">│ </span></span>      prime_mover_type: OT
+<span class="sgr33"><span class="sgr1">│ </span></span>      fuel: OTHER
+<span class="sgr33"><span class="sgr1">│ </span></span>      remote_regulated_bus: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      services: 0-element Vector{Service}
+<span class="sgr33"><span class="sgr1">│ </span></span>      time_at_status: 600000.0
+<span class="sgr33"><span class="sgr1">│ </span></span>      dynamic_injector: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      switching_times: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      ext: Dict{String, Any}(&quot;x&quot; =&gt; 0.13, &quot;RMPCT&quot; =&gt; 100.0, &quot;GTAP&quot; =&gt; 1.0, &quot;xt&quot; =&gt; 0.0, &quot;r&quot; =&gt; 0.0, &quot;WMOD&quot; =&gt; 0, &quot;IREG&quot; =&gt; 0, &quot;rt&quot; =&gt; 0.0, &quot;WPF&quot; =&gt; 1.0)
+<span class="sgr33"><span class="sgr1">│ </span></span>      System base power (MVA): 100.0
+<span class="sgr33"><span class="sgr1">│ </span></span>      has_supplemental_attributes: false
+<span class="sgr33"><span class="sgr1">│ </span></span>      has_time_series: false
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:219</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field frequency_ref does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field synchronous_machine_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field excitation_system_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field turbine_governor_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field power_system_stabilizer_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>Invalid range
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_info.struct_name = &quot;ThermalStandard&quot;
+<span class="sgr33"><span class="sgr1">│ </span></span>  field_name = &quot;active_power_limits&quot;
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_range = Dict{String, Any} with 2 entries: …
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_info.ist_struct =
+<span class="sgr33"><span class="sgr1">│ </span></span>   ThermalStandard: generator-1-1:
+<span class="sgr33"><span class="sgr1">│ </span></span>      name: generator-1-1
+<span class="sgr33"><span class="sgr1">│ </span></span>      available: true
+<span class="sgr33"><span class="sgr1">│ </span></span>      status: ONLINE
+<span class="sgr33"><span class="sgr1">│ </span></span>      bus: ACBus: BUS 01
+<span class="sgr33"><span class="sgr1">│ </span></span>      active_power_setpoint: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      reactive_power_setpoint: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      rating: 16.339643226704588 p.u. in component base
+<span class="sgr33"><span class="sgr1">│ </span></span>      active_power_limits: (min = -99.99 p.u., max = 99.99 p.u.) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      reactive_power_limits: (min = -10.0 p.u., max = 10.0 p.u.) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      ramp_limits: (up = 99.99 p.u. minute^-1, down = 99.99 p.u. minute^-1) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      operation_cost: ThermalGenerationCost composed of variable_operation_cost: CostCurve{QuadraticCurve, NaturalUnit}
+<span class="sgr33"><span class="sgr1">│ </span></span>      base_power: 615.0 MVA
+<span class="sgr33"><span class="sgr1">│ </span></span>      time_limits: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      commitment_mode: COMMITTED
+<span class="sgr33"><span class="sgr1">│ </span></span>      prime_mover_type: OT
+<span class="sgr33"><span class="sgr1">│ </span></span>      fuel: OTHER
+<span class="sgr33"><span class="sgr1">│ </span></span>      remote_regulated_bus: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      services: 0-element Vector{Service}
+<span class="sgr33"><span class="sgr1">│ </span></span>      time_at_status: 600000.0
+<span class="sgr33"><span class="sgr1">│ </span></span>      dynamic_injector: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      switching_times: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      ext: Dict{String, Any}(&quot;x&quot; =&gt; 0.23, &quot;RMPCT&quot; =&gt; 100.0, &quot;GTAP&quot; =&gt; 1.0, &quot;xt&quot; =&gt; 0.0, &quot;r&quot; =&gt; 0.0, &quot;WMOD&quot; =&gt; 0, &quot;IREG&quot; =&gt; 0, &quot;rt&quot; =&gt; 0.0, &quot;WPF&quot; =&gt; 1.0)
+<span class="sgr33"><span class="sgr1">│ </span></span>      System base power (MVA): 100.0
+<span class="sgr33"><span class="sgr1">│ </span></span>      has_supplemental_attributes: false
+<span class="sgr33"><span class="sgr1">│ </span></span>      has_time_series: false
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:219</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field frequency_ref does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field synchronous_machine_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field excitation_system_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field turbine_governor_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field power_system_stabilizer_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>Invalid range
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_info.struct_name = &quot;ThermalStandard&quot;
+<span class="sgr33"><span class="sgr1">│ </span></span>  field_name = &quot;active_power_limits&quot;
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_range = Dict{String, Any} with 2 entries: …
+<span class="sgr33"><span class="sgr1">│ </span></span>  valid_info.ist_struct =
+<span class="sgr33"><span class="sgr1">│ </span></span>   ThermalStandard: generator-2-1:
+<span class="sgr33"><span class="sgr1">│ </span></span>      name: generator-2-1
+<span class="sgr33"><span class="sgr1">│ </span></span>      available: true
+<span class="sgr33"><span class="sgr1">│ </span></span>      status: ONLINE
+<span class="sgr33"><span class="sgr1">│ </span></span>      bus: ACBus: BUS 02
+<span class="sgr33"><span class="sgr1">│ </span></span>      active_power_setpoint: 0.3 p.u. in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      reactive_power_setpoint: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      rating: 166.65208352866293 p.u. in component base
+<span class="sgr33"><span class="sgr1">│ </span></span>      active_power_limits: (min = -99.99 p.u., max = 99.99 p.u.) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      reactive_power_limits: (min = -0.4 p.u., max = 0.5 p.u.) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      ramp_limits: (up = 99.99 p.u. minute^-1, down = 99.99 p.u. minute^-1) in system base
+<span class="sgr33"><span class="sgr1">│ </span></span>      operation_cost: ThermalGenerationCost composed of variable_operation_cost: CostCurve{QuadraticCurve, NaturalUnit}
+<span class="sgr33"><span class="sgr1">│ </span></span>      base_power: 60.0 MVA
+<span class="sgr33"><span class="sgr1">│ </span></span>      time_limits: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      commitment_mode: COMMITTED
+<span class="sgr33"><span class="sgr1">│ </span></span>      prime_mover_type: OT
+<span class="sgr33"><span class="sgr1">│ </span></span>      fuel: OTHER
+<span class="sgr33"><span class="sgr1">│ </span></span>      remote_regulated_bus: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      services: 0-element Vector{Service}
+<span class="sgr33"><span class="sgr1">│ </span></span>      time_at_status: 600000.0
+<span class="sgr33"><span class="sgr1">│ </span></span>      dynamic_injector: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      switching_times: nothing
+<span class="sgr33"><span class="sgr1">│ </span></span>      ext: Dict{String, Any}(&quot;x&quot; =&gt; 0.13, &quot;RMPCT&quot; =&gt; 100.0, &quot;GTAP&quot; =&gt; 1.0, &quot;xt&quot; =&gt; 0.0, &quot;r&quot; =&gt; 0.0, &quot;WMOD&quot; =&gt; 0, &quot;IREG&quot; =&gt; 0, &quot;rt&quot; =&gt; 0.0, &quot;WPF&quot; =&gt; 1.0)
+<span class="sgr33"><span class="sgr1">│ </span></span>      System base power (MVA): 100.0
+<span class="sgr33"><span class="sgr1">│ </span></span>      has_supplemental_attributes: false
+<span class="sgr33"><span class="sgr1">│ </span></span>      has_time_series: false
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:219</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field frequency_ref does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field synchronous_machine_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field excitation_system_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field turbine_governor_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field power_system_stabilizer_dynamics does not exist in DynamicGenerator validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span></code></pre><p>A good sanity check it running a power flow on the system to make sure all the components are properly scaled and that the system is properly balanced. We can use <a href="https://sienna-platform.github.io/PowerSystems.jl/stable/"><code>PowerSystems.jl</code></a> to perform this check. We can get the results back and perform a sanity check.</p><pre><code class="language-julia hljs">res = solve_power_flow(ACPowerFlow(), sys)
 res[&quot;bus_results&quot;]</code></pre><div>
   <div style = "float: right; font-style: italic;">
     <span>4 rows omitted</span>
@@ -565,7 +819,14 @@ res[&quot;bus_results&quot;]</code></pre><div>
     ),
     filter = LCLFilter(; lf = 0.08, rf = 0.003, cf = 0.074, lg = 0.2, rg = 0.01),
 )
-add_component!(sys, inverter, storage)</code></pre><p>These are the current system components:</p><pre><code class="language-julia hljs">sys</code></pre><table>
+add_component!(sys, inverter, storage)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi"><span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field frequency_ref does not exist in DynamicInverter validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field active_power_control does not exist in DynamicInverter validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field reactive_power_control does not exist in DynamicInverter validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span>
+<span class="sgr33"><span class="sgr1">┌ Warning: </span></span>field reference_frame_rotation does not exist in DynamicInverter validation config
+<span class="sgr33"><span class="sgr1">└ </span></span><span class="sgr90">@ InfrastructureSystems ~/.julia/packages/InfrastructureSystems/aaVgB/src/validation.jl:65</span></code></pre><p>These are the current system components:</p><pre><code class="language-julia hljs">sys</code></pre><table>
   <thead>
     <tr class = "title">
       <td colspan = "2" style = "font-size: x-large; font-weight: bold; text-align: center;">System</td>
@@ -757,7 +1018,7 @@ for b in get_components(ACBus, sys)
         label = &quot;Bus - $(get_name(b))&quot;,
     )
 end
-p</code></pre><img src="ad4b422c.svg" alt="Example block output"/><p>We can also explore the frequency of the different static generators and storage</p><pre><code class="language-julia hljs">p2 = plot();
+p</code></pre><img src="fda5a5fb.svg" alt="Example block output"/><p>We can also explore the frequency of the different static generators and storage</p><pre><code class="language-julia hljs">p2 = plot();
 for g in get_components(ThermalStandard, sys)
     state_series = get_state_series(result, (get_name(g), :ω))
     plot!(
@@ -770,4 +1031,4 @@ for g in get_components(ThermalStandard, sys)
 end
 state_series = get_state_series(result, (&quot;Battery&quot;, :ω_oc))
 plot!(p2, state_series; xlabel = &quot;Time&quot;, ylabel = &quot;Speed [pu]&quot;, label = &quot;Battery - ω_vsm&quot;);
-p2</code></pre><img src="0e9afc43.svg" alt="Example block output"/></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../generated_tutorial_dynamic_lines/">« Dynamic Lines Simulation</a><a class="docs-footer-nextpage" href="../generated_tutorial_240bus/">240 WECC solver comparison »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.15.0 on <span class="colophon-date" title="Sunday 27 December 2026 04:34">Sunday 27 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+p2</code></pre><img src="0df19396.svg" alt="Example block output"/></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../generated_tutorial_dynamic_lines/">« Dynamic Lines Simulation</a><a class="docs-footer-nextpage" href="../generated_tutorial_240bus/">240 WECC solver comparison »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.15.0 on <span class="colophon-date" title="Sunday 27 December 2026 05:27">Sunday 27 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

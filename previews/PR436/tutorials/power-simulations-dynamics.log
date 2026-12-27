@@ -1,0 +1,48 @@
+┌ Warning: 2026-12-27T05:26:11.530 [8118:1]: The power flow holds the loads that depend on the voltage at constant power: load1031, load1021, load1011. The dynamics start from this power at the solved voltage, and use the model of each load. To use the load models in the power flow too, build the Simulation with `use_constant_power_loads_in_pf = false`.
+└ @ PowerSimulationsDynamics /home/runner/work/PowerSimulationsDynamics.jl/PowerSimulationsDynamics.jl/src/utils/pf_utils.jl:82
+┌ Info: 2026-12-27T05:26:11.530 [8118:1]: DC power flow angles: cold start
+└ @ PowerFlows /home/runner/.julia/packages/PowerFlows/GXFRS/src/power_flow_setup.jl:79
+┌ Info: 2026-12-27T05:26:11.530 [8118:1]: Initial residual size: 2.12525790014831 L2, 1.7207583810460099 L∞
+└ @ PowerFlows /home/runner/.julia/packages/PowerFlows/GXFRS/src/power_flow_setup.jl:2
+┌ Warning: 2026-12-27T05:26:11.531 [8118:1]: Reactive power at ref bus is outside limits.
+└ @ PowerFlows /home/runner/.julia/packages/PowerFlows/GXFRS/src/post_processing.jl:540
+┌ Info: 2026-12-27T05:26:11.554 [8118:1]: The system has an infinite source. The frequency reference model will change to ConstantFrequency
+└ @ PowerSimulationsDynamics /home/runner/work/PowerSimulationsDynamics.jl/PowerSimulationsDynamics.jl/src/base/frequency_reference.jl:82
+┌ Info: 2026-12-27T05:26:11.554 [8118:1]: Pre-Initializing Simulation States
+└ @ PowerSimulationsDynamics /home/runner/work/PowerSimulationsDynamics.jl/PowerSimulationsDynamics.jl/src/base/simulation.jl:304
+┌ Info: 2026-12-27T05:26:16.291 [8118:1]: Residual from initial guess: max = 3.3293199987769295e-7 at 5, total = 6.966823728375337e-7
+└ @ PowerSimulationsDynamics /home/runner/work/PowerSimulationsDynamics.jl/PowerSimulationsDynamics.jl/src/base/nlsolve_wrapper.jl:115
+┌ Info: 2026-12-27T05:26:16.328 [8118:1]: Initialization non-linear solve succeeded with a tolerance of 1.0e-9 using solver trust_region. Saving solution.
+└ @ PowerSimulationsDynamics /home/runner/work/PowerSimulationsDynamics.jl/PowerSimulationsDynamics.jl/src/base/nlsolve_wrapper.jl:82
+┌ Info: 2026-12-27T05:26:16.328 [8118:1]: Attaching Perturbations
+└ @ PowerSimulationsDynamics /home/runner/work/PowerSimulationsDynamics.jl/PowerSimulationsDynamics.jl/src/base/simulation.jl:341
+┌ Info: 2026-12-27T05:26:16.501 [8118:1]: Simulations status = BUILT
+└ @ PowerSimulationsDynamics /home/runner/work/PowerSimulationsDynamics.jl/PowerSimulationsDynamics.jl/src/base/simulation.jl:566
+┌ Info: 2026-12-27T05:26:16.501 [8118:1]: 
+│ ─────────────────────────────────────────────────────────────────────────────────────────
+│                                                             Time           Allocations
+│                                                        ──────────────    ───────────────
+│                   Tot / % measured:                    4.97s / 100.0%    317MiB / 100.0%
+│  ────────────────────────────────────────────────────  ──────────────    ───────────────
+│  Section                                       ncalls    time    %tot      alloc    %tot
+│ ─────────────────────────────────────────────────────────────────────────────────────────
+│  Build Simulation                                   1   4.97s  100.0%     317MiB  100.0%
+│  ├─ Build Simulation Inputs                         1  24.8ms    0.5%     478KiB    0.1%
+│  │  ├─ Power Flow solution                          1  1.38ms    0.0%     364KiB    0.1%
+│  │  ├─ Wrap Branches                                1  22.8ms    0.5%    27.1KiB    0.0%
+│  │  ├─ Wrap Dynamic Injectors                       1   253μs    0.0%    33.2KiB    0.0%
+│  │  ├─ Calculate MM, DAE_vector, Total Shunts       1  26.9μs    0.0%    2.11KiB    0.0%
+│  │  └─ Wrap Static Injectors                        1  58.1μs    0.0%    4.89KiB    0.0%
+│  ├─ Pre-initialization                              1   296μs    0.0%     146KiB    0.0%
+│  │  ├─ Initialize Static Injectors                  1  43.8μs    0.0%    3.58KiB    0.0%
+│  │  ├─ Initialize Dynamic Injectors                 1   206μs    0.0%     134KiB    0.0%
+│  │  └─ Initialize Dynamic Branches                  1  2.44μs    0.0%      80.0B    0.0%
+│  ├─ Calculate Jacobian                              1   3.47s   69.8%     295MiB   93.1%
+│  ├─ Make Model Function                             1  12.1μs    0.0%       928B    0.0%
+│  ├─ Initial Condition NLsolve refinement            1   1.30s   26.2%    10.7MiB    3.4%
+│  ├─ Build Perturbations                             1  53.2μs    0.0%    8.00KiB    0.0%
+│  └─ Make DiffEq Problem                             1   173ms    3.5%    10.7MiB    3.4%
+│ ─────────────────────────────────────────────────────────────────────────────────────────
+│ 
+│ 
+└ @ PowerSimulationsDynamics /home/runner/work/PowerSimulationsDynamics.jl/PowerSimulationsDynamics.jl/src/base/simulation.jl:591
