@@ -59,6 +59,34 @@ end
     @test count_warnings(ConstantFrequency(), unit_trip(reference, 0.5)) == 0
 end
 
+function replace_line_with_transformer!(sys)
+    line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
+    remove_component!(sys, line)
+    r, x = reim(1 / complex(1601 * 225 / 2^18, -1601 * 225 / 2^16))
+    circuit = PSY.TransformerCircuit(;
+        available = true,
+        arc = PSY.get_arc(line),
+        rating = 2.0,
+        tap = 0.9375,
+        alpha = 2 * atan(1 / 40),
+        r = r,
+        x = x,
+        base_power = 100.0,
+        base_voltage_primary = 138.0,
+        base_voltage_secondary = 138.0,
+        input_basis = u"CU",
+    )
+    transformer = TwoWindingTransformer(;
+        name = "transformer",
+        circuit = circuit,
+        magnetizing_shunt = 0.0078125 - 0.03125im,
+        shunt_location = PSY.TwoWindingTransformerShuntLocation.SPLIT,
+        input_basis = u"CU",
+    )
+    add_component!(sys, transformer)
+    return
+end
+
 equation_csvgn1(source) = CSVGN1(;
     name = get_name(source),
     K = 20.0,
@@ -615,16 +643,24 @@ function allocated_by_branch(states, ode, V::Vector{Float64}, I::Vector{Float64}
     )
 end
 
-@testset "The model of a dynamic line does not allocate" begin
+@testset "The model of a branch with magnetizing currents does not allocate" begin
     sys = build_equation_case()
+    replace_line_with_transformer!(sys)
     sim = Simulation(
         MassMatrixModel,
         sys,
         mktempdir(),
         (0.0, 1.0);
-        all_lines_dynamic = true,
+        all_branches_dynamic = true,
     )
-    branch = first(PSID.get_dynamic_branches(sim.inputs))
+    branch =
+        only(
+            filter(
+                b -> get_name(b) == "transformer",
+                PSID.get_dynamic_branches(sim.inputs),
+            ),
+        )
+    @test PSY.get_n_states(branch) == 6
     # The same views as in the model of the system
     states = view(sim.x0_init, PSID.get_ix_range(branch))
     ode = view(zeros(20), PSID.get_ode_ouput_range(branch))

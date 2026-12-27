@@ -169,6 +169,23 @@ end
     end
 end
 
+@testset "REGC_C does not give the voltage of a bus without capacitance" begin
+    p = regc_parameters()
+    for (model, solver) in REGC_SOLVERS, has_load in (false, true)
+        sys = regc_case(p)
+        # The conductance of the load gives the voltage.
+        has_load && add_case_load!(sys, 102; active_power = 0.1)
+        source = only(get_components(Source, sys))
+        change = SourceBusVoltageChange(0.1, source, :V_ref, 1.0)
+        sim = regc_simulation(sys, change; model, all_branches_dynamic = true)
+        ix = PSID.get_lookup(sim.inputs)[102]
+        bus = only(filter(b -> b.bus_ix == ix, PSID.get_balanced_buses(sim.inputs)))
+        @test PSID._gives_voltage(bus, sim.inputs) == has_load
+        has_load || continue
+        @test execute!(sim, solver; REGC_TOLERANCES...) == PSID.SIMULATION_FINALIZED
+    end
+end
+
 @testset "REGC_C limits the rate of its commands" begin
     # The active current goes down at once, and up at the rate `Rrpwr`.
     rate(states, a, b) = (states[b] - states[a]) / (0.01 * (b - a))

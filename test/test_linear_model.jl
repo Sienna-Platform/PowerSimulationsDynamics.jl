@@ -179,6 +179,20 @@ end
     for signal in (:V_ref, :P_ref)
         @test all(<(0.01), step_errors(sys, signal; all_lines_dynamic = true))
     end
+
+    # Without line charging, only current states meet at the bus of the inverter
+    sys = PSB.build_system(
+        PSB.PSIDTestSystems,
+        "psid_test_vsm_inverter";
+        force_build = true,
+        frequency = 60.0,
+    )
+    foreach(bus -> PSY.set_voltage_setpoint!(bus, 1.0), get_components(ACBus, sys))
+    sim = input_simulation(sys; all_lines_dynamic = true)
+    m = linearize(sim; inputs = ControlInput[], outputs = ControlOutput[])
+    @test eigenvalue_error(m, sim) < 1e-6
+    # The derivative of the current balance adds these two.
+    @test count(λ -> isapprox(λ, -2 * π * 60; rtol = 1e-6), LinearAlgebra.eigvals(m.A)) == 2
 end
 
 @testset "Test a governor that reads the electric torque" begin

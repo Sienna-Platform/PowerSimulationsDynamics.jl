@@ -11,6 +11,36 @@ case_generator(machine) =
         power_system_stabilizer_dynamics = pss_none(),
     )
 
+case_inverter(;
+    converter = converter_high_power(),
+    filter = filt(),
+    limiter = nothing,
+) =
+    generator -> DynamicInverter(;
+        name = get_name(generator),
+        frequency_ref = 60.0,
+        converter = converter,
+        outer_control()...,
+        inner_control = inner_control(),
+        dc_source = dc_source_lv(),
+        reference_frame_rotation = pll(),
+        filter = filter,
+        current_limitation = limiter,
+    )
+
+# Generic renewable plant, with the voltage converter behind an LCL filter or the current one
+case_renewable(converter, filter) =
+    generator -> DynamicInverter(;
+        name = get_name(generator),
+        frequency_ref = 60.0,
+        converter = converter,
+        outer_control_TypeAB()...,
+        inner_control = inner_ctrl_typeB(),
+        dc_source = dc_source_lv(),
+        reference_frame_rotation = no_pll(),
+        filter = filter,
+    )
+
 converter_regca_voltage() = PSY.RenewableEnergyVoltageConverterTypeA(
     0.02,
     10.0,
@@ -182,6 +212,81 @@ function build_unit_case(unit; active_power = 0.5, reactive_power = 0.1)
     add_component!(sys, unit(generator), generator)
     return sys
 end
+
+"""
+Move the unit to a new bus `number` without load or line charging, behind a transformer to its
+old bus. The arc goes from the new bus to the old one, or the other way if `is_reversed`.
+"""
+function add_step_up_transformer!(
+    sys,
+    number;
+    name = "step-up",
+    r = 0.003,
+    x = 0.1,
+    tap = 1.0,
+    alpha = 0.0,
+    magnetizing_shunt = 0.0 + 0.0im,
+    shunt_location = PSY.TwoWindingTransformerShuntLocation.PRIMARY,
+    is_reversed = false,
+)
+    generator = get_component(ThermalStandard, sys, UNIT_NAME)
+    high_side = PSY.get_bus(generator)
+    base_voltage = PSY.get_base_voltage(high_side)
+    terminal = ACBus(;
+        number = number,
+        name = "BUS $number",
+        available = true,
+        bustype = ACBusTypes.PQ,
+        voltage_limits = (min = 0.8, max = 1.2),
+        base_voltage = base_voltage,
+        voltage_setpoint = 1.0,
+        input_basis = u"CU",
+    )
+    add_component!(sys, terminal)
+    PSY.set_bustype!(high_side, ACBusTypes.PQ)
+    PSY.set_bus!(generator, terminal)
+    arc = is_reversed ? (high_side, terminal) : (terminal, high_side)
+    circuit = PSY.TransformerCircuit(;
+        available = true,
+        arc = Arc(; from = arc[1], to = arc[2]),
+        rating = 5.0,
+        tap = tap,
+        alpha = alpha,
+        r = r,
+        x = x,
+        base_power = 100.0,
+        base_voltage_primary = base_voltage,
+        base_voltage_secondary = base_voltage,
+        input_basis = u"CU",
+    )
+    transformer = TwoWindingTransformer(;
+        name = name,
+        circuit = circuit,
+        magnetizing_shunt = magnetizing_shunt,
+        shunt_location = shunt_location,
+        input_basis = u"CU",
+    )
+    add_component!(sys, transformer)
+    return sys
+end
+
+# Machine and filter with an impedance inside, in per unit on the base of the unit
+machine_sauerpai_with(r, x) = SauerPaiMachine(
+    0.002 + r,
+    1.79 + x,
+    1.71 + x,
+    0.169 + x,
+    0.228 + x,
+    0.135 + x,
+    0.2 + x,
+    0.13 + x,
+    4.3,
+    0.85,
+    0.032,
+    0.05,
+)
+filter_with(r, x) =
+    LCLFilter(; lf = 0.08, rf = 0.003, cf = 0.074, lg = 0.2 + x, rg = 0.01 + r)
 
 fixed_generator(machine) =
     generator -> DynamicGenerator(;

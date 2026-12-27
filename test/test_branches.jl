@@ -417,10 +417,10 @@ end
     options,
 ) in
                                                                                BRANCH_CASES
-    for all_lines_dynamic in (false, true)
+    for all_branches_dynamic in unique((false, T in (Line, TwoWindingTransformer)))
         sys = build_branch_case()
         add_test_branch!(sys, T; options...)
-        test_same_physics(sys, with_system_base(sys, 50.0); all_lines_dynamic)
+        test_same_physics(sys, with_system_base(sys, 50.0); all_branches_dynamic)
     end
 end
 
@@ -505,6 +505,9 @@ end
     @test isempty(names())
     @test names(; dynamic_branches = [LINE_12]) == Set([LINE_12])
     @test names(; all_lines_dynamic = true) == lines
+    @test names(; all_branches_dynamic = true) == union(lines, ["test-branch"])
+    @test names(; all_lines_dynamic = true, dynamic_branches = ["test-branch"]) ==
+          union(lines, ["test-branch"])
     # The System keeps its branches.
     @test length(get_components(Line, sys)) == 3
 
@@ -516,30 +519,64 @@ end
     @test_throws LINE_13 build_branch_simulation(sys; dynamic_branches = [LINE_13])
     @test names(; all_lines_dynamic = true) == setdiff(lines, [LINE_13])
 
-    # A transformer has no dynamic model.
-    for options in ((; dynamic_branches = ["test-branch"]), (; all_branches_dynamic = true))
-        @test_throws "test-branch" build_branch_simulation(sys; options...)
+    add_component!(
+        sys,
+        new_branch(PSY.SeriesCompensator, "compensator", get_test_arc(sys)),
+    )
+    @test_throws "no dynamic model" build_branch_simulation(
+        sys;
+        dynamic_branches = ["compensator"],
+    )
+    @test_throws "no dynamic model" build_branch_simulation(
+        sys;
+        all_branches_dynamic = true,
+    )
+
+    add_component!(sys, new_branch(TwoWindingTransformer, LINE_12, get_test_arc(sys)))
+    @test_throws "same name" build_branch_simulation(sys; dynamic_branches = [LINE_12])
+    line = get_component(Line, sys, LINE_23)
+    PSY.set_x!(line, 0.0 * u"SU")
+    @test_throws "positive reactance" build_branch_simulation(
+        sys;
+        dynamic_branches = [LINE_23],
+    )
+end
+
+# The two types are not in the order of the names, whichever of them is first in the System.
+@testset "The states of dynamic branches of different types follow the names" begin
+    sys = build_branch_case()
+    for name in ("A transformer", "Z transformer")
+        arc = get_test_arc(sys)
+        add_component!(sys, new_branch(TwoWindingTransformer, name, arc))
     end
-    remove_component!(sys, get_component(TwoWindingTransformer, sys, "test-branch"))
-    @test names(; all_branches_dynamic = true) == setdiff(lines, [LINE_13])
+    branches = PSID.get_dynamic_branches(sys, String[], false, true)
+    names = ["A transformer", LINE_12, LINE_13, LINE_23, "Z transformer"]
+    @test get_name.(branches) == names
+    dynamic_branches = reverse(names)
+    sim = build_branch_simulation(sys; dynamic_branches)
+    wrappers = PSID.get_dynamic_branches(PSID.get_simulation_inputs(sim))
+    @test get_name.(wrappers) == names
+    @test issorted(first.(PSID.get_ix_range.(wrappers)))
 end
 
 @testset "Test a dynamic branch leaves the static Ybus once" begin
-    sys = build_branch_case()
-    expected = rectangular_ybus(sys)
-    branch = add_test_branch!(sys, Line)
-    # A second name for the same branch does not take it out twice.
-    sim = build_branch_simulation(
-        sys;
-        dynamic_branches = ["test-branch", "test-branch"],
-    )
-    inputs = PSID.get_simulation_inputs(sim)
-    # The line in parallel stays in the static Ybus.
-    test_same_ybus(PSID.get_ybus(inputs), expected)
-    PSID.reset!(sim)
-    inputs = PSID.get_simulation_inputs(sim)
-    test_same_ybus(PSID.get_ybus(inputs), expected)
-    @test length(PSID.get_dynamic_branches(inputs)) == 1
+    for (T, options) in BRANCH_CASES[1:6]
+        sys = build_branch_case()
+        expected = rectangular_ybus(sys)
+        branch = add_test_branch!(sys, T; options...)
+        # A second name for the same branch does not take it out twice.
+        sim = build_branch_simulation(
+            sys;
+            dynamic_branches = ["test-branch", "test-branch"],
+        )
+        inputs = PSID.get_simulation_inputs(sim)
+        # The line in parallel stays in the static Ybus.
+        test_same_ybus(PSID.get_ybus(inputs), expected)
+        PSID.reset!(sim)
+        inputs = PSID.get_simulation_inputs(sim)
+        test_same_ybus(PSID.get_ybus(inputs), expected)
+        @test length(PSID.get_dynamic_branches(inputs)) == 1
+    end
 
     # The line charging gives the mass of the bus voltages, and its conductance stays.
     sys = build_branch_case()
@@ -557,15 +594,29 @@ end
     @test PSID.get_voltage_buses_ix(inputs) == sort([from, to])
 end
 
+@testset "Test the Ybus has zeros where only dynamic branches are" begin
+    sys = build_branch_case()
+    static_line = add_test_branch!(sys, Line)
+    inputs = PSID.get_simulation_inputs(
+        build_branch_simulation(sys; dynamic_branches = [LINE_12, LINE_13, LINE_23]),
+    )
+    # The static line is parallel to a dynamic one, and the bus 103 has only dynamic ones.
+    expected = PSID.SparseArrays.spzeros(Float32, 6, 6)
+    entries = PSID._branch_entries(static_line, PSID.get_network_reduction_data(inputs))
+    PSID.ybus_update!(expected, static_line, PSID.get_lookup(inputs), entries)
+    test_same_ybus(PSID.get_ybus(inputs), expected)
+    @test iszero.(PSID.get_ybus(inputs)) == iszero.(expected)
+end
+
 @testset "Test dynamic branches start at the steady state of static branches" begin
-    for model in (ResidualModel, MassMatrixModel)
+    for (T, options) in BRANCH_CASES[1:6], model in (ResidualModel, MassMatrixModel)
         sys = build_branch_case()
-        replace_test_branch!(sys, Line)
+        replace_test_branch!(sys, T; options...)
         static_sim = build_branch_simulation(sys; model = model)
         sim =
             build_branch_simulation(sys; model = model, dynamic_branches = ["test-branch"])
         test_same_start(sim, static_sim)
-        all_sim = build_branch_simulation(sys; model = model, all_lines_dynamic = true)
+        all_sim = build_branch_simulation(sys; model = model, all_branches_dynamic = true)
         test_same_start(all_sim, static_sim)
     end
 
@@ -577,9 +628,39 @@ end
     @test length(small_signal_analysis(sim).eigenvalues) > 0
 end
 
+@testset "Test small signal analysis for a bus where only current states meet" begin
+    sys = PSB.build_system(
+        PSB.PSIDTestSystems,
+        "psid_test_vsm_inverter";
+        force_build = true,
+        frequency = 60.0,
+    )
+    foreach(bus -> PSY.set_voltage_setpoint!(bus, 1.0), get_components(ACBus, sys))
+    @test small_signal_analysis(build_branch_simulation(sys)).eigenvalues isa Vector
+    sim = build_branch_simulation(sys; all_lines_dynamic = true)
+    @test sim.status == PSID.BUILT
+    eigenvalues = small_signal_analysis(sim).eigenvalues
+    @test count(λ -> isapprox(λ, -2 * π * 60; rtol = 1e-6), eigenvalues) == 2
+
+    # The model of this load does not give the derivative of its current.
+    load = StandardLoad(;
+        name = "active-load",
+        available = true,
+        bus = PSY.get_bus(sys, 102),
+        base_power = 100.0,
+        impedance_active_power = 0.1,
+        input_basis = u"CU",
+    )
+    add_component!(sys, load)
+    set_dynamic_injector!(load, ActiveLoad(load))
+    sim = build_branch_simulation(sys; all_lines_dynamic = true)
+    @test sim.status == PSID.BUILT
+    @test_throws "Bus 102 connects only dynamic branches" small_signal_analysis(sim)
+end
+
 # Two buses with a source at each end of one branch. The machine has so much inertia that it
 # is a voltage source behind its reactance.
-function build_two_source_case()
+function build_two_source_case(::Type{T}; kwargs...) where {T}
     sys = PSB.build_system(PSB.PSIDTestSystems, "psid_test_omib"; force_build = true)
     for (number, voltage) in ((101, 1.05), (102, 1.04))
         PSY.set_voltage_setpoint!(PSY.get_bus(sys, number), voltage)
@@ -587,7 +668,7 @@ function build_two_source_case()
     line = only(get_components(Line, sys))
     arc = PSY.get_arc(line)
     remove_component!(sys, line)
-    add_component!(sys, new_branch(Line, "test-branch", arc))
+    add_component!(sys, new_branch(T, "test-branch", arc; kwargs...))
     machine = only(get_components(DynamicGenerator, sys))
     PSY.set_H!(PSY.get_shaft(machine), 1e8)
     return sys
@@ -611,8 +692,23 @@ function hand_eigenvalues(data, y_source, y_machine)
     return LinearAlgebra.eigvals(A)
 end
 
-@testset "Test fast eigenvalues of a dynamic branch against the circuit equations" begin
-    sys = build_two_source_case()
+function magnetizing_eigenvalues(data, y_source, y_machine)
+    ω_b = 2 * π * 60.0
+    z = complex(PNM.get_equivalent_r(data), PNM.get_equivalent_x(data))
+    tap = PNM.get_equivalent_tap(data) * cis(PNM.get_equivalent_shift(data))
+    Lm = -1 / PNM.get_equivalent_b_from(data)
+    # Algebraic bus voltages: y v = -(current that leaves the bus into the branch).
+    y1 = y_source + PNM.get_equivalent_g_from(data)
+    v1 = [-1 / conj(tap) / y1 -1 / y1]
+    v2 = [1 / y_machine 0]
+    A = ω_b * [
+        (v1 / tap - v2 - [z 0]) / imag(z)
+        (v1 - [0 im * Lm]) / Lm
+    ]
+    return LinearAlgebra.eigvals(A)
+end
+
+function test_fast_eigenvalues(sys, by_hand)
     sim = build_branch_simulation(sys; dynamic_branches = ["test-branch"])
     @test sim.status == PSID.BUILT
     source = only(get_components(Source, sys))
@@ -623,10 +719,28 @@ end
     base_ratio = PSY.get_base_power(generator) / PSY.get_base_power(sys)
     y_machine = base_ratio / complex(PSY.get_R(machine), PSY.get_Xd_p(machine))
     branch = PSID.get_branch(only(PSID.get_dynamic_branches(sim.inputs)))
-    expected = hand_eigenvalues(PNM.equivalent_branch(branch), y_source, y_machine)
+    expected = by_hand(PNM.equivalent_branch(branch), y_source, y_machine)
     computed = small_signal_analysis(sim).eigenvalues
     for eigenvalue in vcat(expected, conj(expected))
         @test minimum(abs, computed .- eigenvalue) < 1e-5 * abs(eigenvalue)
+    end
+    return
+end
+
+@testset "Test fast eigenvalues of a dynamic branch against the circuit equations" begin
+    test_fast_eigenvalues(build_two_source_case(Line), hand_eigenvalues)
+    for (tap, alpha) in ((1.0, 0.0), (1.05, 0.0), (0.97, 0.2))
+        # A capacitive shunt at both ends, and then an inductive shunt at one end.
+        sys = build_two_source_case(
+            TwoWindingTransformer;
+            tap = tap,
+            alpha = alpha,
+            shunt = 0.01 + 0.04im,
+            location = ShuntLocation.SPLIT,
+        )
+        test_fast_eigenvalues(sys, hand_eigenvalues)
+        sys = build_two_source_case(TwoWindingTransformer; tap = tap, alpha = alpha)
+        test_fast_eigenvalues(sys, magnetizing_eigenvalues)
     end
 end
 
@@ -639,8 +753,8 @@ end
     )
     voltages = map((
         (ResidualModel, IDA(), String[]),
-        (ResidualModel, IDA(), [LINE_12, LINE_23]),
-        (MassMatrixModel, Rodas5P(), [LINE_12, LINE_23]),
+        (ResidualModel, IDA(), [LINE_12, LINE_23, "transformer"]),
+        (MassMatrixModel, Rodas5P(), [LINE_12, LINE_23, "transformer"]),
     )) do (model, solver, names)
         sim = build_branch_simulation(
             sys,
@@ -723,33 +837,35 @@ end
 end
 
 @testset "Test flows of a dynamic branch against its states" begin
-    sys = build_branch_case()
-    branch = add_test_branch!(sys, Line)
-    results = run_branch_case(
-        sys,
-        BranchTrip(0.1, Line, LINE_13);
-        dynamic_branches = ["test-branch"],
-    )
-    current =
-        complex.(
-            last(get_state_series(results, ("test-branch", :Il_R))),
-            last(get_state_series(results, ("test-branch", :Il_I))),
+    for (T, options) in REPEATED_CASES
+        sys = build_branch_case()
+        branch = add_test_branch!(sys, T; options...)
+        results = run_branch_case(
+            sys,
+            BranchTrip(0.1, Line, LINE_13);
+            dynamic_branches = ["test-branch"],
         )
-    V_from, V_to = [complex_voltage_series(results, number) for number in (101, 102)]
-    data = PNM.equivalent_branch(branch)
-    tap = PNM.get_equivalent_tap(data) * cis(PNM.get_equivalent_shift(data))
-    expected = (
-        current = current,
-        from = V_from .* conj.(current ./ conj(tap)),
-        to = -V_to .* conj.(current),
-    )
-    flows = flow_series(results, "test-branch")
-    test_same_flows(flows, expected, 1e-10)
+        current =
+            complex.(
+                last(get_state_series(results, ("test-branch", :Il_R))),
+                last(get_state_series(results, ("test-branch", :Il_I))),
+            )
+        V_from, V_to = [complex_voltage_series(results, number) for number in (101, 102)]
+        data = PNM.equivalent_branch(branch)
+        tap = PNM.get_equivalent_tap(data) * cis(PNM.get_equivalent_shift(data))
+        expected = (
+            current = current,
+            from = V_from .* conj.(current ./ conj(tap)),
+            to = -V_to .* conj.(current),
+        )
+        flows = flow_series(results, "test-branch")
+        test_same_flows(flows, expected, 1e-10)
 
-    # At the steady state, the static formula gives the same flow; in the transient not.
-    static = ybus_flows(branch, V_from, V_to)
-    @test abs(flows.current[1] - static.current[1]) < 1e-5
-    @test maximum(abs, flows.current - static.current) > 1e-2
+        # At the steady state, the static formula gives the same flow; in the transient not.
+        static = ybus_flows(branch, V_from, V_to)
+        @test abs(flows.current[1] - static.current[1]) < 1e-5
+        @test maximum(abs, flows.current - static.current) > 1e-2
+    end
 end
 
 @testset "Test flows of a branch that a perturbation changes" begin

@@ -119,6 +119,28 @@ const JACOBIAN_EVENTS = (
           SparseArrays.rowvals(PSID._get_jacobian(sim).Jv)
 end
 
+# The voltage of the two buses without capacitance needs the derivative of their currents.
+@testset "The sparse Jacobian of differentiated buses, $name, $model" for (name, unit) in (
+        ("machine", fixed_generator(machine_sauerpai())),
+        ("inverter", case_inverter(; filter = filter_with(0.0, 0.0))),
+    ),
+    (model, _) in JACOBIAN_SOLVERS
+
+    sys = add_step_up_transformer!(build_unit_case(unit), 3)
+    add_step_up_transformer!(sys, 4; name = "second", magnetizing_shunt = -0.05im)
+    fault = BusFault(0.02, 1.0, 2; r = 0.05)
+    sim = fault_simulation(
+        model,
+        sys,
+        fault;
+        all_lines_dynamic = false,
+        all_branches_dynamic = true,
+    )
+    @test sim.status == PSID.BUILT
+    @test length(PSID.get_differentiated_buses(sim.inputs)) == 2
+    test_jacobians(sim)
+end
+
 const OUTSIDE_TYPES = Set{Type}()
 function add_outside_types!(sim)
     for wrapper in PSID.get_dynamic_injectors(sim.inputs)

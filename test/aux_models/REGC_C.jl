@@ -358,6 +358,9 @@ function PSID.mdl_converter_ode!(
     return
 end
 
+# The current is a state, so it does not set the voltage of a bus without other elements.
+PSID._hides_voltage(::PSY.RLFilter, ::DynamicWrapper{<:REGCInverter}, mass_matrix) = true
+
 ###################################### Initialization ######################################
 
 PSID._source_current(::REGC_C, V_cnv) = zero(V_cnv)

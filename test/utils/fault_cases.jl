@@ -36,8 +36,48 @@ fault_log(sim) =
 
 build_radial() = build_radial_case(; line = FAULT_LINE, load = FAULT_SHUNT)
 
+state_at(sim, (name, state), t) =
+    read_results(sim).solution(
+        t;
+        idxs = PSID.make_global_state_map(sim.inputs)[name][state],
+    )
+
 function voltage_at(sim, bus, t)
     ix = PSID.get_lookup(sim.inputs)[bus]
     u = read_results(sim).solution(t)
     return complex(u[ix], u[ix + PSID.get_bus_count(sim.inputs)])
+end
+
+"""
+Largest sum of the currents into the differentiated buses during the simulation. It stays at zero
+only if each derivative is exactly that of its current.
+"""
+function largest_imbalance(sim)
+    inputs = sim.inputs
+    n_buses = PSID.get_bus_count(inputs)
+    return maximum(read_results(sim).solution.u) do x
+        current = zeros(2 * n_buses)
+        at(ix) = (view(current, ix), view(current, ix + n_buses))
+        for wrapper in PSID.get_dynamic_injectors(inputs)
+            ix = PSID.get_bus_ix(wrapper)
+            current[[ix, ix + n_buses]] += PSID._evaluate_device(wrapper, inputs, x).current
+        end
+        for branch in PSID.get_dynamic_branches(inputs)
+            from, to = PSID.get_bus_ix_from(branch), PSID.get_bus_ix_to(branch)
+            states = x[PSID.get_ix_range(branch)]
+            PSID.mdl_branch_ode!(
+                states,
+                similar(states),
+                x[from],
+                x[from + n_buses],
+                x[to],
+                x[to + n_buses],
+                at(from)...,
+                at(to)...,
+                branch,
+            )
+        end
+        buses = PSID.get_differentiated_buses(inputs)
+        return maximum(b -> maximum(abs, current[[b.bus_ix, b.bus_ix + n_buses]]), buses)
+    end
 end

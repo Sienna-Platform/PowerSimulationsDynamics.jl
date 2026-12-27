@@ -84,10 +84,12 @@ function build_shift_case(alphas...; P = CLEARING_POWER)
             base_voltage_secondary = 230.0,
             input_basis = u"CU",
         )
+        # A capacitance at each bus, for the dynamic branches
         transformer = TwoWindingTransformer(;
             name,
             circuit,
-            magnetizing_shunt = 0.0im,
+            magnetizing_shunt = 0.01im,
+            shunt_location = PSY.TwoWindingTransformerShuntLocation.SPLIT,
             input_basis = u"CU",
         )
         add_component!(sys, transformer)
@@ -196,14 +198,17 @@ const SHIFTS = (30, -30, 60, -60, 150, -150)
     end
 end
 
-@testset "Test the phase shifts between buses" begin
+@testset "Test the phase shifts between buses, dynamic = $dynamic" for dynamic in
+                                                                       (false, true)
     function bus_angles(alphas...)
         sim = event_simulation(
             MassMatrixModel,
             build_shift_case(alphas...),
-            PSID.Perturbation[],
+            PSID.Perturbation[];
+            all_branches_dynamic = dynamic,
         )
         inputs = PSID.get_simulation_inputs(sim)
+        @test length(PSID.get_dynamic_branches(inputs)) == 2 * dynamic
         V = [complex(sim.x0_init[k], sim.x0_init[k + 2]) for k in 1:2]
         return angle(V[2] / V[1]), inputs
     end

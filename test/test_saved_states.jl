@@ -10,6 +10,13 @@ include(joinpath(TEST_FILES_DIR, "utils", "exciter_diagrams_ac.jl"))
 
 const SAVE_TIME = 0.08
 const SAVED_FAULT = BusFault(0.02, 0.05, 102; r = 0.05)
+const SAVED_FAULT_AT_2 = BusFault(0.02, 0.05, 2; r = 0.05)
+
+build_step_up_case() =
+    add_step_up_transformer!(
+        build_unit_case(fixed_generator(machine_sauerpai())),
+        3,
+    )
 
 # Name, system, events of the first and of the second run, and options of the simulations
 const SAVED_CASES = (
@@ -21,6 +28,13 @@ const SAVED_CASES = (
         [SAVED_FAULT],
         PSID.Perturbation[],
         (all_lines_dynamic = true,),
+    ),
+    (
+        "bus without capacitance",
+        build_step_up_case,
+        [SAVED_FAULT_AT_2],
+        PSID.Perturbation[],
+        (all_branches_dynamic = true,),
     ),
 )
 
@@ -208,7 +222,7 @@ end
         options,
     ) in SAVED_CASES[[
         2,
-        3,
+        4,
     ]],
     (solver_name, model, solver, sparse_jacobian) in SAVED_SOLVERS
 
@@ -258,6 +272,15 @@ end
     @test x0 == given
 end
 
+build_shunt_case() = add_step_up_transformer!(
+    build_unit_case(fixed_generator(machine_sauerpai())),
+    3;
+    magnetizing_shunt = -0.05im,
+)
+move_shunt!(sys) = PSY.set_shunt_location!(
+    only(get_components(TwoWindingTransformer, sys)),
+    PSY.TwoWindingTransformerShuntLocation.SECONDARY,
+)
 replace_unit!(sys) = replace_controls!(sys)
 saved_sexs() = SEXS(; Ta_Tb = 0.4, Tb = 5.0, K = 20.0, Te = 0.1, V_lim = (-5.0, 5.0))
 saved_governor() = SteamTurbineGov1(;
@@ -278,26 +301,37 @@ saved_governor() = SteamTurbineGov1(;
         build,
         change!,
         fits,
+        options,
     ) in (
-        ("no change", build_event_threebus, identity, true),
+        ("no change", build_event_threebus, identity, true, (;)),
         (
             "fewer states",
             build_event_threebus,
             sys -> replace_controls!(sys; avr = AVRFixed(1.0)),
             false,
+            (;),
         ),
-        ("the same components again", build_event_threebus, replace_unit!, true),
+        ("the same components again", build_event_threebus, replace_unit!, true, (;)),
         (
             "same names of the states",
             build_event_threebus,
             sys -> replace_controls!(sys; avr = avr_type2()),
             false,
+            (;),
         ),
         (
             "other names of the states",
             build_event_threebus,
             sys -> replace_controls!(sys; avr = saved_sexs(), governor = saved_governor()),
             false,
+            (;),
+        ),
+        (
+            "shunt of a dynamic transformer",
+            build_shunt_case,
+            move_shunt!,
+            false,
+            (; all_branches_dynamic = true),
         ),
     ),
     (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))
@@ -308,6 +342,7 @@ saved_governor() = SteamTurbineGov1(;
         sys,
         PSID.Perturbation[],
         (0.0, 0.1);
+        options...,
         kwargs...,
     )
     x0 = start().x0_init
@@ -318,12 +353,13 @@ saved_governor() = SteamTurbineGov1(;
         @test run_saved!(sim, solver) == PSID.SIMULATION_FINALIZED
         @test first(event_solution(sim).u) == x0
     else
+        changed = options == (;) ? EVENT_GENERATOR : "step-up"
         # A second try must not take the changed system as the right one.
         for _ in 1:2
             @test run_saved!(sim, solver) == PSID.SIMULATION_FAILED
             @test isnothing(read_results(sim))
             log = event_log(sim)
-            @test occursin("The given states do not fit $EVENT_GENERATOR", log)
+            @test occursin("The given states do not fit $changed", log)
             @test occursin("make a new `Simulation`", log)
             PSID.reset!(sim)
         end
@@ -357,6 +393,87 @@ end
     # The solver of the other model gives an error before the run has results.
     @test run_saved!(sim, IDA()) == PSID.SIMULATION_FAILED
     @test isnothing(read_results(sim))
+end
+
+const CHANGED_LINE = "BUS 1-BUS 2-i_1"
+set_line!(sys, value) =
+    PSY.set_available!(get_component(Line, sys, CHANGED_LINE), value)
+line_out!(sys) = set_line!(sys, false)
+line_in!(sys) = set_line!(sys, true)
+function add_line!(sys)
+    arc = PSY.get_arc(get_component(Line, sys, CHANGED_LINE))
+    return add_pi_line!(sys, "new", arc, 0.01, 0.12, (0.01, 0.01))
+end
+const NAMED_LINE = (dynamic_branches = [CHANGED_LINE],)
+const OTHER_LINE = (dynamic_branches = ["BUS 2-BUS 3-i_1"],)
+const ALL_LINES = (all_lines_dynamic = true,)
+
+# `changed` is the line that the given states do not fit.
+@testset "A second run selects the dynamic lines again, $name, $make, $(nameof(model))" for (
+        name,
+        first!,
+        change!,
+        options,
+        n_lines,
+        changed,
+    ) in (
+        ("no change", identity, identity, ALL_LINES, 3, ""),
+        ("line goes out", identity, line_out!, ALL_LINES, 2, CHANGED_LINE),
+        ("line comes in", line_out!, line_in!, ALL_LINES, 3, CHANGED_LINE),
+        ("new line", identity, add_line!, ALL_LINES, 4, "new"),
+        ("named line goes out", identity, line_out!, NAMED_LINE, 0, CHANGED_LINE),
+        ("another line comes in", line_out!, line_in!, OTHER_LINE, 1, ""),
+        ("another line is new", identity, add_line!, OTHER_LINE, 1, ""),
+    ),
+    make in (Simulation, Simulation!),
+    (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))
+
+    sys = build_three_bus_case()
+    first!(sys)
+    start(; kwargs...) = make(
+        model,
+        sys,
+        mktempdir(),
+        (0.0, 0.1);
+        console_level = Logging.Error + 1,
+        options...,
+        kwargs...,
+    )
+    # The set points of the equilibrium must be in the system for a start from given states.
+    x0 = Simulation!(model, sys, mktempdir(), (0.0, 0.1); options...).x0_init
+    given = (; initialize_simulation = false, initial_conditions = x0)
+    sims = (start(), start(; given...))
+    for sim in sims
+        @test run_saved!(sim, solver) == PSID.SIMULATION_FINALIZED
+    end
+    foreach(change!, unique(objectid, (sys, PSID.get_system.(sims)...)))
+    if iszero(n_lines)
+        for sim in sims
+            @test run_saved!(sim, solver) == PSID.SIMULATION_FAILED
+            @test occursin(
+                "not available AC branches of the System: $changed",
+                event_log(sim),
+            )
+        end
+        @test_throws IS.ConflictingInputsError start()
+        continue
+    end
+    for (sim, kwargs) in zip(sims, ((;), given))
+        if !isempty(changed) && kwargs == given
+            @test run_saved!(sim, solver) == PSID.SIMULATION_FAILED
+            @test occursin("The given states do not fit $changed ", event_log(sim))
+            continue
+        end
+        status = run_saved!(sim, solver)
+        # The states of the old network can be a bad start for IDA, also in a new simulation.
+        @test status == PSID.SIMULATION_FINALIZED || kwargs == given
+        @test length(PSID.get_dynamic_branches(sim.inputs)) == n_lines
+        new = start(; kwargs...)
+        @test run_saved!(new, solver) == status
+        @test event_solution(sim).t == event_solution(new).t
+        @test event_solution(sim).u == event_solution(new).u
+        @test PSID._get_state_layout(sim.inputs) == PSID._get_state_layout(new.inputs)
+    end
 end
 
 function set_unit!(sys, is_in_service)
