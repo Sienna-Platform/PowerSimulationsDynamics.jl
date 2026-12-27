@@ -74,6 +74,7 @@ makedocs(;
                 "Frequency Estimators" => "reference/component_models/freq_esti.md",
                 "Inner Control" => "reference/component_models/inner_control.md",
                 "Outer Control" => "reference/component_models/outer_control.md",
+                "Grid-Forming Inverters" => "reference/component_models/grid_forming.md",
             ],
             "Network Models" => "reference/component_models/network.md",
             "Load Models" => "reference/component_models/loads.md",

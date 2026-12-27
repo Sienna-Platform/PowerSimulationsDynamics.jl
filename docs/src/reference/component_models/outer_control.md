@@ -134,6 +134,11 @@ models REPCA and REECB to generate the current references that will be used in t
 `RECurrentControlB`. The constructor is `OuterControl{ActiveRenewableControllerAB, ReactiveRenewableControllerAB}`.
 The equations will depend on the flags used.
 
+With `Plant_Flag = false` in both parts there is no plant control REPC_A: the references go straight to the electrical control REEC_B.
+`P_ref` is the input of ``p_\text{ord}``, and the reactive reference is `V_ref` with `V_Flag = false` and `Q_Flag = true`, and `Q_ref` otherwise.
+The states of the plant control are then absent, and `Freq_Flag` has no effect.
+The default is `true`, and the two parts must agree.
+
 ### Active part
 
 In the case of `F_Flag = 1` the equations (without limits and freezing) are:
@@ -246,3 +251,40 @@ on which ``\boldsymbol{v}`` is the terminal voltage, ``v_h`` its magnitude, ``q`
 The initialization sets ``v_\text{ref}`` to ``v_c`` at the operating point.
 
 The remaining models for other flags will be included when implemented in `PowerSimulationsDynamics.jl`.
+
+## Active and Reactive Generic Renewable Controller Type AD `PowerSystems.ActiveRenewableControllerAD`, `PowerSystems.ReactiveRenewableControllerAD`
+
+Active power part of the WECC electrical control REEC_D, the ramp of the reference and the power order, with the plant control REPC_A before it.
+It works with a `ReactiveRenewableControllerAD` and a `RECurrentControlD`, which has the sources and the choices of the model.
+
+Reactive power part of the WECC electrical control REEC_D, the reference of the reactive power or of the voltage and the control of the reactive power, with the plant control REPC_A before it.
+The output of the plant control is a voltage if the reference is one.
+It works with an `ActiveRenewableControllerAD` and a `RECurrentControlD`, which has the sources and the choices of the model.
+
+## Battery Plant Control `PowerSystems.ActiveOuterBESSController`, `PowerSystems.ReactiveOuterBESSController`
+
+Active power control of a battery plant: constant power, damping of oscillations, frequency regulation, or the last two together.
+
+Equations: Figure 3 of F. Calero, C. A. Cañizares and K. Bhattacharya, *Dynamic Modeling of Battery Energy Storage and Applications in Transmission Systems*, IEEE Trans. Smart Grid 12(1), 2021, [https://doi.org/10.1109/TSG.2020.3016298](https://doi.org/10.1109/TSG.2020.3016298).
+Checked against a separate solution of the figure.
+
+  - The measured frequency is that of the frequency estimator of the inverter, so `FL_P` > 0 needs a PLL.
+  - The power and the frequency are those behind the grid side of the filter, `rg + j lg`, as in the WECC controls.
+    The paper takes them at the PCC bus.
+    With `lg = rg = 0` this point is the bus.
+  - It works with a `RECurrentControlB` with `Q_Flag = false`, together with a `ReactiveOuterBESSController`.
+    With `Q_Flag = true`, the current control has its own voltage control, and needs a voltage reference that this plant control does not give.
+    The lower limit of the active current is `-Ke` times the limit, so give `Ke` above zero to let the battery charge.
+  - There is no DC side and no state of charge.
+
+Reactive power control of a battery plant: constant reactive power, constant power factor, or voltage regulation.
+Equations: Figure 4 of the paper of `ActiveOuterBESSController`.
+
+  - With `FL_Q` = 1 it follows the text of the paper.
+    The figure would give a constant reactive power.
+    The ratio `Q/P` is constant, so `Q` changes its sign when the battery goes from discharging to charging.
+    A start with less than 0.01 pu of active power, at the bus or behind the filter, fails.
+  - The voltage and the power are those behind the grid side of the filter, `rg + j lg`, as in the WECC controls.
+    The paper controls the voltage of the PCC bus.
+    With `lg = rg = 0` this point is the bus.
+  - The voltage control has no anti-windup, as in the figure.

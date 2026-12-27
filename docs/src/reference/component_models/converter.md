@@ -78,6 +78,35 @@ This current source is usually modeled as a Norton equivalent using a parallel i
 \end{align*}
 ```
 
+## Generic Renewable Converter Type C (REGC_C) `PowerSystems.RenewableEnergyConverterTypeC`
+
+WECC generic converter of a grid-following inverter in a weak grid: a voltage source behind an impedance, with a phase-locked loop and inner current loops.
+
+Equations: Figure 2 of P. Pourbeik, *RES Modeling Updates*, WECC memo, Rev27b, February 2023, [https://www.wecc.org/sites/default/files/documents/meeting/2024/Memo_RES_Modeling_Updates_021623_Rev27b.pdf](https://www.wecc.org/sites/default/files/documents/meeting/2024/Memo_RES_Modeling_Updates_021623_Rev27b.pdf).
+
+  - Status: "not approved" in that memo of February 2023, and not in the WECC Approved Dynamic Model Library of January 2024.
+    The memo says that all the major programs have it.
+  - The source impedance `re + j Xe` is the `RLFilter` of the inverter.
+  - The model has its own phase-locked loop.
+    The frequency estimator of the inverter is only for a plant control that needs a frequency, else use `FixedFrequency`.
+  - It is for static lines.
+    With dynamic lines it can be unstable, with a mode at 1.2 to 1.4 kHz in our cases: the current that sets the source voltage follows the network with a time constant of 1 ms, and this excites the resonance of the lines with their charging.
+
+Choices where the memo is open or other documents differ:
+
+  - Current limit at the network: the memo has no equations.
+    They are from the page *Machine Model REGC_C* of PowerWorld, the only public source.
+  - The current of the source impedance follows its limited value with a time constant of 1 ms, so it never exceeds `I_max`.
+    As an algebraic limit, the equation can have no continuous solution in a recovery.
+    With `PQ_Flag = false` and a deep fault it can have three solutions for less than 1 ms after the clearing, and the time constant decides which one the run takes.
+  - An `I_max` below the current limit of the electrical control gives a warning: the current loops can stay at their limit, and the active and reactive power can then swing slowly.
+  - Below `V_frz` only the integrator `ξ_pll` stops, as at PowerWorld.
+    The memo and EPRI (3002027129, 2023) say "the PLL state".
+  - The rate limits have a time constant of 1 ms.
+    The memo has none, and PowerWorld uses four time steps.
+  - The reactive current has the sign -1 in the source voltage, as at PowerWorld.
+    The memo leaves it out.
+
 ## Lag of the Voltage
 
 Two models are current sources that follow the voltage of their bus:
@@ -107,19 +136,17 @@ The REGCA has (3a) and (3b), and the DERA has (3c).
 The terms with ``s`` keep the results [the same in all frames](@ref "Speed of the Network Frame").
 At the start, the states are equal to the voltage of the bus, so the operating point does not change.
 
-**Time constant.** The default is 1 ms.
-Each device can have its own value in seconds, in the `ext` of the converter or of the DERA:
+**Time constant.** It is the field `T_vlag` of the converter or of the DERA, in seconds, with a default of 1 ms:
 
 ```julia
 import PowerSystems as PSY
 
-PSY.get_ext(PSY.get_converter(inverter))["voltage_filter_time_constant"] = 0.002
-PSY.get_ext(dera)["voltage_filter_time_constant"] = 0.0
+PSY.set_T_vlag!(PSY.get_converter(inverter), 0.002)
+PSY.set_T_vlag!(dera, 0.0)
 ```
 
 Set the value before you make the `Simulation`, because a `Simulation` copies the System and reads the value when it is built.
-In the `ext` of the `DynamicInverter`, the value has no effect, and the build gives a warning.
-A value that is negative, not finite or not a number is an error.
+A value that is negative or not finite is an error.
 
 **Zero gives the published model.** Equations (3) are then algebraic, and the lag states are equal to the voltage.
 Use it to compare with another program that has no lag.

@@ -34,7 +34,7 @@ Connect the load a few milliseconds later.
 A constant power load near a small capacitance, such as the charging of a short dynamic line, can be unstable, and the simulation then stops a few milliseconds or less after an event.
 In a test, a load of 0.03 per unit behind dynamic lines was unstable, and the simulation ran with static lines.
 Keep the line static, or use a constant impedance load.
-Another possible cause is a `RenewableEnergyConverterTypeA` or an `AggregateDistributedGenerationA` with `ext["voltage_filter_time_constant"]` at `0.0`: see [Lag of the Voltage](@ref).
+Another possible cause is a `RenewableEnergyConverterTypeA` or an `AggregateDistributedGenerationA` with `T_vlag` at `0.0`: see [Lag of the Voltage](@ref).
 With this value, the run can also stop a short time after the event, and the log then has only the error of the solver about its step size.
 The simulation also stops if the voltage of a bus goes above 1000 per unit, which can occur at a bus without capacitance that loses almost all its load.
 The simulation also stops if a control needs the derivative of an input that jumps, such as a `DEGOV` with `T1 = 0` and `T3` above zero after a jump of the speed.

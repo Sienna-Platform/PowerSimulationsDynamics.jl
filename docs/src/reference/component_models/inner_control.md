@@ -189,6 +189,55 @@ on which ``I_\text{oc,qcmd}`` comes from the Outer Controller and the output cur
 \end{align}
 ```
 
-The lower limit of ``I_\text{pcmd}`` is zero, so this control cannot take active power from the network, for example to charge a battery.
-The build stops with an error if the operating point has negative active power.
-A negative `P_ref` during a simulation gives zero active power, and the build gives a warning for a [`ControlReferenceChange`](@ref) to a negative `P_ref`.
+The lower limit of ``I_\text{pcmd}`` is ``-K_e`` times its upper limit.
+With the default ``K_e = 0`` this control cannot take active power from the network, for example to charge a battery:
+the build stops with an error if the operating point has negative active power, a negative `P_ref` during a simulation gives zero active power,
+and the build gives a warning for a [`ControlReferenceChange`](@ref) to a negative `P_ref`.
+With ``K_e > 0`` the unit can charge.
+
+## Generic Renewable Inner Controller Type D (REEC_D) `PowerSystems.RECurrentControlD`
+
+Current control of the WECC electrical control REEC_D for wind, solar and battery units.
+With an `ActiveRenewableControllerAD` and a `ReactiveRenewableControllerAD` it has the full record, and turns a reference of active power and one of reactive power or voltage into the current commands.
+
+Equations: section 3 and Figure 3 of P. Pourbeik, *RES Modeling Updates*, WECC memo, Rev27b, February 2023, [https://www.wecc.org/sites/default/files/documents/meeting/2024/Memo_RES_Modeling_Updates_021623_Rev27b.pdf](https://www.wecc.org/sites/default/files/documents/meeting/2024/Memo_RES_Modeling_Updates_021623_Rev27b.pdf).
+The parts that it takes from REEC_A are from EPRI 3002027129, 2023, section 4.2.
+
+  - The parts of the outer control read the voltage dip and the state of the voltage control, which stop their integrators and their lags.
+  - It has no state of charge.
+    EPRI left it out of REEC_D on purpose.
+  - `P_Flag = true` needs the speed of a wind turbine, which an inverter does not have: an error.
+  - The input `Paux` and the baseload flag are not here.
+    For a baseload unit, set `P_lim`.
+  - A run can change `P_ref`, and `Q_ref` or the `V_ref` of a voltage reference.
+    The memo also asks for steps of `Vref0`, `Vref1` and `pfaref`: `V_ref0`, `V_ref1` and the power factor stay fixed here.
+    With `PF_Flag = true` the control does not use `Q_ref`, so a change of it is an error.
+
+Choices where the memo is open or other documents differ:
+
+  - PI limits: the memo gives one form as an example and leaves it to each program.
+    This is that form, with a time constant of 1 ms where an integrator comes to its limit.
+    The reactive power integrator also rests while the limit of the current moves.
+  - The rate limit of the reference has a time constant of 1 ms.
+    The memo has none.
+  - Tables: linear between the points and constant outside.
+    An empty table is no limit.
+  - `PF_Flag = true` with `Q_Flag = true` and `V_Flag = false` makes a voltage from a power factor.
+    No document has a use for it: an error.
+  - Voltage dip: it stops the integrators and the lags of `P_ord` and `I_icv`, also if a limit comes below them.
+    The proportional gains still act, as in the text of the memo.
+  - A new dip ends the holds of the last commands.
+    The hold of `Iq_frz` goes on until its time ends, because its step can start the new dip, and the two could then switch without an end.
+    A block wins over all.
+    The memo gives no order for these cases.
+  - `T_hld2` holds the active command and its limit, as the memo says.
+    REEC_A holds only the limit.
+    If the dip ends in a block, the command that it holds is zero, so the power stays at zero.
+    With priority of the reactive current, that current can still grow in the hold, so the two commands can pass `I_max`.
+    `RenewableEnergyConverterTypeC` limits its own current, and the REGCA converters do not.
+  - A block takes the current of a `RenewableEnergyConverterTypeC` to zero at once, and its integrators go to zero, so the current comes back at the rate `Rrpwr`.
+    Another converter only gets commands of zero.
+  - The dip logic and the block need `T_rv > 0`.
+    Without it, the current that they change steps the voltage that they measure.
+  - A run from saved states can start in a dip.
+    A hold or a delay that ran at that time is lost.

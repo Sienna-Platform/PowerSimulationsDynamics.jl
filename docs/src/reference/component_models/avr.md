@@ -324,7 +324,7 @@ S(V_f) &= \left\{\begin{array}{cl} B (V_f - A)^2 & \text{ if } V_f > A \\ 0 & \t
   - `Te`, `Tf` and `Ka` must be positive.
   - `Ke = 0` selects the PSS/E automatic setting: ``K_e = V_{r_{max}}/(10 V_{f0}) - S(V_{f0})/V_{f0}``. The simulation keeps the computed value to itself, so your system keeps `Ke = 0`, and each simulation computes it again.
   - `Vr_lim.max = 0` (PSS/E automatic limit) is not supported.
-  - Set both `Se` to zero for no saturation. A single zero gives an error.
+  - Set both `Se` to zero for no saturation. `Se` can be zero at the lower point. A zero only at the higher point gives an error.
   - `switch` has no effect.
 
 ## Excitation System ESDC1A [`PowerSystems.ESDC1A`](@extref)
@@ -608,3 +608,10 @@ The solver stops at each change of the rate of the timer, and when the limiter s
   - In the steady state, the limiter gives ``\Delta I = V_f / (G K_2)``. If this is below `d`, the timer runs down and the limiter lets go and acts again in a cycle.
   - If the field current is above `Iflim` at the start, the build warns. The start is then not steady, because the timer runs from the start.
   - `G` must be positive, and `Tb = 0` needs `Ta = 0`.
+
+## Excitation System ESST3A `PowerSystems.ESST3A`
+
+IEEE Type ST3A static exciter: a voltage regulator, an inner field voltage regulator, and a controlled rectifier with a compound source, which uses the voltage and the current of the terminal.
+
+Diagram: [https://www.powerworld.com/WebHelp/Content/TransientModels_HTML/Exciter%20ESST3A.htm](https://www.powerworld.com/WebHelp/Content/TransientModels_HTML/Exciter%20ESST3A.htm).
+The gate for an underexcitation limiter is not in the model.
