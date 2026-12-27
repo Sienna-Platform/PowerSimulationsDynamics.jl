@@ -402,3 +402,49 @@ end
         end
     end
 end
+
+@testset "Test 29 REGCA behind an impedance: $name, X_source = $X_source" for (
+        name,
+        F_flag,
+    ) in zip(
+        names,
+        F_flags,
+    ), X_source in (10.0, 1e5)
+    sys = load_case(threebus_file_dir)
+    add_source_to_ref(sys)
+    foreach(transform_load_to_constant_impedance, get_components(PSY.StandardLoad, sys))
+    unit = only(get_components(Generator, sys))
+    inverter = inv_generic_renewable(unit, F_flag)
+    inverter.filter = RLFilter(; rf = 0.01, lf = 0.1)
+    PSY.set_X_source!(PSY.get_converter(inverter), X_source)
+    add_component!(sys, inverter, unit)
+    trip = BranchTrip(1.0, Line, "BUS 1-BUS 3-i_1")
+    # IDA stops at the trip of this case with 1e-6, also without a filter.
+    for (model, solver, tol) in
+        ((ResidualModel, IDA(), 1e-4), (MassMatrixModel, Rodas5P(), 1e-6))
+        sim = Simulation(model, sys, mktempdir(), tspan, trip)
+        @test sim.status == PSID.BUILT
+        op = PSID.get_operating_point(PSID.get_simulation_inputs(sim))
+        Vm, _ = PSID.get_voltage(op, PSY.get_bus(unit))
+        @test read_initial_conditions(sim)["Vm"][103] ≈ Vm atol = 1e-8
+        @test small_signal_analysis(sim).stable
+        @test execute!(sim, solver; abstol = tol, reltol = tol, saveat = 0.05) ==
+              PSID.SIMULATION_FINALIZED
+        results = read_results(sim)
+        power =
+            complex.(
+                last(get_activepower_series(results, get_name(unit))),
+                last(get_reactivepower_series(results, get_name(unit))),
+            )
+        ratio = PSY.get_base_power(unit) / PSY.get_base_power(sys)
+        @test power[1] ≈ ratio * complex(PSID.get_power(op, unit)...) atol = 1e-6
+
+        # The unit is alone on its bus, so its power goes into the lines that remain.
+        t, _ = get_voltage_magnitude_series(results, 103)
+        _, active = get_activepower_branch_flow(results, "BUS 2-BUS 3-i_1", :to)
+        _, reactive = get_reactivepower_branch_flow(results, "BUS 2-BUS 3-i_1", :to)
+        flow = complex.(active, reactive)
+        @test maximum(abs, (power - flow)[t .> 1.0]) < 1e-4
+        @test maximum(abs, power .- power[1]) > 1e-3
+    end
+end

@@ -98,3 +98,112 @@ end
         rm(path; force = true, recursive = true)
     end
 end
+
+# The voltage has more terms than the angle, at other frequencies.
+pvs_two_series(source) = PeriodicVariableSource(;
+    name = get_name(source),
+    R_th = get_R_th(source, u"CU"),
+    X_th = get_X_th(source, u"CU"),
+    internal_voltage_bias = 1.0,
+    internal_voltage_frequencies = [2 * pi, 6 * pi],
+    internal_voltage_coefficients = [(0.02, 0.01), (0.0, 0.03)],
+    internal_angle_bias = 0.0,
+    internal_angle_frequencies = [pi],
+    internal_angle_coefficients = [(0.05, 0.02)],
+)
+
+function build_two_series()
+    omib = load_case(sys_dir)
+    add_source_to_ref(omib)
+    generator = first(get_components(Generator, omib))
+    add_component!(omib, dyn_gen_second_order(generator), generator)
+    infinite_bus = first(get_components(Source, omib))
+    add_component!(omib, pvs_two_series(infinite_bus), infinite_bus)
+    return omib
+end
+
+@testset "Test 28 Periodic Variable Source with its own voltage frequencies, start at $t_start s" for t_start in
+                                                                                                      (
+    0.0,
+    0.37,
+    -0.25,
+)
+    series(bias, frequencies, coefficients, t) =
+        bias + sum(
+            a * sin(ω * t) + b * cos(ω * t) for
+            (ω, (a, b)) in zip(frequencies, coefficients)
+        )
+
+    omib = build_two_series()
+    times = t_start .+ tsteps
+    sim = Simulation(
+        MassMatrixModel,
+        omib,
+        mktempdir(),
+        (t_start, last(times));
+    )
+    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = times) ==
+          PSID.SIMULATION_FINALIZED
+    results = read_results(sim)
+    # The simulation starts from the power flow, so the bias of the source changes.
+    model = first(get_components(PeriodicVariableSource, PSID.get_system(sim)))
+    for (state, bias, frequencies, coefficients) in (
+        (
+            :Vt,
+            get_internal_voltage_bias(model),
+            get_internal_voltage_frequencies(model),
+            get_internal_voltage_coefficients(model),
+        ),
+        (
+            :θt,
+            get_internal_angle_bias(model),
+            get_internal_angle_frequencies(model),
+            get_internal_angle_coefficients(model),
+        ),
+    )
+        t, values = get_state_series(results, ("InfBus", state))
+        # The source is at rest before t = 0.
+        expected = [series(bias, frequencies, coefficients, max(ti, 0.0)) for ti in t]
+        @test maximum(abs, values - expected) < 1e-5
+        @test maximum(abs, values .- values[1]) > 1e-2
+    end
+end
+
+@testset "The solver gets the time derivative of a periodic source" begin
+    omib = build_two_series()
+    start(system) =
+        Simulation(MassMatrixModel, system, mktempdir(), tspan)
+
+    # The second derivatives of the two series
+    sim = start(omib)
+    states = PSID.make_global_state_map(sim.inputs)["InfBus"]
+    bend(ω, a, b, t) = -ω^2 * (a * sin(ω * t) + b * cos(ω * t))
+    dT = similar(sim.x0_init)
+    for t in (0.0, 0.13, 0.5, 2.5)
+        fill!(dT, NaN)
+        sim.problem.f.tgrad(dT, sim.x0_init, sim.inputs, t)
+        @test dT[states[:Vt]] ≈ bend(2π, 0.02, 0.01, t) + bend(6π, 0.0, 0.03, t) atol =
+            1e-3
+        @test dT[states[:θt]] ≈ bend(π, 0.05, 0.02, t) atol = 1e-3
+        dT[[states[:Vt], states[:θt]]] .= 0.0
+        @test iszero(dT)
+    end
+
+    # With a derivative of zero, Rodas5P takes 1085 steps in case 28, with an error of 4.8e-6.
+    function run_case(; tolerance)
+        sim = start(sys)
+        @test execute!(
+            sim,
+            Rodas5P();
+            abstol = tolerance,
+            reltol = tolerance,
+            saveat = tsteps,
+        ) == PSID.SIMULATION_FINALIZED
+        solution = read_results(sim).solution
+        return reduce(hcat, solution.u), solution.stats.naccept
+    end
+    strict, _ = run_case(; tolerance = 1e-10)
+    values, n_steps = run_case(; tolerance = 1e-6)
+    @test n_steps < 300
+    @test maximum(abs, values .- strict) < 2e-6
+end

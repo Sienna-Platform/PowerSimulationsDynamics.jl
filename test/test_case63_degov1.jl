@@ -206,3 +206,35 @@ end
         end
     end
 end
+
+@testset "Test 63 DEGOV1 with delay: $name" for (name, dyr_file) in zip(names, dyr_files)
+    function run_speed(model, solver, Td)
+        sys = load_case(raw_file_dir, dyr_file)
+        foreach(transform_load_to_constant_impedance, get_components(StandardLoad, sys))
+        unit = get_component(DynamicGenerator, sys, "generator-102-1")
+        PSY.set_Td!(get_turbine_governor_dynamics(unit), Td)
+        trip = BranchTrip(0.5, Line, "BUS 1-BUS 2-i_1")
+        sim = Simulation(model, sys, mktempdir(), (0.0, 4.0), trip)
+        @test sim.status == PSID.BUILT
+        @test execute!(
+            sim,
+            solver;
+            abstol = 1e-8,
+            reltol = 1e-8,
+            saveat = 0.01,
+            JUMP_OPTIONS...,
+        ) ==
+              PSID.SIMULATION_FINALIZED
+        return last(get_frequency_series(read_results(sim), "generator-102-1"))
+    end
+    default = run_speed(MassMatrixModel, MethodOfSteps(Rodas4()), 0.2)
+    finite_difference =
+        MethodOfSteps(Rodas5P(; autodiff = AutoFiniteDiff()))
+    @test maximum(abs, default - run_speed(MassMatrixModel, finite_difference, 0.2)) < 1e-6
+
+    # A short delay tends to the model without delay, and a long one does not.
+    no_delay = run_speed(MassMatrixModel, Rodas5P(), 0.0)
+    short = run_speed(MassMatrixModel, MethodOfSteps(Rodas4()), 1e-3)
+    @test maximum(abs, default - no_delay) > 1e-5
+    @test maximum(abs, short - no_delay) < 0.05 * maximum(abs, default - no_delay)
+end

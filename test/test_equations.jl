@@ -2148,9 +2148,10 @@ end
     folder = mktempdir()
     sim = Simulation(MassMatrixModel, sys, folder, (0.0, 1.0))
     @test sim.status == PSID.BUILT
-    limit = PSY.get_I_lr(get_test_avr(sim.sys))
+    limit = get_setpoints(sim)["generator-102-1"]["I_lr"]
     text = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
-    @test occursin("I_LR parameter was updated from 1.0 to $limit ", text)
+    @test occursin("I_lr = 1.0 allows", text)
+    @test occursin("This simulation uses I_lr = $limit,", text)
 end
 
 @testset "ESAC1A without the lag of the voltage sensor" begin
@@ -2166,18 +2167,11 @@ end
     @test Vm ≈ V atol = 1e-6
 end
 
-@testset "$name with a lead and without its lag" for (name, avr, status, message) in (
-    (
-        "ESAC1A",
-        psse_avr("AC1A/ThreeBus_ESAC1A.dyr"),
-        PSID.BUILD_FAILED,
-        "AVR of generator-102-1 has Tc = 1.0 with Tb = 0",
-    ),
+@testset "$name with a lead and without its lag" for (name, avr) in (
+    ("ESAC1A", psse_avr("AC1A/ThreeBus_ESAC1A.dyr")),
     (
         "EXAC1",
         psse_avr("EXAC1/TVC_System.dyr"; raw = "TVC_System_32.raw", name = "generator-2-1"),
-        PSID.BUILT,
-        "EXAC1 of generator-102-1 has Tc = 1.0 with Tb = 0",
     ),
 )
     PSY.set_Tb!(avr, 0.0)
@@ -2186,9 +2180,9 @@ end
     replace_parts!(sys, "generator-102-1"; avr = avr)
     folder = mktempdir()
     sim = Simulation(MassMatrixModel, sys, folder, (0.0, 1.0))
-    @test sim.status == status
+    @test sim.status == PSID.BUILD_FAILED
     text = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
-    @test occursin(message, text)
+    @test occursin("AVR of generator-102-1 has Tc = 1.0 with Tb = 0", text)
 end
 
 @testset "Start of $(nameof(typeof(machine))) with a rotor angle beyond 90 degrees" for machine in
@@ -2319,11 +2313,20 @@ end
 
 @testset "Warning for a current limiter that $(nameof(typeof(inner_control))) ignores" for (
     inner_control,
+    parts,
     count,
 ) in (
-    (inner_control(), 0),
-    (current_mode_inner(), 1),
-    (inner_ctrl_typeB(), 1),
+    (inner_control(), (; outer_control = outer_control()), 0),
+    (current_mode_inner(), (; outer_control = outer_control_gfoll()), 1),
+    (
+        inner_ctrl_typeB(),
+        (;
+            outer_control = outer_control_TypeAB(),
+            converter = converter_regca(),
+            filter = filt_current(),
+        ),
+        1,
+    ),
 )
     limiter = PSY.MagnitudeOutputCurrentLimiter(; I_max = 1.0)
     for (limiter, expected) in ((nothing, 0), (limiter, count))
@@ -2331,9 +2334,9 @@ end
         replace_with_inverter!(
             sys,
             "generator-102-1";
-            outer_control = outer_control(),
             inner_control = inner_control,
             current_limitation = limiter,
+            parts...,
         )
         text = "generator-102-1 has a Magnitude"
         @test length(get_input_warnings(sys, text)) == expected
@@ -2441,7 +2444,7 @@ end
     sim = Simulation(MassMatrixModel, sys, folder, (0.0, 1.0))
     @test sim.status == PSID.BUILT
     text = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
-    @test occursin("ST8C of generator-102-1 has SW1_Flag = 0", text) == expected
+    @test occursin("Device generator-102-1: ST8C has SW1_Flag = 0", text) == expected
 end
 
 @testset "The PLL of an active load in two reference frames" begin
@@ -2617,7 +2620,7 @@ end
         MassMatrixModel,
         sys,
         ReferenceBus(),
-        PSID.OperatingPoint(sys),
+        PSID.OperatingPoint(nothing, sys),
         [get_component(Line, sys, "circuit")],
     )
     affect(ybus) = PSID.get_affect(inputs, sys, NetworkSwitch(0.1, ybus))
@@ -2807,7 +2810,10 @@ end
     test_power_flow_voltages(sim, sys)
     results = read_results(sim)
     q_LL = get_state_series(results, ("generator-102-1", :q_LL))[2]
-    Q = get_reactivepower_series(results, "generator-102-1")[2]
+    # The converter also supplies the reactive power of its source impedance.
+    V = get_voltage_magnitude_series(results, 102)[2]
+    X = PSY.get_X_source(converter_regca())
+    Q = get_reactivepower_series(results, "generator-102-1")[2] .+ V .^ 2 ./ X
     @test q_LL ≈ Q * (1 - T_ft / T_fv) atol = 1e-6
 end
 
@@ -2876,9 +2882,11 @@ end
     test_power_flow_voltages(sim, sys)
     results = read_results(sim)
     get_state(name) = get_state_series(results, ("generator-102-1", name))[2]
-    Q = get_reactivepower_series(results, "generator-102-1")[2]
-    # The dead band of the current control is 0.01 pu and its gain is 1.
+    # The converter also supplies the reactive power of its source impedance.
     V = get_voltage_magnitude_series(results, 102)[2]
+    X = PSY.get_X_source(converter_regca())
+    Q = get_reactivepower_series(results, "generator-102-1")[2] .+ V .^ 2 ./ X
+    # The dead band of the current control is 0.01 pu and its gain is 1.
     injection = @. V * (V_ref0 - V - copysign(0.01, V_ref0 - V))
     q_cmd = Q_Flag == 0 ? Q - injection : Q
     @test get_state(:q_LL) ≈ q_cmd * (1 - T_ft / T_fv) atol = 1e-6
@@ -3011,9 +3019,13 @@ end
     Q_ref = PSID.get_Q_ref(PSID.get_dynamic_wrapper(inputs, name))
     data = solve_test_power_flow(sys)
     ix = PowerFlows.get_bus_lookup(data)[102]
+    P = PowerFlows.get_bus_active_power_injections(data)[ix, 1]
     Q = PowerFlows.get_bus_reactive_power_injections(data)[ix, 1]
+    V = PowerFlows.get_bus_magnitude(data)[ix, 1]
+    # The control measures the reactive power at the capacitor of the filter.
+    lg = PSY.get_lg(filt()) * 100.0 / dynamic
     @test abs(Q) > 1e-3
-    @test Q_ref * dynamic / 100.0 ≈ Q atol = 1e-6
+    @test Q_ref * dynamic / 100.0 ≈ Q + lg * (P^2 + Q^2) / V^2 atol = 1e-6
 end
 
 # The system of `sim` with a SynchronousCondenser in place of the unit `name`
@@ -3218,7 +3230,7 @@ end
         @test get_activepower_series(results, get_name(load))[2][1] ≈ P * V[1]^exponent atol =
             1e-6
     end
-    @test length(get_input_warnings(sys, "at constant power: $(get_name(load)).")) == 1
+    @test length(get_input_warnings(sys, "at constant power (1: $(get_name(load))).")) == 1
 
     # The power flow has no model of these loads.
     add_load_at_103!(sys, "exponential", 0.1, 0.0; load_type = ExponentialLoad)
@@ -3240,7 +3252,7 @@ end
     add_load_at_103!(sys, "load", 100.0, 100.0)
     # PowerFlows logs an error too.
     Logging.with_logger(Logging.NullLogger()) do
-        @test_throws "did not converge" PSID.OperatingPoint(sys)
+        @test_throws "did not converge" PSID.OperatingPoint(nothing, sys)
     end
 end
 

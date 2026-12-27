@@ -180,3 +180,65 @@ end
         end
     end
 end
+
+# Current of a load at one bus, and its derivatives by the two parts of the voltage.
+function zip_load_current(V_ref, terms, exp_params, voltage)
+    names = Dict("load $ix" => ix for ix in eachindex(exp_params))
+    load =
+        PSID.StaticLoadWrapper(
+            ACBus(nothing),
+            V_ref,
+            0.0,
+            terms...,
+            exp_params,
+            names,
+            1,
+        )
+    function current(V)
+        I_R, I_I = zeros(eltype(V), 1), zeros(eltype(V), 1)
+        PSID.mdl_zip_load!(V[1], V[2], I_R, I_I, load)
+        return [only(I_R), only(I_I)]
+    end
+    return current(voltage), PSID.ForwardDiff.jacobian(current, voltage)
+end
+
+@testset "Loads without current or power terms at zero voltage" begin
+    P, Q, V_ref = 1.2, 0.4, 1.05
+    admittance = -[P Q; -Q P] / V_ref^2
+    off = PSID.ExpLoadParams(0.0, 0.7, 0.0, 1.3)
+    impedance = PSID.ExpLoadParams(P, 2.0, Q, 2.0)
+    zip_terms = (0.0, 0.0, P, 0.0, 0.0, Q)
+    no_terms = ntuple(_ -> 0.0, 6)
+    for (terms, exp_params, derivative) in (
+        (zip_terms, PSID.ExpLoadParams[], admittance),
+        (zip_terms, [off], admittance),
+        (no_terms, [impedance], admittance),
+        (no_terms, [off], zero(admittance)),
+    )
+        current, jacobian = zip_load_current(V_ref, terms, exp_params, [0.0, 0.0])
+        @test iszero(current)
+        @test jacobian ≈ derivative
+    end
+    # Above an exponent of 1 the current goes to zero with the voltage.
+    for exponent in (1.2, 1.5, 3.0)
+        load = [PSID.ExpLoadParams(P, exponent, Q, exponent)]
+        current, jacobian = zip_load_current(V_ref, no_terms, load, [0.0, 0.0])
+        @test iszero(current)
+        @test all(isfinite, jacobian)
+        @test jacobian[1, 1] < 0.0
+        current, _ = zip_load_current(V_ref, no_terms, load, [2e-6, 0.0])
+        @test current ≈ -[P, -Q] / 2e-6 * (2e-6 / V_ref)^exponent
+    end
+    current, _ = zip_load_current(
+        V_ref,
+        no_terms,
+        [PSID.ExpLoadParams(P, 1.0, Q, 1.0)],
+        [0.0, 0.0],
+    )
+    @test all(isnan, current)
+    # The current of the other loads has no limit at zero voltage.
+    for terms in ((1.0, 0.0, 0.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0, 0.0, 0.0))
+        current, _ = zip_load_current(V_ref, terms, PSID.ExpLoadParams[], [0.0, 0.0])
+        @test all(isnan, current)
+    end
+end

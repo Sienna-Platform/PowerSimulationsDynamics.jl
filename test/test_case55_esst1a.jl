@@ -23,26 +23,6 @@ end
 
 # ESST1A
 
-esst1a_avr() = ESST1A(;
-    UEL_flags = 1,
-    PSS_flags = 1,
-    Tr = 0.01,
-    Vi_lim = (-5.0, 5.0),
-    Tc = 14.1421356237310,
-    Tb = 20.0,
-    Tc1 = 14.1421356237310,
-    Tb1 = 20.0,
-    Ka = 200.0,
-    Ta = 0.1,
-    Va_lim = (min = 2.1, max = 6.3),
-    Vr_lim = (min = 0.0, max = 6.0),
-    Kc = 0.5,
-    Kf = 0.01,
-    Tf = 0.01,
-    K_lr = 0.01,
-    I_lr = 2.8,
-)
-
 @testset "Test 53 ESST1A ResidualModel" begin
     path = joinpath(pwd(), "test-psse-esst1a")
     !isdir(path) && mkdir(path)

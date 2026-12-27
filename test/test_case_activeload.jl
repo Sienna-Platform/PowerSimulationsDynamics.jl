@@ -15,7 +15,7 @@ include(joinpath(TEST_FILES_DIR, "data_tests/test46.jl"))
 ##################################################
 
 # Define Perturbation
-case_gen = first(get_components(PSY.DynamicInjection, sys))
+case_gen = only(get_components(PSY.DynamicInverter, sys))
 perturbation = ControlReferenceChange(0.1, case_gen, :P_ref, 0.6)
 
 @testset "Test 46 ActiveLoad ResidualModel" begin
@@ -62,6 +62,8 @@ perturbation = ControlReferenceChange(0.1, case_gen, :P_ref, 0.6)
         series = get_voltage_magnitude_series(results, 101)
         t = series[1]
         V101 = series[2]
+        # The step of the inverter acts.
+        @test maximum(V101) - minimum(V101) > 1e-3
     finally
         @info("removing test files")
         rm(path; force = true, recursive = true)
@@ -112,6 +114,8 @@ end
         series = get_voltage_magnitude_series(results, 101)
         t = series[1]
         V101 = series[2]
+        # The step of the inverter acts.
+        @test maximum(V101) - minimum(V101) > 1e-3
     finally
         @info("removing test files")
         rm(path; force = true, recursive = true)

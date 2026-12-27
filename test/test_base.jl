@@ -540,6 +540,47 @@ end
     @test PSID.get_Q_impedance(zip_load2) == 0.0
 end
 
+@testset "Device order does not follow the System" begin
+    three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
+    threebus_sys = load_case(three_bus_file_dir)
+    add_source_to_ref(threebus_sys)
+    for g in get_components(Generator, threebus_sys)
+        add_component!(threebus_sys, dyn_gen_second_order(g), g)
+    end
+    # Names whose order in a Dict differs from the sorted order.
+    template = get_component(ThermalStandard, threebus_sys, "generator-102-1")
+    names = ["unit-$i" for i in 10:29]
+    for name in reverse(names)
+        unit = ThermalStandard(;
+            name = name,
+            available = true,
+            status = PSY.OperationalStates.ONLINE,
+            bus = get_bus(template),
+            active_power_setpoint = 0.01,
+            reactive_power_setpoint = 0.0,
+            rating = 1.0,
+            active_power_limits = (min = 0.0, max = 1.0),
+            reactive_power_limits = (min = -1.0, max = 1.0),
+            ramp_limits = nothing,
+            operation_cost = PSY.ThermalGenerationCost(nothing),
+            base_power = 100.0,
+            input_basis = u"CU",
+        )
+        add_component!(threebus_sys, unit)
+        add_component!(threebus_sys, dyn_gen_second_order(unit), unit)
+    end
+    inputs = PSID.SimulationInputs(
+        ResidualModel,
+        threebus_sys,
+        ConstantFrequency(),
+        PSID.OperatingPoint(nothing, threebus_sys),
+    )
+    devices = PSID.get_dynamic_injectors(inputs)
+    @test get_name.(devices) == ["generator-102-1"; "generator-103-1"; names]
+    @test issorted(first.(PSID.get_ix_range.(devices)))
+    @test get_name.(PSID.get_static_loads(inputs)) == ["BUS 1", "BUS 2", "BUS 3"]
+end
+
 @testset "Global Index" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
     threebus_sys_dyns = load_case(three_bus_file_dir)
@@ -818,7 +859,7 @@ end
     @test_throws ErrorException PSID.DynamicWrapper(
         gen,
         case_gen,
-        PSID.OperatingPoint(omib_sys_error),
+        PSID.OperatingPoint(nothing, omib_sys_error),
         1,
         1:6,
         1:6,

@@ -99,7 +99,10 @@ csv_file_degov_delay_speed =
         @test execute!(
             sim,
             MethodOfSteps(Rodas4(; autodiff = AutoFiniteDiff()));
+            abstol = 1e-8,
+            reltol = 1e-8,
             saveat = (1 / 240),
+            JUMP_OPTIONS...,
         ) ==
               PSID.SIMULATION_FINALIZED
         results_delay = read_results(sim)
