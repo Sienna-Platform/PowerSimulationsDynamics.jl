@@ -7,6 +7,17 @@ get_inner_vars_count(::PSY.CSVGN1) = 0
 get_inner_vars_count(::PSY.AggregateDistributedGenerationA) = 0
 get_inner_vars_count(::PSY.ActiveConstantPowerLoad) = 0
 
+# These states come directly after those of the data.
+_get_lag_states(::PSY.DynamicInjection) = ()
+
+"""
+States of the device in the simulation: those of its data, and that of the lag of its fuel signal.
+"""
+_get_states(device::PSY.DynamicInjection) =
+    append!(copy(PSY.get_states(device)), _get_lag_states(device))
+
+_get_lag_index(wrapper) = PSY.get_n_states(get_device(wrapper)) + 1
+
 index(::Type{<:PSY.TurbineGovernorDynamics}) = 1
 index(::Type{<:PSY.PowerSystemStabilizerDynamics}) = 2
 index(::Type{<:PSY.SynchronousMachineDynamics}) = 3
@@ -30,18 +41,21 @@ get_delays(
     P <: PSY.PowerSystemStabilizerDynamics,
 } =
     Float64[PSY.get_Td(PSY.get_turbine_governor_dynamics(dynamic_injector))]
-# Without a delay, it also works with a ResidualModel and in the small signal analysis.
+# Without a delay, these also work with a ResidualModel and in the small signal analysis.
 function get_delays(
-    dynamic_injector::PSY.DynamicGenerator{M, S, A, PSY.DEGOV1, P},
+    dynamic_injector::PSY.DynamicGenerator{M, S, A, TG, P},
 ) where {
     M <: PSY.SynchronousMachineDynamics,
     S <: PSY.Shaft,
     A <: PSY.ExcitationSystemDynamics,
+    TG <: Union{PSY.DEGOV1, PSY.GeneralGovModel},
     P <: PSY.PowerSystemStabilizerDynamics,
 }
-    delay = PSY.get_Td(PSY.get_turbine_governor_dynamics(dynamic_injector))
+    delay = _get_delay(PSY.get_turbine_governor_dynamics(dynamic_injector))
     return iszero(delay) ? nothing : Float64[delay]
 end
+_get_delay(tg::PSY.DEGOV1) = PSY.get_Td(tg)
+_get_delay(tg::PSY.GeneralGovModel) = PSY.get_T_eng(tg)
 
 """
 Values added to the control signals of a device. One field for each entry of `CONTROL_SIGNALS`.
@@ -222,7 +236,7 @@ function DynamicWrapper(
     sys_base_power,
     sys_base_freq,
 ) where {T <: PSY.StaticInjection, D <: PSY.DynamicInjection}
-    device_states = PSY.get_states(dynamic_device)
+    device_states = _get_states(dynamic_device)
 
     component_state_mapping, input_port_mapping =
         state_port_mappings(dynamic_device, device_states)
@@ -272,7 +286,7 @@ function DynamicWrapper(
     sys_base_power,
     sys_base_freq,
 )
-    device_states = PSY.get_states(dynamic_device)
+    device_states = _get_states(dynamic_device)
 
     component_state_mapping, input_port_mapping =
         state_port_mappings(dynamic_device, device_states)
@@ -321,7 +335,7 @@ function DynamicWrapper(
     sys_base_power,
     sys_base_freq,
 ) where {D <: PSY.DynamicInjection}
-    device_states = PSY.get_states(dynamic_device)
+    device_states = _get_states(dynamic_device)
     static_base = PSY.get_base_power(device)
     dynamic_base = PSY.get_base_power(dynamic_device)
     IS.@assert_op PSY.get_X_th(dynamic_device) / dynamic_base ≈
@@ -400,8 +414,8 @@ set_ω_ref(wrapper::DynamicWrapper, val::Float64) = wrapper.ω_ref[] = val
 # PSY overloads for the wrapper
 PSY.get_name(wrapper::DynamicWrapper) = PSY.get_name(wrapper.device)
 PSY.get_ext(wrapper::DynamicWrapper) = PSY.get_ext(wrapper.device)
-PSY.get_states(wrapper::DynamicWrapper) = PSY.get_states(wrapper.device)
-PSY.get_n_states(wrapper::DynamicWrapper) = PSY.get_n_states(wrapper.device)
+PSY.get_states(wrapper::DynamicWrapper) = _get_states(wrapper.device)
+PSY.get_n_states(wrapper::DynamicWrapper) = length(wrapper.ix_range)
 PSY.get_base_power(wrapper::DynamicWrapper) = PSY.get_base_power(wrapper.device)
 
 PSY.get_synchronous_machine_dynamics(wrapper::DynamicWrapper{<:PSY.DynamicGenerator}) =

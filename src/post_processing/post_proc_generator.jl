@@ -1291,11 +1291,50 @@ function _mechanical_torque(
     return ts, τm
 end
 
+"""
+Function to obtain the mechanical torque time series of a Dynamic Generator with IEEETurbineGov1 (IEEEG1) Turbine Governor.
+
+"""
+function _mechanical_torque(
+    tg::PSY.IEEETurbineGov1,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    stages = map((:x_g3, :x_g4, :x_g5, :x_g6)) do state
+        last(post_proc_state_series(res, (name, state), dt, unique_timestamps))
+    end
+    return ts, _turbine_power.(Ref(tg), stages...) ./ ω
+end
+
 # Values of a state at the times `ts .- delay`. Before the start all is at rest
 function _delayed_state_series(res::SimulationResults, name::String, state, ts, delay)
     solution = get_solution(res)
     index = get_global_index(res)[name][state]
     return [solution(max(t - delay, first(solution.t)); idxs = index) for t in ts]
+end
+
+"""
+Function to obtain the mechanical torque time series of a Dynamic Generator with GeneralGovModel (GGOV1) Turbine Governor.
+
+"""
+function _mechanical_torque(
+    tg::PSY.GeneralGovModel,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    _, x_g4 = post_proc_state_series(res, (name, :x_g4), dt, unique_timestamps)
+    # The fuel reaches the turbine after T_eng
+    delayed(state) = _delayed_state_series(res, name, state, ts, PSY.get_T_eng(tg))
+    P_m = first.(_turbine_power.(Ref(tg), delayed(:x_g3), delayed(:ω), x_g4, ω))
+    device = PSY.get_component(PSY.DynamicGenerator, get_system(res), name)
+    base_ratio = _turbine_base_ratio(tg, PSY.get_base_power(device))
+    return ts, P_m ./ (base_ratio .* ω)
 end
 
 """

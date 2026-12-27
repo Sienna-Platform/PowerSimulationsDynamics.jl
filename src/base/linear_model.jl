@@ -132,6 +132,10 @@ function _dead_bands(device::PSY.DynamicInverter)
         _dead_bands(get_reactive_power_control(outer_control)),
     )
 end
+_dead_bands(device::PSY.DynamicGenerator) =
+    _dead_bands(PSY.get_turbine_governor_dynamics(device))
+_dead_bands(::PSY.TurbineGovernorDynamics) = (;)
+_dead_bands(tg::PSY.GeneralGovModel) = (P_ref = (-PSY.get_db(tg), PSY.get_db(tg)),)
 _dead_bands(::PSY.ActivePowerControl) = (;)
 _dead_bands(::PSY.ReactivePowerControl) = (;)
 _dead_bands(control::PSY.ActiveRenewableControllerAB) =

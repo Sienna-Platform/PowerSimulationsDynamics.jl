@@ -138,6 +138,7 @@ function _small_signal_analysis_near(
     frequencies,
 ) where {T <: SimulationModel}
     _check_frequencies(frequencies)
+    _warn_active_acceleration_limiter(inputs, x_eval)
     mass = Vector(LinearAlgebra.diag(get_mass_matrix(inputs)))
     J, diff = _remove_tied_states(
         get_jacobian(T, inputs, x_eval, true).Jv,

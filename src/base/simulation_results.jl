@@ -977,7 +977,7 @@ function show_states_initial_value(res::SimulationResults)
     devices = map(get_injectors_with_dynamics(get_system(res))) do unit
         device = PSY.get_dynamic_injector(unit)
         name = PSY.get_name(device)
-        return name => [s => global_index[name][s] for s in PSY.get_states(device)]
+        return name => [s => global_index[name][s] for s in _get_states(device)]
     end
     branches = [
         name => sort(index; byvalue = true) for

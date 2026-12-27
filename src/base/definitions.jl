@@ -260,3 +260,6 @@ const EVENT_TIME_TOLERANCE = 1e-9
 
 # Rounding error of the condition of a StateEvent at the time when it crosses its limit.
 const CONDITION_TOLERANCE = 1e-12
+
+# Time constant (s) of the lag of the fuel signal that the acceleration limiter of GGOV1 starts from
+const ACCELERATION_LIMIT_TIME = 1e-3

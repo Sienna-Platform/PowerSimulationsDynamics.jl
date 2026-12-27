@@ -304,7 +304,7 @@ function _wrap_dynamic_injector_data(
     for (ix, device) in enumerate(injector_data)
         @debug "Wrapping $(PSY.get_name(device))"
         dynamic_device = PSY.get_dynamic_injector(device)
-        n_states = length(PSY.get_states(dynamic_device))
+        n_states = length(_get_states(dynamic_device))
         ix_range = range(injection_start; length = n_states)
         ode_range = range(injection_count; length = n_states)
         bus_n = PSY.get_number(PSY.get_bus(device))

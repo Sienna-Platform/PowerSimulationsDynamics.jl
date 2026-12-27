@@ -76,6 +76,36 @@ function mass_matrix_tg_entries!(
     return
 end
 
+function mass_matrix_tg_entries!(
+    mass_matrix,
+    tg::PSY.IEEETurbineGov1,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    mass_matrix[global_index[:x_g1], global_index[:x_g1]] = PSY.get_T1(tg)
+    mass_matrix[global_index[:x_g3], global_index[:x_g3]] = PSY.get_T4(tg)
+    mass_matrix[global_index[:x_g4], global_index[:x_g4]] = PSY.get_T5(tg)
+    mass_matrix[global_index[:x_g5], global_index[:x_g5]] = PSY.get_T6(tg)
+    mass_matrix[global_index[:x_g6], global_index[:x_g6]] = PSY.get_T7(tg)
+    return
+end
+
+function mass_matrix_tg_entries!(
+    mass_matrix,
+    tg::PSY.GeneralGovModel,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    mass_matrix[global_index[:Pe], global_index[:Pe]] = PSY.get_Tpelec(tg)
+    mass_matrix[global_index[:x_g1], global_index[:x_g1]] = PSY.get_Td_gov(tg)
+    mass_matrix[global_index[:x_g4], global_index[:x_g4]] = PSY.get_Tb(tg)
+    mass_matrix[global_index[:x_g5], global_index[:x_g5]] = PSY.get_Tf_load(tg)
+    mass_matrix[global_index[:x_g8], global_index[:x_g8]] = PSY.get_Ta(tg)
+    mass_matrix[global_index[:x_g9], global_index[:x_g9]] = PSY.get_Tsb(tg)
+    for state in _get_lag_states(tg)
+        mass_matrix[global_index[state], global_index[state]] = ACCELERATION_LIMIT_TIME
+    end
+    return
+end
+
 ##################################
 ##### Differential Equations #####
 ##################################
@@ -651,6 +681,7 @@ function mdl_tg_ode!(
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(device, PSY.WPIDHY)
     ω = @view device_states[external_ix]
+    Δω = ω[1] - ω_ref
 
     # Read Inner Vars
     P_e = inner_vars[Pe_var]
@@ -680,7 +711,7 @@ function mdl_tg_ode!(
     x_in = P_e - P_ref
     #Compute block derivatives
     _, dxg1_dt = low_pass_mass_matrix(x_in, x_g1, reg, T_reg)
-    pid_input = x_g1 - (ω[1] - ω_ref)
+    pid_input = x_g1 - Δω
     pi_out, dxg2_dt = pi_block(pid_input, x_g2, Kp_prime, Ki_prime)
     pd_out, dxg4_dt = high_pass(pid_input, x_g4, Kd_prime, Ta)
     pid_out = pi_out + pd_out
@@ -701,7 +732,7 @@ function mdl_tg_ode!(
     Power_sat = clamp(ll_out, P_min, P_max)
 
     #Compute output torque
-    P_m = Power_sat - (D * (ω[1] - ω_ref))
+    P_m = Power_sat - D * Δω
 
     #Compute 1 State TG ODE:
     output_ode[local_ix[1]] = dxg1_dt
@@ -753,6 +784,7 @@ function mdl_tg_ode!(
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(device, PSY.PIDGOV)
     ω = @view device_states[external_ix]
+    Δω = ω[1] - ω_ref
 
     # Read Inner Vars
     P_e = inner_vars[Pe_var]
@@ -784,7 +816,7 @@ function mdl_tg_ode!(
 
     #Compute block derivatives
     _, dxg1_dt = low_pass_mass_matrix(x_in, x_g1, Rperm, T_reg)
-    pid_input = x_g1 - (ω[1] - ω_ref)
+    pid_input = x_g1 - Δω
     pi_out, dxg2_dt = pi_block(pid_input, x_g2, Kp, Ki)
     _, dxg3_dt = low_pass_mass_matrix(pi_out, x_g3, 1.0, Ta)
     pd_out, dxg4_dt = high_pass_mass_matrix(pid_input, x_g4, Kd, Ta)
@@ -804,7 +836,7 @@ function mdl_tg_ode!(
     ll_out, dxg7_dt = lead_lag(power_at_gate, x_g7, 1.0, -Tz, Tz / 2.0)
 
     #Compute output torque
-    P_m = ll_out - D_turb * (ω[1] - ω_ref)
+    P_m = ll_out - D_turb * Δω
 
     #Compute 1 State TG ODE:
     output_ode[local_ix[1]] = dxg1_dt
@@ -820,3 +852,228 @@ function mdl_tg_ode!(
 
     return
 end
+
+# Equations as in OpenIPSL (BSD-3), Electrical/Controls/PSSE/TG/IEEEG1.mo
+function mdl_tg_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ω_sys::ACCEPTED_REAL_TYPES,
+    device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.IEEETurbineGov1, P}},
+    h,
+    t,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    P_ref = get_P_ref(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
+    local_ix = get_local_state_ix(device, PSY.IEEETurbineGov1)
+    x_g1, x_g2, x_g3, x_g4, x_g5, x_g6 = @view device_states[local_ix]
+    ω = device_states[first(get_input_port_ix(device, PSY.IEEETurbineGov1))]
+
+    K = PSY.get_K(tg)
+    P_min, P_max = PSY.get_valve_position_limits(tg)
+
+    # Speed governor, and valve with limits on its rate and on its position
+    y, dx_g1 = lead_lag_mass_matrix(ω - 1.0, x_g1, K, PSY.get_T2(tg), PSY.get_T1(tg))
+    rate = clamp((P_ref - y - x_g2) / PSY.get_T3(tg), PSY.get_U_c(tg), PSY.get_U0(tg))
+    valve, dx_g2 = integrator_nonwindup(rate, x_g2, 1.0, 1.0, P_min, P_max)
+
+    # Turbine stages
+    _, dx_g3 = low_pass_mass_matrix(valve, x_g3, 1.0, PSY.get_T4(tg))
+    _, dx_g4 = low_pass_mass_matrix(x_g3, x_g4, 1.0, PSY.get_T5(tg))
+    _, dx_g5 = low_pass_mass_matrix(x_g4, x_g5, 1.0, PSY.get_T6(tg))
+    _, dx_g6 = low_pass_mass_matrix(x_g5, x_g6, 1.0, PSY.get_T7(tg))
+
+    output_ode[local_ix] .= (dx_g1, dx_g2, dx_g3, dx_g4, dx_g5, dx_g6)
+
+    #Update mechanical torque
+    inner_vars[τm_var] = _turbine_power(tg, x_g3, x_g4, x_g5, x_g6) / ω
+    return
+end
+
+# Mechanical power of the unit on the high pressure shaft
+_turbine_power(tg::PSY.IEEETurbineGov1, x_g3, x_g4, x_g5, x_g6) =
+    PSY.get_K1(tg) * x_g3 +
+    PSY.get_K3(tg) * x_g4 +
+    PSY.get_K5(tg) * x_g5 +
+    PSY.get_K7(tg) * x_g6
+
+# Equations as in OpenIPSL (BSD-3), Electrical/Controls/PSSE/TG/GGOV1.mo and BaseClasses/GGOV1
+function mdl_tg_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ω_sys::ACCEPTED_REAL_TYPES,
+    device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.GeneralGovModel, P}},
+    h,
+    t,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    P_ref = get_P_ref(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
+    local_ix = get_local_state_ix(device, PSY.GeneralGovModel)
+    Pe, x_g1, x_g2, x_g3, x_g4, x_g5, x_g6, x_g7, x_g8, x_g9 =
+        @view device_states[local_ix]
+    ω = device_states[first(get_input_port_ix(device, PSY.GeneralGovModel))]
+    Δω = ω - 1.0
+    V_min, V_max = PSY.get_valve_position_limits(tg)
+
+    # The governor is in per unit of the turbine rating
+    base_ratio = _turbine_base_ratio(tg, PSY.get_base_power(device))
+    _, dPe = low_pass_mass_matrix(
+        base_ratio * inner_vars[τe_var],
+        Pe,
+        1.0,
+        PSY.get_Tpelec(tg),
+    )
+
+    fsr, speed_error, load_error, dx_g1 =
+        _select_fuel(tg, P_ref, ω, Pe, x_g1, x_g2, x_g3, x_g5, x_g6, x_g7)
+    # Acceleration limiter. While it acts, `x_g10` rises by `Ka (A_set - a)` per second. It does not
+    # act at rest, so the search for the steady state and the linear model leave it out
+    Ta = PSY.get_Ta(tg)
+    _, dx_g8 = low_pass_mass_matrix(Δω, x_g8, 1.0, Ta)
+    if _has_acceleration_limiter(tg)
+        lag_ix = _get_lag_index(device)
+        x_g10 = device_states[lag_ix]
+        if t > REST_TIME
+            rate = PSY.get_Ka(tg) * (PSY.get_A_set(tg) - dx_g8 / Ta)
+            fsr = _clamp(fsr, -Inf, x_g10 + ACCELERATION_LIMIT_TIME * rate)
+        end
+        output_ode[lag_ix] = fsr - x_g10
+    end
+
+    # Both integrators follow the selected fuel signal, inside the limits of the valve
+    fsr = clamp(fsr, V_min, V_max)
+    dx_g2 = _tracking_rate(
+        fsr,
+        speed_error,
+        x_g2,
+        PSY.get_Kp_gov(tg),
+        PSY.get_Ki_gov(tg),
+        V_min,
+        V_max,
+    )
+    dx_g6 = _tracking_rate(
+        fsr,
+        load_error,
+        x_g6,
+        PSY.get_Kp_load(tg),
+        PSY.get_Ki_load(tg),
+        V_min,
+        V_max,
+    )
+
+    # Valve
+    dx_g3 = clamp((fsr - x_g3) / PSY.get_T_act(tg), PSY.get_R_close(tg), PSY.get_R_open(tg))
+
+    # Exhaust temperature
+    Dm = PSY.get_Dm(tg)
+    fuel = _fuel_flow(tg, x_g3, ω)
+    # A solver can try a negative speed, which has no real power
+    heat = Dm < 0.0 ? fuel * abs(ω)^Dm : fuel
+    y_t, dx_g9 =
+        lead_lag_mass_matrix(heat, x_g9, 1.0, PSY.get_Tsa(tg), PSY.get_Tsb(tg))
+    _, dx_g5 = low_pass_mass_matrix(y_t, x_g5, 1.0, PSY.get_Tf_load(tg))
+
+    # Turbine, with the fuel of the time t - T_eng
+    T_eng = PSY.get_T_eng(tg)
+    index = get_global_index(device)
+    delayed_valve = get_delayed_value(h, t, T_eng, x_g3, index[:x_g3])
+    delayed_ω = get_delayed_value(h, t, T_eng, ω, index[:ω])
+    P_m, dx_g4 = _turbine_power(tg, delayed_valve, delayed_ω, x_g4, ω)
+
+    # The supervisory control needs Ki_mw > 0, which the initialization refuses
+    dx_g7 = zero(x_g7)
+
+    output_ode[local_ix] .=
+        (dPe, dx_g1, dx_g2, dx_g3, dx_g4, dx_g5, dx_g6, dx_g7, dx_g8, dx_g9)
+
+    #Update mechanical torque
+    inner_vars[τm_var] = P_m / (base_ratio * ω)
+    return
+end
+
+# Power base of the machine over the rating of the turbine, both in MW
+_turbine_base_ratio(tg::PSY.GeneralGovModel, base_power::Float64) =
+    PSY.get_T_rate(tg) > 0.0 ? base_power / PSY.get_T_rate(tg) : 1.0
+
+# The initialization refuses the other values of Rselect
+function _droop_signal(tg::PSY.GeneralGovModel, Pe, valve)
+    Rselect = PSY.get_Rselect(tg)
+    Rselect == 1 && return Pe
+    Rselect == -1 && return valve
+    return zero(Pe)
+end
+
+# Smaller signal of the speed control and the load limiter, their errors, and the rate of `x_g1`
+function _select_fuel(
+    tg::PSY.GeneralGovModel,
+    P_ref,
+    ω,
+    Pe,
+    x_g1,
+    x_g2,
+    x_g3,
+    x_g5,
+    x_g6,
+    x_g7,
+)
+    db = PSY.get_db(tg)
+    e_min, e_max = PSY.get_speed_error_signal(tg)
+    droop = PSY.get_R(tg) * _droop_signal(tg, Pe, x_g3)
+    speed_error =
+        clamp(deadband_function(P_ref + x_g7 - (ω - 1.0) - droop, -db, db), e_min, e_max)
+    y_d, dx_g1 = high_pass_mass_matrix(
+        speed_error,
+        x_g1,
+        PSY.get_Kd_gov(tg),
+        PSY.get_Td_gov(tg),
+    )
+    fsr_speed = PSY.get_Kp_gov(tg) * speed_error + y_d + x_g2
+    load_error = _load_limit(tg) - x_g5
+    fsr_load = min(PSY.get_Kp_load(tg) * load_error + x_g6, 1.0)
+    return _clamp(fsr_speed, -Inf, fsr_load), speed_error, load_error, dx_g1
+end
+
+# Fuel flow at the load limit
+_load_limit(tg::PSY.GeneralGovModel) =
+    PSY.get_Ld_ref(tg) / PSY.get_K_turb(tg) + PSY.get_Wf_nl(tg)
+
+_fuel_flow(tg::PSY.GeneralGovModel, valve, ω) =
+    PSY.get_fuel_flag(tg) == 1 ? valve * ω : valve
+
+# Rate of the integrator of a PI control that follows the selected signal `fsr`
+_tracking_rate(fsr, error, x, Kp, Ki, V_min, V_max) =
+    if Kp > 0.0
+        Ki / Kp * (fsr - x)
+    else
+        last(integrator_nonwindup(promote(error, x)..., Ki, 1.0, V_min, V_max))
+    end
+
+# Mechanical power on the turbine rating, and rate of the lead-lag state `x_g4`
+function _turbine_power(tg::PSY.GeneralGovModel, delayed_valve, delayed_ω, x_g4, ω)
+    fuel = _fuel_flow(tg, delayed_valve, delayed_ω)
+    # The delayed values are not dual numbers, and the state can be one
+    u, x = promote(PSY.get_K_turb(tg) * (fuel - PSY.get_Wf_nl(tg)), x_g4)
+    y, dx_g4 = lead_lag_mass_matrix(u, x, 1.0, PSY.get_Tc(tg), PSY.get_Tb(tg))
+    return y - max(PSY.get_Dm(tg), 0.0) * (ω - 1.0), dx_g4
+end
+
+# Without a gain or a setpoint there is no limiter
+_has_acceleration_limiter(tg::PSY.GeneralGovModel) =
+    PSY.get_Ka(tg) > 0.0 && PSY.get_A_set(tg) > 0.0
+
+# `x_g10` is the lag of the fuel signal, after the states of the data
+_get_lag_states(generator::PSY.DynamicGenerator) =
+    _get_lag_states(PSY.get_turbine_governor_dynamics(generator))
+_get_lag_states(::PSY.TurbineGovernorDynamics) = ()
+_get_lag_states(tg::PSY.GeneralGovModel) = _has_acceleration_limiter(tg) ? (:x_g10,) : ()

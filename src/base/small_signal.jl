@@ -340,6 +340,18 @@ function _small_signal_analysis(
     )
 end
 
+# Only the acceleration limiter of GGOV1 changes the equations of a unit with a lag between the time
+# at rest and a run
+function _warn_active_acceleration_limiter(inputs::SimulationInputs, x::Vector{Float64})
+    for wrapper in get_dynamic_injectors(inputs)
+        isempty(_get_lag_states(get_device(wrapper))) && continue
+        rates(t) = _evaluate_device(wrapper, inputs, x; t).ode
+        rates(REST_TIME) == rates(0.0) && continue
+        @warn "The acceleration limiter of $(PSY.get_name(wrapper)) acts at the given states, but the small-signal analysis leaves it out. The eigenvalues are those without this limiter."
+    end
+    return
+end
+
 # What moves in the system at the states `x`, or `nothing` at an equilibrium
 function _describe_motion(inputs::SimulationInputs, x::Vector{Float64})
     dx = zeros(length(x))
@@ -413,6 +425,7 @@ function _small_signal_analysis(
     x_eval::Vector{Float64},
     multimachine = true,
 ) where {T <: SimulationModel}
+    _warn_active_acceleration_limiter(inputs, x_eval)
     jacwrapper = get_jacobian(T, inputs, x_eval, false)
     return _small_signal_analysis(jacwrapper.Jv, jacwrapper.x, inputs, multimachine)
 end
@@ -426,6 +439,9 @@ end
 
 Returns the [`SmallSignalOutput`](@ref PowerSimulationsDynamics.SmallSignalOutput) with the
 eigenvalues, the damping of each mode, the eigenvectors and the participation factors.
+
+The analysis is for a steady state. The acceleration limiter of `GeneralGovModel` does not act there,
+so the analysis leaves it out, and warns if it acts at the given `operating_point`.
 
 A run changes the simulation: a trip or a load change stays after it, and the start of the simulation
 is then not an equilibrium any more, which is an error. Build a new simulation for the eigenvalues
