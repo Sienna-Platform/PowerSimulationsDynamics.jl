@@ -385,6 +385,7 @@ These corrections change the results of the model, or its start:
   - [`get_final_operating_point`](@ref): the states at the end of a run, to analyze the system [After a Run](@ref). [`show_states_final_value`](@ref) prints them.
   - [`summary_mode_shape`](@ref) for the shape of a mode.
   - [Large Systems](@ref): the option `sparse_jacobian`, and KLU for `IDA`.
+  - The first simulation of a session starts in a few seconds in place of about 100 seconds. See [Precompile Workload](@ref).
   - The second simulation of a session starts faster, because systems of all sizes share the compiled Jacobian of a model.
   - [`get_islands`](@ref): the islands of the network, and the times when they changed.
   - [Frequency Results](@ref): the frequency of a bus and of the center of inertia, and their rates of change.

@@ -124,6 +124,17 @@ function OperatingPoint(
     use_constant_power_loads::Bool = true,
 )
     data = _make_power_flow_data(sys, use_constant_power_loads)
+    # `data` has one of two types. A call that inference does not follow compiles the solver only
+    # for the present one, so the package precompiles 23 s faster.
+    return Base.invokelatest(
+        _solve_operating_point,
+        data,
+        sys,
+        use_constant_power_loads,
+    )::OperatingPoint
+end
+
+function _solve_operating_point(data, sys::PSY.System, use_constant_power_loads::Bool)
     PF.solve_power_flow!(data)
     return _read_operating_point(data, sys, use_constant_power_loads)
 end

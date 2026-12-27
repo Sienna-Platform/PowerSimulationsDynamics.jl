@@ -1,6 +1,7 @@
 module PowerSimulationsDynamicsSundialsExt
 
 import PowerSimulationsDynamics as PSID
+import PrecompileTools
 import SparseArrays: SparseMatrixCSC
 import Sundials
 import Sundials: IDA
@@ -88,5 +89,23 @@ end
 
 PSID._set_up_linear_solver!(::IDA{:KLU}, integrator) =
     _replace_factorization!(integrator.LS.ptr)
+
+# Sundials replaces methods that the package has compiled, so this run stores all the code again.
+function _run_workload()
+    PSID._with_workload_simulation(PSID.ResidualModel) do sim
+        solver = IDA(; linear_solver = :KLU)
+        status = PSID.execute!(sim, solver; enable_progress_bar = false)
+        status == PSID.SIMULATION_FINALIZED || error("The example simulation does not run.")
+        return PSID.read_results(sim)
+    end
+    return
+end
+
+# The local setting has the name of the package, which an extension does not read.
+if PrecompileTools.workload_enabled(PSID)
+    PrecompileTools.@compile_workload begin
+        PSID._try_workload(_run_workload)
+    end
+end
 
 end

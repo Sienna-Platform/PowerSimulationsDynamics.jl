@@ -102,6 +102,7 @@ import InfrastructureSystems
 import SciMLBase
 import DataStructures: OrderedDict
 import DataFrames: DataFrame
+import PrecompileTools
 import Random
 import ForwardDiff
 import SparseArrays
@@ -241,5 +242,7 @@ include("utils/immutable_dicts.jl")
 include("utils/print.jl")
 include("utils/kwargs_check.jl")
 include("utils/logging.jl")
+
+include("precompile.jl")
 
 end # module
