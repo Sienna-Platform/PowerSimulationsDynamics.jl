@@ -124,6 +124,10 @@ function add_device_current(wrapper, states, V::ComplexF64, I::ComplexF64)
     return complex(I_r[1], I_i[1])
 end
 
+# The lagged angle of a DERA turns with the voltage.
+turn_angle_state(wrapper, states, angle) =
+    states .+ angle .* (PSY.get_states(wrapper) .== :θ_lag)
+
 @testset "Two devices at one bus, $name" for (name, add_unit!) in SHARED_BUS_UNITS
     voltages = map(("a-unit", "z-unit")) do unit
         sys = build_equation_case()
@@ -143,8 +147,9 @@ end
         @test add_device_current(wrapper, states, 1.0 + 0.0im, 0.7 - 0.2im) ≈
               I + 0.7 - 0.2im
         for angle in (2π / 3, -2π / 3)
+            turned = turn_angle_state(wrapper, states, angle)
             a = cis(angle)
-            @test add_device_current(wrapper, states, a, 0.0im) ≈ a * I
+            @test add_device_current(wrapper, turned, a, 0.0im) ≈ a * I
         end
         sim.x0_init[1:6]
     end
@@ -364,6 +369,17 @@ function add_dynamic_load!(sys, name, model)
     return
 end
 
+exponential_dynamic_load(load) = PSY.DynamicExponentialLoad(;
+    name = get_name(load),
+    a = 0.5,
+    b = 1.0,
+    alpha = 1.5,
+    beta = 2.5,
+    T_p = 0.2,
+    T_q = 0.1,
+    base_power = 50.0,
+)
+
 no_change!(sys, name) = nothing
 
 # Dynamic type, case, function that adds the device `name`, and name
@@ -404,6 +420,12 @@ const TRIP_CASES = (
         ActiveConstantPowerLoad,
         equation_inverter,
         (sys, name) -> add_dynamic_load!(sys, name, ActiveLoad),
+        "unit",
+    ),
+    (
+        PSY.DynamicExponentialLoad,
+        equation_inverter,
+        (sys, name) -> add_dynamic_load!(sys, name, exponential_dynamic_load),
         "unit",
     ),
     (CSVGN1, equation_inverter, add_svc!, "unit"),
@@ -460,6 +482,10 @@ end
 @testset "The currents at a bus from the results add up to zero, $name" for (name, add!) in
                                                                             (
     ("active load", (sys, name) -> add_dynamic_load!(sys, name, ActiveLoad)),
+    (
+        "exponential load",
+        (sys, name) -> add_dynamic_load!(sys, name, exponential_dynamic_load),
+    ),
     ("static compensator", add_svc!),
 )
     sys = build_equation_case()
@@ -982,6 +1008,9 @@ const FRAME_CASES = Pair{String, Function}[
     "MagnitudeOutputCurrentLimiter" => () -> frame_limiter(
         MagnitudeOutputCurrentLimiter(; I_max = 1.0),
     ),
+    "PriorityOutputCurrentLimiter" => () -> frame_limiter(
+        PriorityOutputCurrentLimiter(; I_max = 1.0, phi_I = -0.4),
+    ),
     "SaturationOutputCurrentLimiter" => () -> frame_limiter(
         SaturationOutputCurrentLimiter(; I_max = 1.0, kw = 0.1),
     ),
@@ -1036,6 +1065,10 @@ const FRAME_CASES = Pair{String, Function}[
     "motor with 5 states" => () -> frame_device(add_dynamic_load!, Ind_Motor),
     "motor with 3 states" => () -> frame_device(add_dynamic_load!, Ind_Motor3rd),
     "active load" => () -> frame_device(add_dynamic_load!, ActiveLoad),
+    "exponential load" => () -> frame_device(
+        add_dynamic_load!,
+        exponential_dynamic_load,
+    ),
     "active load with algebraic filter" => () -> frame_device(
         add_dynamic_load!,
         algebraic_active_load,
@@ -1637,7 +1670,7 @@ end
 @testset "A $(nameof(typeof(current_limitation))) that the inner control does not use gives a warning" for current_limitation in
                                                                                                            (
     MagnitudeOutputCurrentLimiter(; I_max = 1.0),
-    InstantaneousOutputCurrentLimiter(; Id_max = 1.0, Iq_max = 1.0),
+    PriorityOutputCurrentLimiter(; I_max = 1.0, phi_I = 0.0),
 )
     limiter = nameof(typeof(current_limitation))
     grid_following = (; outer_control_gfoll()..., inner_control = current_mode_inner())
@@ -2430,6 +2463,7 @@ function regca_outputs(wrapper, x, Ip_cmd, Iq_cmd)
     ix = PSID.get_local_state_ix(wrapper, typeof(PSY.get_converter(wrapper)))
     states, ode = (zeros(eltype(x), length(names)) for _ in 1:2)
     states[ix] = x
+    states[names .== :Vr_lag] .= 1.0
     inner_vars = zeros(eltype(x), PSID.get_inner_vars_count(device))
     inner_vars[PSID.Vr_filter_var] = inner_vars[PSID.Vr_inv_var] = 1.0
     inner_vars[PSID.Id_ic_var], inner_vars[PSID.Iq_ic_var] = Ip_cmd, Iq_cmd

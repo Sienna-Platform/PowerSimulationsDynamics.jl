@@ -725,6 +725,8 @@ end
     sim = input_simulation(build_controls_case(; tg = tg_ggov1(; Ka = 10.0)))
     @test_logs min_level = Logging.Warn PSID._warn_active_limits(sim.inputs, sim.x0_init)
     @test_logs min_level = Logging.Warn small_signal_analysis(sim)
+    # The lag of the fuel signal is not a lag of the voltage
+    @test isempty(PSID._name_devices_without_lag(sim.inputs))
     # The Jacobian of a run has the limiter, and the small-signal analysis says that it does not
     x = copy(sim.x0_init)
     ix = PSID.get_global_index(only(PSID.get_dynamic_injectors(sim.inputs)))
