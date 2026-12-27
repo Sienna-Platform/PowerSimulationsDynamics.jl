@@ -1,88 +1,126 @@
-# PowerSimulationsDynamics.jl — Claude Guide
+# PowerSimulationsDynamics.jl - Claude Guide
 
-Platform-wide Sienna conventions (performance, type stability, formatter, environments, code style) live in `.claude/Sienna.md` — read it too. This file is repo-specific and does not restate them.
+This file is repo-specific.
+The shared Sienna rules load from the import below.
+The `sienna-dev` skill holds the cross-package context, and the `sienna-dev` and `sienna-reviewer` subagents implement and review.
 
-## Purpose & place in the stack
+@Sienna.md
 
-PowerSimulationsDynamics.jl (PSID) runs **time-domain dynamic simulations** of power systems. It formulates and solves the DAE/ODE system describing generator and inverter dynamic device models, using the SciML stack. This is **not** a JuMP optimization package — there is no optimization-container or constraint-building layer.
+## Purpose and place in the stack
 
-PSID consumes `PowerSystems.jl` (PSY) data: dynamic-injector device models (`DynamicGenerator`, `DynamicInverter`, their machines/AVRs/governors/PSS, inverter converters/filters/controls) and the static network. It uses `PowerFlows.jl` (PF) to get the steady-state operating point that seeds initialization, and `PowerNetworkMatrices.jl` (PNM) for network matrices. Verified deps in `Project.toml`: `PowerSystems` (compat 5), `PowerFlows` (^0.16), `PowerNetworkMatrices` (^0.20), `InfrastructureSystems` (3), plus the numerics stack `SciMLBase` (2), `NLsolve` (4), `ForwardDiff` (1), `SparseArrays`, `LinearAlgebra`, `DataStructures`, `FastClosures`, `TimerOutputs`. Note: `SciMLBase` is a dep, but the concrete solvers (`Sundials`, `OrdinaryDiffEq`, `DelayDiffEq`) are supplied by the caller / test env, not by PSID itself.
+PowerSimulationsDynamics.jl (PSID) runs **time-domain dynamic simulations** of power systems.
+It builds and solves the differential-algebraic equations of generators, inverters, loads and the network with the SciML stack.
+It also gives the small-signal analysis of the same equations.
+It is **not** a JuMP package: it has no optimization container and no constraint layer.
 
-## Architecture & src/ layout
+| Package | What PSID takes from it |
+|---|---|
+| PowerSystems (PSY) | The `System`, the dynamic components, their parameters and state names |
+| PowerFlows (PF) | The operating point that the simulation starts from |
+| PowerNetworkMatrices (PNM) | The Ybus and the equivalent branches |
+| InfrastructureSystems (IS) | Logging, exceptions and `IS.@assert_op` |
 
-Include order is authoritative — see `src/PowerSimulationsDynamics.jl`. New constants/types must precede their uses.
+PSID is not in the stack table of `Sienna.md`.
+It is above PF, and no package of the table depends on it.
 
-- `src/base/` — the simulation machinery.
-  - `definitions.jl`, `ports.jl`, `bus_categories.jl` — constants, port mappings, bus classification.
-  - `device_wrapper.jl` — `DynamicWrapper{T<:PSY.DynamicInjection}`: wraps each PSY dynamic device with its `ix_range` / `ode_range` (slices into the global state vector), `global_index` (`ImmutableDict{Symbol,Int}` mapping state names → global indices), inner-component refs, and connection data. `branch_wrapper.jl` — analogous wrapper for dynamic branches.
-  - `simulation_model.jl` — model-variation singleton types: `ResidualModel`, `MassMatrixModel` (both `<: SimulationModel`), and `NoDelays` / `HasDelays` (`<: DelayModel`).
-  - `simulation_inputs.jl` — `SimulationInputs`: assembled state vector, mass matrix, wrappers, index ranges, `get_setpoints`. `system_model.jl` — `SystemModel{T<:SimulationModel, D<:DelayModel, C<:Cache}`, the callable passed to the solver.
-  - `perturbations.jl` — perturbation/event types.
-  - `mass_matrix.jl` — builds the singular DAE mass matrix. `jacobian.jl` — `JacobianFunctionWrapper` and `get_jacobian`, built with `ForwardDiff`. `caches.jl` — dual-number-aware caches for ForwardDiff.
-  - `simulation.jl` — `Simulation` (a `mutable struct Simulation{T<:SimulationModel}`), `execute!`, `read_results`, `get_setpoints`.
-  - `nlsolve_wrapper.jl`, `simulation_initialization.jl` — steady-state solve (see below). `small_signal.jl` — `small_signal_analysis`. `simulation_results.jl` — `SimulationResults`, `get_state_series`. `model_validation.jl`.
-- `src/initialization/` — `init_device.jl` plus per-component routines under `generator_components/` (machine, shaft, avr, tg, pss) and `inverter_components/` (filter, DCside, converter, frequency_estimator, inner, outer). Each solves for that component's initial states given the power-flow operating point.
-- `src/models/` — the device dynamic-model equations. Common: `branch.jl`, `device.jl`, `network_model.jl`, `dynline_model.jl`, `ref_transformations.jl`, `common_controls.jl`. `generator_models/` (machine, pss, avr, tg, shaft) and `inverter_models/` (DCside, filter, frequency_estimator, outer_control, inner_control, converter, output_current_limiter). `load_models.jl`, `source_models.jl`, `saturation_models.jl`, and `system.jl` which holds the top-level residual/MM callables.
-- `src/post_processing/` — `get_*_series` accessors, branch-flow series, source/load/generator post-processing, `read_initial_conditions`, `show_states_initial_value`.
-- `src/utils/` — `psy_utils.jl`, `pf_utils.jl`, `immutable_dicts.jl`, `print.jl`, `kwargs_check.jl`, `logging.jl`.
+## Versions and pins
 
-## Key public API / entry points
+- `[sources]` in `Project.toml`, `test/Project.toml` and `docs/Project.toml` select the psy6 line: IS at `IS4`; PSY, PNM and PF at `psy6`. The test and docs environments also pin PowerSystemCaseBuilder (PSB) and the two parsers at `psy6`.
+- The compat entries stay as they are until the release, also where they show a psy5 number.
+- PSID has no solver in `[deps]`. The caller loads `Sundials`, `OrdinaryDiffEq` or `DelayDiffEq`.
+- PSY reads no files. Tests read PSS/E files with PowerFlowFileParser, through `load_case` in `test/utils/data_utils.jl`.
 
-Verified exports in `src/PowerSimulationsDynamics.jl`:
+## Source layout
 
-- Build & run: `Simulation`, `Simulation!`, `execute!`, `SimulationResults`, `read_results`.
-- Model selection (first positional arg to `Simulation`): `ResidualModel`, `MassMatrixModel`.
-- Frequency reference: `ReferenceBus`, `ConstantFrequency`.
-- Perturbations: `NetworkSwitch`, `ControlReferenceChange`, `BranchTrip`, `BranchImpedanceChange`, `SourceBusVoltageChange`, `GeneratorTrip`, `LoadTrip`, `LoadChange`, `PerturbState`. (`BusTrip` is defined but commented out of exports.)
-- Analysis & results: `small_signal_analysis`, `summary_participation_factors`, `summary_eigenvalues`, `get_jacobian`, `get_state_series`, `get_voltage_magnitude_series`, `get_voltage_angle_series`, `get_real_current_series`, `get_activepower_series`, `get_reactivepower_series`, `get_field_current_series`, `get_field_voltage_series`, `get_pss_output_series`, `get_mechanical_torque_series`, `get_frequency_series`, branch-flow series, `get_setpoints`, `get_solution`, `read_initial_conditions`, `show_states_initial_value`.
-- Load transforms: `transform_load_to_constant_impedance` / `_current` / `_power`. Validation: `is_valid`.
+The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type must come before its uses.
 
-## DAE formulation, residual & Jacobian
+`src/base/`, the simulation:
 
-The system is a singular **mass-matrix DAE**: algebraic equations (network) have zero mass-matrix rows, differential equations (device states) have unit rows. Two equivalent formulations are chosen at `Simulation` construction:
+- `definitions.jl`, `ports.jl`, `global_variables.jl`: constants, inner variables, status enum, and the states that each component reads.
+- `operating_point.jl`: `OperatingPoint`, the solved power flow with voltages by bus and powers by unit.
+- `device_wrapper.jl`, `branch_wrapper.jl`: wrappers of PSY components with their indexes in the state vector.
+- `simulation_inputs.jl`: `SimulationInputs`, with the wrappers, the Ybus, the mass matrix and the index ranges.
+- `simulation_model.jl`, `system_model.jl`: the formulations, and `SystemModel`, the function that the solver calls, with its inputs and its cache.
+- `frequency_reference.jl`: `ReferenceBus` and `ConstantFrequency`, which give the speed of the network frame.
+- `perturbations.jl`: perturbation types and their effect on the inputs.
+- `simulation.jl`, `simulation_initialization.jl`, `nlsolve_wrapper.jl`: build, start values and `execute!`.
+- `caches.jl`, `jacobian.jl`: buffers for `Float64` and dual numbers, and the Jacobian.
+- `small_signal.jl`: eigenvalues and participation factors.
+- `model_validation.jl`: `is_valid`, the checks of the data of one device.
+- `simulation_results.jl`: `SimulationResults` and the public series getters.
 
-- `MassMatrixModel` — `M du/dt = f(u,p,t)`, handed to an ODE/DAE integrator (e.g. `Rodas`, `IDA`). The callable lives at `src/models/system.jl` as `function (m::SystemModel{MassMatrixModel, NoDelays, C})(...)` (and a `HasDelays` variant for models with delays).
-- `ResidualModel` — `g(du,u,p,t) = M du - f(u,p,t)`, a residual handed to a DAE solver. Callable: `function (m::SystemModel{ResidualModel, NoDelays, C})(...)`.
+The other folders:
 
-The Jacobian is computed with `ForwardDiff` via `JacobianFunctionWrapper` / `get_jacobian` (`src/base/jacobian.jl`), using a cached `JacobianConfig`. This is why model equation code must stay ForwardDiff-compatible (see gotchas).
+- `src/models/`: the equations. `system.jl` has the functions of the whole model, `device.jl` one `device!` for each type of injector, and `generator_models/` and `inverter_models/` one file for each kind of component. `common_controls.jl` has the control blocks.
+- `src/initialization/`: the start values, with the same division as `src/models/`.
+- `src/post_processing/`: currents, powers and frequencies from the saved states.
+- `src/utils/`: functions for PSY and PF data, printing and logging.
 
-## PSID-specific conventions & gotchas
+## Public API
 
-- **Dynamic-injector wrapping.** Devices are never touched raw inside the residual — they are wrapped in `DynamicWrapper` (and branches in the branch wrapper) during `SimulationInputs` assembly. Per-device `ix_range` / `ode_range` are precomputed slices into the global state vector; model equations write into those ranges. Look up a state by name through the wrapper's `global_index`, not by hard-coded offsets.
-- **Initialization must converge.** Before integration, PSID solves a power flow (via PowerFlows) and then a nonlinear system (NLsolve) for the steady-state device initial conditions (`src/base/simulation_initialization.jl`). Failures surface as hard errors — `@error("PowerFlow failed to solve")`, `@error("Invalid initial condition values ...")`, `error("Failed to find operating point")` — not silent fallbacks. A run that fails to initialize cannot proceed; do not paper over a non-converging init.
-- **ForwardDiff-compatibility.** Model functions are differentiated with dual numbers, so do not hard-type intermediate buffers to `Float64`, do not branch on numeric type, and route any scratch storage through the dual-aware `caches.jl`. Breaking this silently corrupts the Jacobian rather than erroring.
-- **No `isa`/`<:` branching; dispatch on wrapper/model type parameters instead** (platform rule — reinforced here because model code is dispatch-heavy across `SystemModel{T,D,C}`). Mirror the existing residual/MM structure when adding a parallel formulation so the two stay mechanically comparable.
-- **Frequency reference** (`ReferenceBus` vs `ConstantFrequency`) changes the state set and the network equations — pick it consciously when adding device models.
+All exports are in the main module file.
 
-## Cross-package coupling
+- Build and run: `Simulation`, `Simulation!`, `execute!`, `read_results`, `SimulationResults`.
+- Formulations: `ResidualModel`, `MassMatrixModel`.
+- Frequency references: `ReferenceBus`, `ConstantFrequency`.
+- Perturbations of the network: `NetworkSwitch`, `BranchTrip`, `BranchImpedanceChange`.
+- Perturbations of devices: `ControlReferenceChange`, `SourceBusVoltageChange`, `GeneratorTrip`, `LoadTrip`, `LoadChange`, `PerturbState`.
+- Analysis: `small_signal_analysis`, `summary_eigenvalues`, `summary_participation_factors`, `get_jacobian`.
+- Results: the `get_*_series` functions, the `get_*_branch_flow` functions, `get_setpoints`, `get_solution`, `read_initial_conditions`, `show_states_initial_value`.
+- Loads: `transform_load_to_constant_impedance`, `transform_load_to_constant_current`, `transform_load_to_constant_power`.
 
-- **PowerSystems (PSY):** all device/dynamic-injector structs, accessors, and the static system. PSID dispatches its model and init routines on PSY dynamic-component types — new device support usually means a PSY model type plus a PSID model-equation method and an init method.
-- **PowerFlows (PF):** supplies the operating point that seeds initialization.
-- **PowerNetworkMatrices (PNM):** network matrices for the algebraic network model.
-- **InfrastructureSystems (IS):** logging, asserts (`IS.@assert_op`), base utilities.
-- Downstream: when changing public series accessors or `SimulationResults`, consider notebooks/tutorials and any analysis tooling that reads them.
+## Formulations and Jacobian
 
-## Running tests, docs, formatter (verified commands)
+Both formulations use the same equations, `M dx/dt = f(x, t)`.
+A zero on the diagonal of `M` makes an equation algebraic: the network without dynamic branches, and states with a time constant of zero.
 
-Formatter (self-activates its own environment):
+| | `ResidualModel` | `MassMatrixModel` |
+|---|---|---|
+| Function | `system_residual!`, which is `f - M dx/dt` | `system_mass_matrix!`, which is `f` |
+| Solvers | `IDA()` | Rosenbrock methods, such as `Rodas5P()` |
+| Delays | Not supported, an error | `MethodOfSteps(...)` |
+
+- `jacobian.jl` makes the Jacobian of the whole model with ForwardDiff.
+- For a large system with `IDA`, use `IDA(; linear_solver = :KLU)`.
+
+## Invariants and gotchas
+
+- **One start point.** The simulation solves the power flow and keeps it in `OperatingPoint`. Take start powers and voltages with `get_power(op, device)` and `get_voltage(op, bus)`, never from the setpoints of the `System`.
+- **Units.** Pass the unit to each PSY getter of a convertible field: `u"SU"` for the network and static loads, `u"CU"` for the data of a device on its own base. `device!` converts the current of a device to the system base.
+- **Dual numbers.** ForwardDiff differentiates the model equations. Do not type a buffer as `Float64`, do not convert a state to `Float64`, and take buffers from the caches.
+- **Hot path.** `device!`, `mdl_*` and `network_model` run at each step of the solver. Keep them type stable, and do not allocate a buffer there.
+- **State indexes.** Find a state with `get_global_index`, `get_local_state_ix` or `get_input_port_ix`, never with a fixed offset in the global vector.
+- **Frame speed.** `ω_sys` is only for the change of frame. A control reads a physical speed, such as that of its machine or PLL.
+- **Start values must converge.** A failed start gives `BUILD_FAILED` with the cause in the log. Do not hide it with a default value or a looser tolerance.
+- **Errors name the device.** Data that a user can give needs an `IS.ConflictingInputsError` or an `error` with the name of the device, the value and the remedy. `IS.@assert_op` is only for internal conditions.
+- **Type piracy.** The wrappers and `src/utils/psy_utils.jl` add methods to PSY functions. Do not add one for a type that PSID does not own.
+
+## Recipe: add a device model
+
+`docs/src/code_base_developer_guide/adding_a_model.md` has a complete example of an exciter.
+
+1. **PSY first.** Add the parameters and states to the JSON descriptor of PSY and regenerate the struct. Never write a generated struct by hand.
+2. **Mass matrix.** Add a method of `mass_matrix_<kind>_entries!` with the time constant of each state. A state without an entry has 1.
+3. **Equations.** Add a method of `mdl_<kind>_ode!` in the file of the kind, such as `avr_models.jl`. Use the blocks of `common_controls.jl`. Mirror the closest model: a difference must have a reason.
+4. **Start values.** Add a method of `initialize_<kind>!`. Use the closed solution if there is one. Give an error with the name of the device if the start point is outside a limit.
+5. **Validation.** Add a method of `is_valid` or of its checks for data that the model does not support.
+6. **A new type of injector** also needs `DynamicWrapper`, `get_inner_vars_count`, `device_mass_matrix_entries!`, `device!` and `initialize_dynamic_device!`.
+7. **Tests.** Test the start values, the eigenvalues and a transient against a transfer function, a closed formula or an independent solution of the equations.
+8. **Docs.** Describe the model in `docs/src/component_models/`, then run the formatter, the full suite and the docs build.
+
+## Commands
 
 ```sh
-julia --project=scripts/formatter -e 'include("scripts/formatter/formatter_code.jl")'
-```
-
-Tests run with ParallelTestRunner: each `test/test_*.jl` runs in a worker process, in its own module with only `test/includes.jl`. A name in `ARGS` selects all the tests that start with it, `--jobs=N` sets the number of workers, and `--list` shows the names. The full suite also runs Aqua checks. Always use `--project=test`.
-
-```sh
-julia --project=test -e 'using Pkg; Pkg.instantiate()'   # first time / when deps change
+julia --project=test -e 'using Pkg; Pkg.instantiate()'   # first time, or after a change of the dependencies
 julia --project=test test/runtests.jl                    # full suite
-julia --project=test test/runtests.jl test_case_OMIB     # a single file, by name without ".jl"
+julia --project=test test/runtests.jl test_case_OMIB test_jacobian   # the files whose names start with these
+julia --project=scripts/formatter -e 'include("scripts/formatter/formatter_code.jl")'
+julia --project=docs -e 'using Pkg; Pkg.instantiate()'   # first time
+julia --project=docs docs/make.jl
 ```
 
-Note: `test/Project.toml` provides solver deps (`Sundials`, `OrdinaryDiffEq`, `DelayDiffEq`) and `PowerSystemCaseBuilder` (PSB) — heed the usual PSB shared-state caching gotchas. `test_case49_csvgn1.jl` is currently disabled in the runner.
-
-Docs:
-
-```sh
-julia --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'  # first time
-julia --project=docs docs/make.jl                                                             # must finish without errors
-```
+- ParallelTestRunner runs each `test/test_*.jl` in a worker process, in its own module with only `test/includes.jl`. A new file needs no entry, and must define or include all that it uses. `DISABLED_TEST_FILES` in `test/runtests.jl` lists the ones that do not run.
+- `--jobs=N` sets the number of workers, and `--list` shows the names. `PARTS` divides the testsets of a long file. `test_aqua.jl` runs Aqua.
+- The suite fails if a test writes a log event at the `Error` level. Test an expected failure with `console_level = Logging.AboveMaxLevel`, and read the log file of the simulation.
+- `load_case` gives the voltages of the bus records to the `System`. State `base_frequency = 60.0` for a file with another frequency in its header if the reference results are for 60 Hz.
+- PSB caches its systems. Build with `force_build = true` after a change of PSY, and `deepcopy` a system before a test changes it.
