@@ -84,6 +84,7 @@ end
 
         #TODO: Test for LoadPower
         p = get_activepower_series(results_exp, "load1031")
+        test_load_series_times(results_exp, "load1031")
 
         # Test Transient Simulation Results
         @test LinearAlgebra.norm(v102_power - v102_exp, Inf) <= 1e-2

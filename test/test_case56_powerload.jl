@@ -84,6 +84,8 @@ end
 
         _, p_standard = get_activepower_series(results_standard, "load1031")
         _, p_power = get_activepower_series(results_power, "load1031")
+        test_load_series_times(results_power, "load1031")
+        test_load_series_times(results_standard, "load1031")
 
         # Test Transient Simulation Results
         @test LinearAlgebra.norm(v102_power - v102_standard, Inf) <= 1e-3

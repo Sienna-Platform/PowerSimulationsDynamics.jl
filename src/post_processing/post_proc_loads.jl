@@ -145,13 +145,7 @@ function compute_output_current(
 )
     #TODO: We should dispatch this using the ZipLoad model that we have, but that would
     #      require to properly have access to it in the SimResults.
-    solution = res.solution
-    if dt === nothing
-        ix_t = unique(i -> solution.t[i], eachindex(solution.t))
-        ts = solution.t[ix_t]
-    else
-        ts = range(0; stop = solution.t[end], step = dt)
-    end
+    ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
 
     V0 = sqrt(V_R[1]^2 + V_I[1]^2)
     V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
@@ -181,13 +175,7 @@ function compute_output_current(
 )
     #TODO: We should dispatch this using the ZipLoad model that we have, but that would
     #      require to properly have access to it in the SimResults.
-    solution = res.solution
-    if dt === nothing
-        ix_t = unique(i -> solution.t[i], eachindex(solution.t))
-        ts = solution.t[ix_t]
-    else
-        ts = range(0; stop = solution.t[end], step = dt)
-    end
+    ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
 
     V0 = get_load_V_ref(res.operating_point, PSY.get_bus(device))
     V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
@@ -218,13 +206,7 @@ function compute_output_current(
 )
     #TODO: We should dispatch this using the ZipLoad model that we have, but that would
     #      require to properly have access to it in the SimResults.
-    solution = res.solution
-    if dt === nothing
-        ix_t = unique(i -> solution.t[i], eachindex(solution.t))
-        ts = solution.t[ix_t]
-    else
-        ts = range(0; stop = solution.t[end], step = dt)
-    end
+    ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
 
     V0 = get_load_V_ref(res.operating_point, PSY.get_bus(device))
     V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
