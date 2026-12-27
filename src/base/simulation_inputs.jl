@@ -563,7 +563,9 @@ function get_setpoints(inputs::SimulationInputs)
         dic_w["Q_ref"] = w.Q_ref[]
         dic_w["ω_ref"] = w.ω_ref[]
         dic_w["V_ref"] = w.V_ref[]
-        haskey(get_ext(w), "I_lr") && (dic_w["I_lr"] = get_ext(w)["I_lr"])
+        for name in ("I_lr", "Ke")
+            haskey(get_ext(w), name) && (dic_w[name] = get_ext(w)[name])
+        end
         dic[PSY.get_name(w)] = dic_w
     end
     return dic

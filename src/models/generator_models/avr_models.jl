@@ -44,7 +44,7 @@ end
 
 function mass_matrix_avr_entries!(
     mass_matrix,
-    avr::Union{PSY.ESAC1A, PSY.EXAC1},
+    avr::Union{PSY.ESAC1A, PSY.EXAC1, PSY.EXAC1A, PSY.EXAC2},
     global_index::Base.ImmutableDict{Symbol, Int64},
 )
     mass_matrix[global_index[:Vm], global_index[:Vm]] = PSY.get_Tr(avr)
@@ -83,6 +83,94 @@ function mass_matrix_avr_entries!(
     mass_matrix[global_index[:Vm], global_index[:Vm]] = PSY.get_Tr(avr)
     mass_matrix[global_index[:x_a3], global_index[:x_a3]] = PSY.get_T_a(avr)
     mass_matrix[global_index[:x_a4], global_index[:x_a4]] = PSY.get_T_f(avr)
+    return
+end
+
+function mass_matrix_avr_entries!(
+    mass_matrix,
+    avr::PSY.IEEET1,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    mass_matrix[global_index[:Vt], global_index[:Vt]] = PSY.get_Tr(avr)
+    mass_matrix[global_index[:Vr1], global_index[:Vr1]] = PSY.get_Ta(avr)
+    return
+end
+
+function mass_matrix_avr_entries!(
+    mass_matrix,
+    avr::Union{PSY.ESDC1A, PSY.ESDC2A},
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    mass_matrix[global_index[:Vt], global_index[:Vt]] = PSY.get_Tr(avr)
+    mass_matrix[global_index[:Vr1], global_index[:Vr1]] = PSY.get_Tb(avr)
+    mass_matrix[global_index[:Vr2], global_index[:Vr2]] = PSY.get_Ta(avr)
+    return
+end
+
+function mass_matrix_avr_entries!(
+    mass_matrix,
+    avr::PSY.ESAC6A,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    mass_matrix[global_index[:Vm], global_index[:Vm]] = PSY.get_Tr(avr)
+    mass_matrix[global_index[:Vr1], global_index[:Vr1]] = PSY.get_Ta(avr)
+    mass_matrix[global_index[:Vr2], global_index[:Vr2]] = PSY.get_Tb(avr)
+    mass_matrix[global_index[:Vr3], global_index[:Vr3]] = PSY.get_Th(avr)
+    return
+end
+
+function mass_matrix_avr_entries!(
+    mass_matrix,
+    avr::PSY.ESAC8B,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    mass_matrix[global_index[:Vm], global_index[:Vm]] = PSY.get_Tr(avr)
+    mass_matrix[global_index[:x_d], global_index[:x_d]] = PSY.get_Td(avr)
+    mass_matrix[global_index[:Vr], global_index[:Vr]] = PSY.get_Ta(avr)
+    return
+end
+
+function mass_matrix_avr_entries!(
+    mass_matrix,
+    avr::PSY.ESST4B,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    mass_matrix[global_index[:Vt], global_index[:Vt]] = PSY.get_Tr(avr)
+    mass_matrix[global_index[:Vr2], global_index[:Vr2]] = PSY.get_Ta(avr)
+    return
+end
+
+# One of the two lags of the filter of EXPIC1 is zero, because the data type has one state for it
+_filter_time_constant(avr::PSY.EXPIC1) = max(PSY.get_Ta_2(avr), PSY.get_Ta_4(avr))
+
+# Time constants of the lag and of the washout in the rate feedback of EXPIC1. The two can change
+# places, and the washout cannot have the zero.
+function _rate_feedback_time_constants(avr::PSY.EXPIC1)
+    Tf_1, Tf_2 = PSY.get_Tf_1(avr), PSY.get_Tf_2(avr)
+    return iszero(Tf_2) && PSY.get_Kf(avr) > 0.0 ? (Tf_2, Tf_1) : (Tf_1, Tf_2)
+end
+
+function mass_matrix_avr_entries!(
+    mass_matrix,
+    avr::PSY.EXPIC1,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    T_lag, T_washout = _rate_feedback_time_constants(avr)
+    mass_matrix[global_index[:Vm], global_index[:Vm]] = PSY.get_Tr(avr)
+    mass_matrix[global_index[:Vr2], global_index[:Vr2]] = _filter_time_constant(avr)
+    mass_matrix[global_index[:Vf], global_index[:Vf]] = iszero(PSY.get_Te(avr)) ? 0.0 : 1.0
+    mass_matrix[global_index[:Vr3], global_index[:Vr3]] = T_lag
+    mass_matrix[global_index[:Vr4], global_index[:Vr4]] = T_washout
+    return
+end
+
+function mass_matrix_avr_entries!(
+    mass_matrix,
+    avr::PSY.EX4VSA,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    mass_matrix[global_index[:Vll], global_index[:Vll]] = PSY.get_Tb(avr)
+    mass_matrix[global_index[:Vex], global_index[:Vex]] = PSY.get_Te(avr)
     return
 end
 
@@ -548,30 +636,45 @@ function mdl_avr_ode!(
     return
 end
 
+# The EXAC exciters differ in the limits of the amplifier, the path from the amplifier to the
+# exciter, and the signal of the rate feedback.
+_amplifier_limits(avr::PSY.EXAC1) = PSY.get_Vr_lim(avr)
+_amplifier_limits(avr::Union{PSY.EXAC1A, PSY.EXAC2}) = PSY.get_Va_lim(avr)
+
+# Regulator output for the amplifier output `Va` and the exciter field current `V_FE`
+_regulator_output(::PSY.EXAC1, Va, V_FE) = Va
+_regulator_output(avr::PSY.EXAC1A, Va, V_FE) = clamp(Va, PSY.get_Vr_lim(avr)...)
+function _regulator_output(avr::PSY.EXAC2, Va, V_FE)
+    # The low value gate gives the output to the field current limiter
+    V_L = PSY.get_Kl(avr) * (PSY.get_V_lr(avr) - V_FE)
+    gate = _clamp(Va - PSY.get_Kh(avr) * V_FE, -Inf, V_L)
+    return clamp(PSY.get_Kb(avr) * gate, PSY.get_Vr_lim(avr)...)
+end
+
+_rate_feedback_signal(::Union{PSY.EXAC1, PSY.EXAC2}, V_FE, Vf) = V_FE
+_rate_feedback_signal(::PSY.EXAC1A, V_FE, Vf) = Vf
+
+_exciter_field_current(avr::Union{PSY.EXAC1, PSY.EXAC1A, PSY.EXAC2}, Ve, Ifd) =
+    PSY.get_Kd(avr) * Ifd + PSY.get_Ke(avr) * Ve + dc_exciter_saturation(avr, Ve)
+
 function mdl_avr_ode!(
     device_states::AbstractArray,
     output_ode::AbstractArray,
     inner_vars::AbstractArray,
-    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.EXAC1, TG, P}},
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
     h,
     t,
 ) where {
     M <: PSY.SynchronousMachineDynamics,
     S <: PSY.Shaft,
+    A <: Union{PSY.EXAC1, PSY.EXAC1A, PSY.EXAC2},
     TG <: PSY.TurbineGovernorDynamics,
     P <: PSY.PowerSystemStabilizerDynamics,
 }
-
-    #Obtain references
     V_ref = get_V_ref(dynamic_device)
-
-    #Obtain avr
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, A)
 
-    #Obtain indices for component w/r to device
-    local_ix = get_local_state_ix(dynamic_device, typeof(avr))
-
-    #Define inner states for component
     internal_states = @view device_states[local_ix]
     Vm = internal_states[1]
     Vr1 = internal_states[2]
@@ -579,48 +682,52 @@ function mdl_avr_ode!(
     Ve = internal_states[4]
     Vr3 = internal_states[5]
 
-    #Define external states for device
-    V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2) # machine's terminal voltage
-    Vs = inner_vars[V_pss_var] # PSS output 
-    Xad_Ifd = inner_vars[Xad_Ifd_var] # machine's field current in exciter base
+    V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    Vs = inner_vars[V_pss_var]
+    Ifd = inner_vars[Xad_Ifd_var]
+    Va_min, Va_max = _amplifier_limits(avr)
 
-    #Get parameters
-    Tr = PSY.get_Tr(avr)
-    Tb = PSY.get_Tb(avr)
-    Tc = PSY.get_Tc(avr)
-    Ka = PSY.get_Ka(avr)
-    Ta = PSY.get_Ta(avr)
-    Vr_min, Vr_max = PSY.get_Vr_lim(avr)
-    Te = PSY.get_Te(avr) # Te > 0
-    Kf = PSY.get_Kf(avr)
-    Tf = PSY.get_Tf(avr) # Tf > 0
-    Kc = PSY.get_Kc(avr)
-    Kd = PSY.get_Kd(avr)
-    Ke = PSY.get_Ke(avr)
+    V_FE = _exciter_field_current(avr, Ve, Ifd)
+    Vf = rectified_voltage(Ve, PSY.get_Kc(avr) * Ifd)
 
-    #Obtain saturation
-    Se = saturation_function(avr, Ve)
+    _, dVm_dt = low_pass_mass_matrix(V_th, Vm, 1.0, PSY.get_Tr(avr))
+    V_F, dVr3_dt = high_pass(
+        _rate_feedback_signal(avr, V_FE, Vf),
+        Vr3,
+        PSY.get_Kf(avr),
+        PSY.get_Tf(avr), # Tf > 0
+    )
+    y_ll, dVr1_dt = lead_lag_mass_matrix(
+        V_ref + Vs - Vm - V_F,
+        Vr1,
+        1.0,
+        PSY.get_Tc(avr),
+        PSY.get_Tb(avr),
+    )
+    Va, dVr2_dt = low_pass_nonwindup_mass_matrix(
+        y_ll,
+        Vr2,
+        PSY.get_Ka(avr),
+        PSY.get_Ta(avr),
+        Va_min,
+        Va_max,
+    )
+    # The diodes of the exciter stop at zero voltage
+    _, dVe_dt = integrator_nonwindup(
+        _regulator_output(avr, Va, V_FE) - V_FE,
+        Ve,
+        1.0,
+        PSY.get_Te(avr), # Te > 0
+        0.0,
+        Inf,
+    )
 
-    #Compute auxiliary parameters
-    V_FE = Kd * Xad_Ifd + Ke * Ve + Se * Ve
-    Vf = rectified_voltage(Ve, Kc * Xad_Ifd)
-
-    #Compute block derivatives
-    _, dVm_dt = low_pass_mass_matrix(V_th, Vm, 1.0, Tr)
-    V_F, dVr3_dt = high_pass(V_FE, Vr3, Kf, Tf)
-    V_in = V_ref + Vs - Vm - V_F
-    y_ll, dVr1_dt = lead_lag_mass_matrix(V_in, Vr1, 1.0, Tc, Tb)
-    y_Vr, dVr2_dt = low_pass_nonwindup_mass_matrix(y_ll, Vr2, Ka, Ta, Vr_min, Vr_max)
-    _, dVe_dt = integrator_nonwindup(y_Vr - V_FE, Ve, 1.0, Te, 0.0, Inf)
-
-    #Compute 4 States AVR ODE:
     output_ode[local_ix[1]] = dVm_dt
     output_ode[local_ix[2]] = dVr1_dt
     output_ode[local_ix[3]] = dVr2_dt
     output_ode[local_ix[4]] = dVe_dt
     output_ode[local_ix[5]] = dVr3_dt
 
-    #Update inner_vars
     inner_vars[Vf_var] = Vf
     return
 end
@@ -789,9 +896,6 @@ function mdl_avr_ode!(
     return
 end
 
-# Voltage of a compound source, from the phasors of the terminal voltage and current
-_compound_source_voltage(Kp, Ki, Xl, V, I) = abs(Kp * V + im * (Ki + Kp * Xl) * I)
-
 # Source of the controlled rectifier of ST8C: the terminal voltage and current, or the constant `K_p`
 _st8c_source_voltage(avr::PSY.ST8C, V, I) =
     if PSY.get_SW1_Flag(avr) < 2
@@ -906,3 +1010,496 @@ end
 # I_lr of an ST6B in this simulation. The start replaces it if the limiter is active there.
 _field_current_limit(dynamic_device::DynamicWrapper, avr::PSY.ST6B) =
     get(get_ext(dynamic_device), "I_lr", PSY.get_I_lr(avr))::Float64
+
+# Ke of a DC exciter in this simulation. The start computes it if the data has Ke = 0.
+_exciter_constant(dynamic_device::DynamicWrapper, avr::PSY.ExcitationSystemDynamics) =
+    get(get_ext(dynamic_device), "Ke", PSY.get_Ke(avr))::Float64
+
+# Regulator limits of the rotating exciters at the terminal voltage V_th
+_regulator_limits(avr::Union{PSY.IEEET1, PSY.ESDC1A}, ::ACCEPTED_REAL_TYPES) =
+    PSY.get_Vr_lim(avr)
+_regulator_limits(avr::Union{PSY.ESDC2A, PSY.ESAC6A}, V_th::ACCEPTED_REAL_TYPES) =
+    map(x -> V_th * x, PSY.get_Vr_lim(avr))
+
+function mdl_avr_ode!(
+    device_states::AbstractArray,
+    output_ode::AbstractArray,
+    inner_vars::AbstractArray,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.IEEET1, TG, P}},
+    h,
+    t,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    V_ref = get_V_ref(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, PSY.IEEET1)
+
+    internal_states = @view device_states[local_ix]
+    Vt = internal_states[1]
+    Vr1 = internal_states[2]
+    Vf = internal_states[3]
+    Vr2 = internal_states[4]
+
+    V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    Vs = inner_vars[V_pss_var]
+    Te = PSY.get_Te(avr) # Te > 0
+    Vr_min, Vr_max = _regulator_limits(avr, V_th)
+
+    _, dVt_dt = low_pass_mass_matrix(V_th, Vt, 1.0, PSY.get_Tr(avr))
+    V_F, dVr2_dt = high_pass(Vf, Vr2, PSY.get_Kf(avr), PSY.get_Tf(avr))
+    Vr, dVr1_dt = low_pass_nonwindup_mass_matrix(
+        V_ref + Vs - Vt - V_F,
+        Vr1,
+        PSY.get_Ka(avr),
+        PSY.get_Ta(avr),
+        Vr_min,
+        Vr_max,
+    )
+
+    output_ode[local_ix[1]] = dVt_dt
+    output_ode[local_ix[2]] = dVr1_dt
+    output_ode[local_ix[3]] =
+        (
+            Vr - _exciter_constant(dynamic_device, avr) * Vf -
+            dc_exciter_saturation(avr, Vf)
+        ) / Te
+    output_ode[local_ix[4]] = dVr2_dt
+
+    inner_vars[Vf_var] = Vf
+    return
+end
+
+function mdl_avr_ode!(
+    device_states::AbstractArray,
+    output_ode::AbstractArray,
+    inner_vars::AbstractArray,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
+    h,
+    t,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: Union{PSY.ESDC1A, PSY.ESDC2A},
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    V_ref = get_V_ref(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, A)
+
+    internal_states = @view device_states[local_ix]
+    Vt = internal_states[1]
+    Vr1 = internal_states[2]
+    Vr2 = internal_states[3]
+    Vf = internal_states[4]
+    Vr3 = internal_states[5]
+
+    V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    Vs = inner_vars[V_pss_var]
+    Vr_min, Vr_max = _regulator_limits(avr, V_th)
+
+    _, dVt_dt = low_pass_mass_matrix(V_th, Vt, 1.0, PSY.get_Tr(avr))
+    V_F, dVr3_dt = high_pass(Vf, Vr3, PSY.get_Kf(avr), PSY.get_Tf(avr))
+    y_ll, dVr1_dt = lead_lag_mass_matrix(
+        V_ref + Vs - Vt - V_F,
+        Vr1,
+        1.0,
+        PSY.get_Tc(avr),
+        PSY.get_Tb(avr),
+    )
+    Vr, dVr2_dt = low_pass_nonwindup_mass_matrix(
+        y_ll,
+        Vr2,
+        PSY.get_Ka(avr),
+        PSY.get_Ta(avr),
+        Vr_min,
+        Vr_max,
+    )
+    # The exciter stops at zero field voltage, the PSS/E default
+    _, dVf_dt = integrator_nonwindup(
+        Vr - _exciter_constant(dynamic_device, avr) * Vf - dc_exciter_saturation(avr, Vf),
+        Vf,
+        1.0,
+        PSY.get_Te(avr), # Te > 0
+        0.0,
+        Inf,
+    )
+
+    output_ode[local_ix[1]] = dVt_dt
+    output_ode[local_ix[2]] = dVr1_dt
+    output_ode[local_ix[3]] = dVr2_dt
+    output_ode[local_ix[4]] = dVf_dt
+    output_ode[local_ix[5]] = dVr3_dt
+
+    inner_vars[Vf_var] = Vf
+    return
+end
+
+# Exciter field current and field current limiter input of ESAC6A at the exciter voltage `Ve`
+function _esac6a_field_current(avr::PSY.ESAC6A, Ve, Ifd)
+    V_FE = PSY.get_Kd(avr) * Ifd + PSY.get_Ke(avr) * Ve + dc_exciter_saturation(avr, Ve)
+    V_H = clamp(PSY.get_Kh(avr) * (V_FE - PSY.get_VFE_lim(avr)), 0.0, PSY.get_VH_max(avr))
+    return V_FE, V_H
+end
+
+function mdl_avr_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESAC6A, TG, P}},
+    h,
+    t,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    V_ref = get_V_ref(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, PSY.ESAC6A)
+
+    internal_states = @view device_states[local_ix]
+    Vm = internal_states[1]
+    Vr1 = internal_states[2]
+    Vr2 = internal_states[3]
+    Ve = internal_states[4]
+    Vr3 = internal_states[5]
+
+    V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    Vs = inner_vars[V_pss_var]
+    Ifd = inner_vars[Xad_Ifd_var]
+    Va_min, Va_max = PSY.get_Va_lim(avr)
+    Vr_min, Vr_max = _regulator_limits(avr, V_th)
+
+    _, dVm_dt = low_pass_mass_matrix(V_th, Vm, 1.0, PSY.get_Tr(avr))
+    y_ll, dVr1_dt = lead_lag_mass_matrix(
+        V_ref + Vs - Vm,
+        Vr1,
+        PSY.get_Ka(avr),
+        PSY.get_Tk(avr),
+        PSY.get_Ta(avr),
+    )
+    Va, dVr2_dt = lead_lag_mass_matrix_nonwindup(
+        y_ll,
+        Vr2,
+        1.0,
+        PSY.get_Tc(avr),
+        PSY.get_Tb(avr),
+        Va_min,
+        Va_max,
+    )
+    V_FE, V_H = _esac6a_field_current(avr, Ve, Ifd)
+    V_HL, dVr3_dt =
+        lead_lag_mass_matrix(V_H, Vr3, 1.0, PSY.get_Tj(avr), PSY.get_Th(avr))
+    # The diodes of the exciter stop at zero voltage
+    _, dVe_dt = integrator_nonwindup(
+        _clamp(Va - V_HL, Vr_min, Vr_max) - V_FE,
+        Ve,
+        1.0,
+        PSY.get_Te(avr), # Te > 0
+        0.0,
+        Inf,
+    )
+
+    output_ode[local_ix[1]] = dVm_dt
+    output_ode[local_ix[2]] = dVr1_dt
+    output_ode[local_ix[3]] = dVr2_dt
+    output_ode[local_ix[4]] = dVe_dt
+    output_ode[local_ix[5]] = dVr3_dt
+
+    inner_vars[Vf_var] = rectified_voltage(Ve, PSY.get_Kc(avr) * Ifd)
+    return
+end
+
+function mdl_avr_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESAC8B, TG, P}},
+    h,
+    t,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    V_ref = get_V_ref(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, PSY.ESAC8B)
+
+    internal_states = @view device_states[local_ix]
+    Vm = internal_states[1]
+    x_i = internal_states[2]
+    x_d = internal_states[3]
+    Vr = internal_states[4]
+    Efd = internal_states[5]
+
+    V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    V_in = V_ref + inner_vars[V_pss_var] - Vm
+    Ki = PSY.get_Ki(avr)
+    Vr_min, Vr_max = PSY.get_Vr_lim(avr)
+
+    _, dVm_dt = low_pass_mass_matrix(V_th, Vm, 1.0, PSY.get_Tr(avr))
+    # The integrator has no limit, so it winds up while the regulator is at its limit
+    y_pi, dx_i = pi_block(V_in, x_i, PSY.get_Kp(avr), Ki)
+    y_d, dx_d = high_pass_mass_matrix(V_in, x_d, PSY.get_Kd(avr), PSY.get_Td(avr))
+    Vr_sat, dVr_dt = low_pass_nonwindup_mass_matrix(
+        y_pi + y_d,
+        Vr,
+        PSY.get_Ka(avr),
+        PSY.get_Ta(avr),
+        Vr_min,
+        Vr_max,
+    )
+    _, dEfd_dt = integrator_nonwindup(
+        Vr_sat - PSY.get_Ke(avr) * Efd - dc_exciter_saturation(avr, Efd),
+        Efd,
+        1.0,
+        PSY.get_Te(avr), # Te > 0
+        0.0,
+        Inf,
+    )
+
+    output_ode[local_ix[1]] = dVm_dt
+    # Without integral gain, the unused state stays at zero
+    output_ode[local_ix[2]] = iszero(Ki) ? zero(dx_i) : dx_i
+    output_ode[local_ix[3]] = dx_d
+    output_ode[local_ix[4]] = dVr_dt
+    output_ode[local_ix[5]] = dEfd_dt
+
+    inner_vars[Vf_var] = Efd
+    return
+end
+
+# Voltage of a compound source, from the phasors of the terminal voltage and current
+_compound_source_voltage(Kp, Ki, Xl, V, I) = abs(Kp * V + im * (Ki + Kp * Xl) * I)
+
+# The same in the equations and at the start of the exciter
+function _compound_source_voltage(avr, device_states, inner_vars, dynamic_device)
+    V = complex(inner_vars[VR_gen_var], inner_vars[VI_gen_var])
+    I = _terminal_current(device_states, inner_vars, dynamic_device)
+    return _compound_source_voltage(avr, V, I)
+end
+
+function _compound_source_voltage(avr::PSY.ESST4B, V, I)
+    Kp = PSY.get_Kp(avr) * cis(deg2rad(PSY.get_thetap(avr)))
+    return _compound_source_voltage(Kp, PSY.get_Ki(avr), PSY.get_Xl(avr), V, I)
+end
+
+_compound_source_voltage(avr::PSY.EXPIC1, V, I) =
+    _compound_source_voltage(PSY.get_Kp(avr), PSY.get_Ki(avr), 0.0, V, I)
+
+# Voltage of the rectifier bridge of ESST4B
+_esst4b_source_voltage(avr::PSY.ESST4B, V_E, Ifd) =
+    min(rectified_voltage(V_E, PSY.get_Kc(avr) * Ifd), PSY.get_VB_max(avr))
+
+# Field voltage of ESST4B. The inner regulator reads it without a lag, so the division solves the
+# loop. The limits after it are exact, because the loop gain is not negative.
+function _esst4b_field_voltage(avr::PSY.ESST4B, V_E, Ifd, Vr2, Vm)
+    V_B = _esst4b_source_voltage(avr, V_E, Ifd)
+    K_pm = PSY.get_K_pm(avr)
+    y = (K_pm * Vr2 + PSY.get_K_im(avr) * Vm) / (1.0 + K_pm * PSY.get_Kg(avr) * V_B)
+    Vm_min, Vm_max = PSY.get_Vm_lim(avr)
+    return V_B * clamp(y, Vm_min, Vm_max)
+end
+
+function mdl_avr_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESST4B, TG, P}},
+    h,
+    t,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    V_ref = get_V_ref(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, PSY.ESST4B)
+
+    internal_states = @view device_states[local_ix]
+    Vt = internal_states[1]
+    Vr1 = internal_states[2]
+    Vr2 = internal_states[3]
+    Vm = internal_states[4]
+
+    V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    K_ir = PSY.get_K_ir(avr)
+    K_im = PSY.get_K_im(avr)
+    Vr_min, Vr_max = PSY.get_Vr_lim(avr)
+    Vm_min, Vm_max = PSY.get_Vm_lim(avr)
+
+    _, dVt_dt = low_pass_mass_matrix(V_th, Vt, 1.0, PSY.get_Tr(avr))
+    Vr, dVr1_dt = pi_block_nonwindup(
+        V_ref + inner_vars[V_pss_var] - Vt,
+        Vr1,
+        PSY.get_K_pr(avr),
+        K_ir,
+        Vr_min,
+        Vr_max,
+    )
+    _, dVr2_dt = low_pass_mass_matrix(Vr, Vr2, 1.0, PSY.get_Ta(avr))
+    V_E = _compound_source_voltage(avr, device_states, inner_vars, dynamic_device)
+    Efd = _esst4b_field_voltage(avr, V_E, inner_vars[Xad_Ifd_var], Vr2, Vm)
+    # The output of this block is at a limit when the solution of the loop is
+    _, dVm_dt = pi_block_nonwindup(
+        Vr2 - PSY.get_Kg(avr) * Efd,
+        Vm,
+        PSY.get_K_pm(avr),
+        K_im,
+        Vm_min,
+        Vm_max,
+    )
+
+    # Without integral gain, the unused state stays at zero
+    output_ode[local_ix[1]] = dVt_dt
+    output_ode[local_ix[2]] = iszero(K_ir) ? zero(dVr1_dt) : dVr1_dt
+    output_ode[local_ix[3]] = dVr2_dt
+    output_ode[local_ix[4]] = iszero(K_im) ? zero(dVm_dt) : dVm_dt
+
+    inner_vars[Vf_var] = Efd
+    return
+end
+
+_has_source(avr::PSY.EXPIC1) = PSY.get_Kp(avr) != 0.0 || PSY.get_Ki(avr) != 0.0
+
+# Voltage of the rectifier bridge of EXPIC1. Without a source gain it is 1.
+function _expic1_source_voltage(avr::PSY.EXPIC1, V_E, Ifd)
+    V_B = rectified_voltage(V_E, PSY.get_Kc(avr) * Ifd)
+    return _has_source(avr) ? V_B : one(V_B)
+end
+
+function mdl_avr_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.EXPIC1, TG, P}},
+    h,
+    t,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    V_ref = get_V_ref(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, PSY.EXPIC1)
+
+    internal_states = @view device_states[local_ix]
+    Vm = internal_states[1]
+    Vr1 = internal_states[2]
+    Vr2 = internal_states[3]
+    Vf = internal_states[4]
+    Vr3 = internal_states[5]
+    Vr4 = internal_states[6]
+
+    V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    Ka = PSY.get_Ka(avr)
+    Te = PSY.get_Te(avr)
+    Va_min, Va_max = PSY.get_Va_lim(avr)
+    T_lag, T_washout = _rate_feedback_time_constants(avr)
+
+    _, dVm_dt = low_pass_mass_matrix(V_th, Vm, 1.0, PSY.get_Tr(avr))
+    V_F, dVr4_dt = high_pass_mass_matrix(Vr3, Vr4, PSY.get_Kf(avr), T_washout)
+    # Ta is the lead time constant of the regulator Ka (1 + s Ta) / s
+    Va, dVr1_dt = pi_block_nonwindup(
+        V_ref + inner_vars[V_pss_var] - Vm - V_F,
+        Vr1,
+        Ka * PSY.get_Ta(avr),
+        Ka,
+        Va_min,
+        Va_max,
+    )
+    y_ll, dVr2_dt =
+        lead_lag_mass_matrix(Va, Vr2, 1.0, PSY.get_Ta_3(avr), _filter_time_constant(avr))
+    V_R = clamp(y_ll, PSY.get_Vr_lim(avr)...)
+    _, dVr3_dt = low_pass_mass_matrix(V_R, Vr3, 1.0, T_lag)
+    V_E = _compound_source_voltage(avr, device_states, inner_vars, dynamic_device)
+    V_B = _expic1_source_voltage(avr, V_E, inner_vars[Xad_Ifd_var])
+    E_0 = clamp(V_B * V_R, PSY.get_Efd_lim(avr)...)
+
+    output_ode[local_ix[1]] = dVm_dt
+    output_ode[local_ix[2]] = dVr1_dt
+    output_ode[local_ix[3]] = dVr2_dt
+    # Without its time constant, the exciter passes its input
+    output_ode[local_ix[4]] = if iszero(Te)
+        E_0 - Vf
+    else
+        (E_0 - PSY.get_Ke(avr) * Vf - dc_exciter_saturation(avr, Vf)) / Te
+    end
+    output_ode[local_ix[5]] = dVr3_dt
+    output_ode[local_ix[6]] = dVr4_dt
+
+    inner_vars[Vf_var] = Vf
+    return
+end
+
+# No public document has the name EX4VSA. The equations are those of the model GENERIC1 of the
+# STEPSS documentation, which has the same list of parameters. K1 is not used.
+function mdl_avr_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.EX4VSA, TG, P}},
+    h,
+    t,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, PSY.EX4VSA)
+
+    internal_states = @view device_states[local_ix]
+    Vll = internal_states[1]
+    Vex = internal_states[2]
+    oel = internal_states[3]
+
+    V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    overcurrent = inner_vars[Xad_Ifd_var] - PSY.get_Iflim(avr)
+    is_above_band, is_above_limit, is_limiting =
+        _get_sides(dynamic_device, avr, (overcurrent - PSY.get_d(avr), overcurrent, oel))
+
+    # The timer runs down, holds just below the limit, and runs up above it
+    rate = if !is_above_band
+        -one(overcurrent)
+    elseif !is_above_limit
+        zero(overcurrent)
+    else
+        PSY.get_f(avr) + PSY.get_Spar(avr) * overcurrent
+    end
+    _, doel_dt = integrator_nonwindup(rate, oel, 1.0, 1.0, PSY.get_Oel_lim(avr)...)
+
+    V_in = get_V_ref(dynamic_device) + inner_vars[V_pss_var] - V_th
+    if is_limiting
+        V_in = _clamp(V_in, -Inf, PSY.get_K2(avr) * overcurrent)
+    end
+    y_ll, dVll_dt =
+        lead_lag_mass_matrix(V_in, Vll, PSY.get_G(avr), PSY.get_Ta(avr), PSY.get_Tb(avr))
+    _, dVex_dt = low_pass_nonwindup_mass_matrix(
+        y_ll,
+        Vex,
+        1.0,
+        PSY.get_Te(avr),
+        PSY.get_E_lim(avr)...,
+    )
+
+    output_ode[local_ix[1]] = dVll_dt
+    output_ode[local_ix[2]] = dVex_dt
+    output_ode[local_ix[3]] = doel_dt
+
+    inner_vars[Vf_var] = Vex
+    return
+end

@@ -3,12 +3,7 @@
         Se(x) = B * (x - A)^2 / x for x > A, and zero below
 """
 function saturation_function(
-    device::Union{
-        PSY.RoundRotorQuadratic,
-        PSY.SalientPoleQuadratic,
-        PSY.ESAC1A,
-        PSY.EXAC1,
-    },
+    device::Union{PSY.RoundRotorQuadratic, PSY.SalientPoleQuadratic, PSY.ESAC1A},
     x::ACCEPTED_REAL_TYPES,
 )
     Sat_A, Sat_B = PSY.get_saturation_coeffs(device)
@@ -25,6 +20,27 @@ function saturation_function(
 )
     Sat_A, Sat_B = PSY.get_saturation_coeffs(machine)
     return Sat_B * x^Sat_A
+end
+
+"""
+    Quadratic saturation of the rotating exciters, as the product Se(x) * x = B * (x - A)^2 for x > A
+"""
+function dc_exciter_saturation(
+    avr::Union{
+        PSY.IEEET1,
+        PSY.ESDC1A,
+        PSY.ESDC2A,
+        PSY.ESAC6A,
+        PSY.ESAC8B,
+        PSY.EXAC1,
+        PSY.EXAC1A,
+        PSY.EXAC2,
+        PSY.EXPIC1,
+    },
+    x::ACCEPTED_REAL_TYPES,
+)
+    Sat_A, Sat_B = PSY.get_saturation_coeffs(avr)
+    return x > Sat_A ? Sat_B * (x - Sat_A)^2 : zero(x)
 end
 
 function rectifier_function(I::Float64)
@@ -60,7 +76,7 @@ function rectified_voltage(V_E::ACCEPTED_REAL_TYPES, V_load::ACCEPTED_REAL_TYPES
     return V_E > 0.0 ? V_E * rectifier_function(V_load / V_E) : zero(V_E * V_load)
 end
 
-# Source voltage of a rectifier with the output voltage `Vf > 0`
+# Source voltage of a rectifier with the output voltage `Vf > 0`, the inverse of `rectified_voltage`
 function rectifier_source_voltage(Vf::Float64, V_load::Float64)
     V_load <= 0.0 && return Vf
     V_E = Vf + 0.577 * V_load

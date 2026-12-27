@@ -339,65 +339,6 @@ end
 function initialize_avr!(
     device_states,
     static::PSY.StaticInjection,
-    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.EXAC1, TG, P}},
-    inner_vars::AbstractVector,
-) where {
-    M <: PSY.SynchronousMachineDynamics,
-    S <: PSY.Shaft,
-    TG <: PSY.TurbineGovernorDynamics,
-    P <: PSY.PowerSystemStabilizerDynamics,
-}
-    #Obtain Vf0 solved from Machine
-    Vf0 = inner_vars[Vf_var]
-    #Obtain measured terminal voltage
-    Vt0 = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
-    #Obtain field winding current
-    Ifd0 = inner_vars[Xad_Ifd_var]
-
-    #Get parameters
-    avr = PSY.get_excitation_system_dynamics(dynamic_device)
-    Tb = PSY.get_Tb(avr)
-    Tc = PSY.get_Tc(avr)
-    Ka = PSY.get_Ka(avr)
-    Kf = PSY.get_Kf(avr)
-    Tf = PSY.get_Tf(avr)
-    Kc = PSY.get_Kc(avr)
-    Kd = PSY.get_Kd(avr)
-    Ke = PSY.get_Ke(avr)
-    Vr_min, Vr_max = PSY.get_Vr_lim(avr)
-
-    #Solve Ve from rectifier function
-    Ve = rectifier_source_voltage(Vf0, Kc * Ifd0)
-    Se = saturation_function(avr, Ve) #To do saturation function
-    VFE = Kd * Ifd0 + Ke * Ve + Se * Ve
-    Vr2 = VFE
-    check_start_limits(dynamic_device, "Vr2", Vr2, (Vr_min, Vr_max))
-    Vr3 = -(Kf / Tf) * VFE
-    name = PSY.get_name(dynamic_device)
-    Vr1 = _lead_lag_start(name, VFE / Ka, ("Tc", Tc), ("Tb", Tb))
-    Vm = Vt0
-    Vref0 = Vt0 + VFE / Ka
-
-    #Update V_ref
-    PSY.set_V_ref!(avr, Vref0)
-    set_V_ref(dynamic_device, Vref0)
-
-    #States of EXAC1 are Vm, Vr1, Vr2, Ve, Vr3
-
-    #Update AVR states
-    avr_ix = get_local_state_ix(dynamic_device, typeof(avr))
-    avr_states = @view device_states[avr_ix]
-    avr_states[1] = Vm  #Vm
-    avr_states[2] = Vr1 #Vr1
-    avr_states[3] = Vr2 #Vr2
-    avr_states[4] = Ve  #Ve
-    avr_states[5] = Vr3 #Vr3
-    return
-end
-
-function initialize_avr!(
-    device_states,
-    static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESST1A, TG, P}},
     inner_vars::AbstractVector,
 ) where {
@@ -653,9 +594,413 @@ function _error_no_rectifier_voltage(avr::PSY.ST8C, name, V, I, Ifd)
     )
 end
 
+_check_positive(name, parameter, value) =
+    value > 0 || error("AVR of $name needs $parameter > 0, got $value")
+
+# PowerSystems drops the saturation if one point is zero
+function _check_saturation_points(avr::PSY.ExcitationSystemDynamics, name)
+    if any(!iszero, PSY.get_Se(avr)) && all(iszero, PSY.get_saturation_coeffs(avr))
+        error(
+            "AVR of $name has the saturation points E_sat = $(PSY.get_E_sat(avr)), Se = $(PSY.get_Se(avr)). A single zero is not supported. Set both Se to zero for no saturation, or use two points above zero.",
+        )
+    end
+    return
+end
+
 # Start of the state of a lead-lag block with the steady output `y0`. A lead needs its lag.
 function _lead_lag_start(name, y0, (lead, T_lead), (lag, T_lag))
     T_lag > 0.0 && return (1 - T_lead / T_lag) * y0
     T_lead > 0.0 && error("AVR of $name has $lead = $T_lead with $lag = 0")
     return y0
+end
+
+# Start of a DC exciter at the field voltage of the machine. Sets `V_ref`, and the `Ke` of the
+# simulation when the data has `Ke = 0`. Returns the terminal voltage, field voltage, regulator
+# output and rate feedback state.
+function _initialize_dc_exciter!(
+    dynamic_device::DynamicWrapper,
+    avr::PSY.ExcitationSystemDynamics,
+    inner_vars::AbstractVector,
+)
+    Vf0 = inner_vars[Vf_var]
+    Vt0 = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    name = PSY.get_name(dynamic_device)
+    Ka = PSY.get_Ka(avr)
+    Kf = PSY.get_Kf(avr)
+    Tf = PSY.get_Tf(avr)
+    _check_positive(name, "Ka", Ka)
+    _check_positive(name, "Te", PSY.get_Te(avr))
+    _check_positive(name, "Tf", Tf)
+    if PSY.get_Vr_lim(avr).max == 0.0
+        error(
+            "AVR of $name has Vr_max = 0, the PSS/E automatic limit, which is not supported. Set Vr_lim.",
+        )
+    end
+    _check_saturation_points(avr, name)
+    Ke = PSY.get_Ke(avr)
+    delete!(PSY.get_ext(avr), _get_start_key("Ke"))
+    if Ke == 0.0
+        # PSS/E rule: the regulator starts at a tenth of its ceiling
+        Vr_max = PSY.get_Vr_lim(avr).max
+        Ke = Vr_max / (10 * Vf0) - dc_exciter_saturation(avr, Vf0) / Vf0
+        _replace_parameter!(dynamic_device, avr, "Ke", 0.0, Ke)
+    end
+    Vr0 = Ke * Vf0 + dc_exciter_saturation(avr, Vf0)
+    check_start_limits(
+        dynamic_device,
+        "regulator output Vr",
+        Vr0,
+        _regulator_limits(avr, Vt0),
+    )
+    V_ref = Vt0 + Vr0 / Ka
+    PSY.set_V_ref!(avr, V_ref)
+    set_V_ref(dynamic_device, V_ref)
+    return Vt0, Vf0, Vr0, -(Kf / Tf) * Vf0
+end
+
+function _set_start_values!(
+    device::DynamicWrapper,
+    avr::Union{PSY.IEEET1, PSY.ESDC1A, PSY.ESDC2A},
+    inputs,
+    x0,
+)
+    iszero(PSY.get_Ke(avr)) || return
+    _restore_parameter!(device, avr, "Ke", 0.0) && return
+    name = PSY.get_name(device)
+    throw(
+        IS.ConflictingInputsError(
+            "The $(nameof(typeof(avr))) of $name has Ke = 0, so the initialization must calculate Ke, and the given states do not contain it. Build the first simulation with `Simulation!`, which keeps the value in the System, or set the Ke that `get_setpoints` of the first simulation gives.",
+        ),
+    )
+end
+
+function initialize_avr!(
+    device_states,
+    static::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.IEEET1, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    Vt0, Vf0, Vr0, Vfb0 = _initialize_dc_exciter!(dynamic_device, avr, inner_vars)
+    avr_states = @view device_states[get_local_state_ix(dynamic_device, PSY.IEEET1)]
+    avr_states .= (Vt0, Vr0, Vf0, Vfb0)
+    return
+end
+
+function initialize_avr!(
+    device_states,
+    static::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: Union{PSY.ESDC1A, PSY.ESDC2A},
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    Vt0, Vf0, Vr0, Vfb0 = _initialize_dc_exciter!(dynamic_device, avr, inner_vars)
+    check_start_limits(dynamic_device, "field voltage Vf", Vf0, (0.0, Inf))
+    Vll0 = _lead_lag_start(
+        PSY.get_name(dynamic_device),
+        Vr0 / PSY.get_Ka(avr),
+        ("Tc", PSY.get_Tc(avr)),
+        ("Tb", PSY.get_Tb(avr)),
+    )
+    avr_states = @view device_states[get_local_state_ix(dynamic_device, A)]
+    avr_states .= (Vt0, Vll0, Vr0, Vf0, Vfb0)
+    return
+end
+
+function initialize_avr!(
+    device_states,
+    static::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESAC6A, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    Vf0 = inner_vars[Vf_var]
+    Ifd0 = inner_vars[Xad_Ifd_var]
+    Vt0 = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    Ka = PSY.get_Ka(avr)
+    _check_positive(name, "Ka", Ka)
+    _check_positive(name, "Te", PSY.get_Te(avr))
+    _check_saturation_points(avr, name)
+
+    check_start_limits(dynamic_device, "field voltage Vf", Vf0, (0.0, Inf))
+    Ve0 = rectifier_source_voltage(Vf0, PSY.get_Kc(avr) * Ifd0)
+    V_FE0, V_H0 = _esac6a_field_current(avr, Ve0, Ifd0)
+    # The limiter lowers the regulator voltage, so the amplifier starts above it
+    Va0 = V_FE0 + V_H0
+    check_start_limits(dynamic_device, "amplifier output Va", Va0, PSY.get_Va_lim(avr))
+    check_start_limits(
+        dynamic_device,
+        "regulator output Vr",
+        V_FE0,
+        _regulator_limits(avr, Vt0),
+    )
+    lag_a, lag_b = ("Ta", PSY.get_Ta(avr)), ("Tb", PSY.get_Tb(avr))
+    Vr10 = _lead_lag_start(name, Va0, ("Tk", PSY.get_Tk(avr)), lag_a)
+    Vr20 = _lead_lag_start(name, Va0, ("Tc", PSY.get_Tc(avr)), lag_b)
+    Vr30 =
+        _lead_lag_start(name, V_H0, ("Tj", PSY.get_Tj(avr)), ("Th", PSY.get_Th(avr)))
+    V_ref = Vt0 + Va0 / Ka
+    PSY.set_V_ref!(avr, V_ref)
+    set_V_ref(dynamic_device, V_ref)
+    avr_states = @view device_states[get_local_state_ix(dynamic_device, PSY.ESAC6A)]
+    avr_states .= (Vt0, Vr10, Vr20, Ve0, Vr30)
+    return
+end
+
+function initialize_avr!(
+    device_states,
+    static::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESAC8B, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    Efd0 = inner_vars[Vf_var]
+    Vt0 = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    Ka = PSY.get_Ka(avr)
+    Kp = PSY.get_Kp(avr)
+    Ki = PSY.get_Ki(avr)
+    _check_positive(name, "Ka", Ka)
+    _check_positive(name, "Te", PSY.get_Te(avr))
+    Ki > 0.0 || _check_positive(name, "Ki or Kp", Kp)
+    if PSY.get_Kd(avr) > 0.0 && PSY.get_Td(avr) == 0.0
+        error("AVR of $name has Kd = $(PSY.get_Kd(avr)) with Td = 0")
+    end
+    _check_saturation_points(avr, name)
+
+    check_start_limits(dynamic_device, "field voltage Efd", Efd0, (0.0, Inf))
+    Vr0 = PSY.get_Ke(avr) * Efd0 + dc_exciter_saturation(avr, Efd0)
+    check_start_limits(dynamic_device, "regulator output Vr", Vr0, PSY.get_Vr_lim(avr))
+    # The integrator holds the output of the controller, or the error does without it
+    x_i0, error0 = Ki > 0.0 ? (Vr0 / (Ka * Ki), 0.0) : (0.0, Vr0 / (Ka * Kp))
+    V_ref = Vt0 + error0
+    PSY.set_V_ref!(avr, V_ref)
+    set_V_ref(dynamic_device, V_ref)
+    x_d0 = PSY.get_Td(avr) > 0.0 ? -PSY.get_Kd(avr) / PSY.get_Td(avr) * error0 : 0.0
+    avr_states = @view device_states[get_local_state_ix(dynamic_device, PSY.ESAC8B)]
+    avr_states .= (Vt0, x_i0, x_d0, Vr0, Efd0)
+    return
+end
+
+function initialize_avr!(
+    device_states,
+    static::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESST4B, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    Efd0 = inner_vars[Vf_var]
+    Vt0 = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    K_pr, K_ir = PSY.get_K_pr(avr), PSY.get_K_ir(avr)
+    K_pm, K_im = PSY.get_K_pm(avr), PSY.get_K_im(avr)
+    K_ir > 0.0 || _check_positive(name, "K_ir or K_pr", K_pr)
+    K_im > 0.0 || _check_positive(name, "K_im or K_pm", K_pm)
+    # The model uses the size of the source gains
+    _check_positive(name, "Kp or Ki", max(abs(PSY.get_Kp(avr)), abs(PSY.get_Ki(avr))))
+    _check_positive(name, "VB_max", PSY.get_VB_max(avr))
+
+    # A regulator without integral gain needs an error at its input
+    Ifd0 = inner_vars[Xad_Ifd_var]
+    V_E0 = _compound_source_voltage(avr, device_states, inner_vars, dynamic_device)
+    V_B0 = _esst4b_source_voltage(avr, V_E0, Ifd0)
+    V_B0 > 0.0 || _error_no_rectifier_voltage(
+        "rectifier of the ESST4B",
+        name,
+        V_E0,
+        Ifd0;
+        gains = "Kp = $(PSY.get_Kp(avr)) and Ki = $(PSY.get_Ki(avr))",
+        limit = "VB_max" => PSY.get_VB_max(avr),
+        Kc = "Kc" => PSY.get_Kc(avr),
+    )
+    Vm_out0 = Efd0 / V_B0
+    limits = PSY.get_Vm_lim(avr)
+    check_start_limits(dynamic_device, "inner regulator output Vm", Vm_out0, limits)
+    Vm0, inner_error0 = K_im > 0.0 ? (Vm_out0 / K_im, 0.0) : (0.0, Vm_out0 / K_pm)
+    Vr0 = PSY.get_Kg(avr) * Efd0 + inner_error0
+    check_start_limits(dynamic_device, "regulator output Vr", Vr0, PSY.get_Vr_lim(avr))
+    Vr10, error0 = K_ir > 0.0 ? (Vr0 / K_ir, 0.0) : (0.0, Vr0 / K_pr)
+    V_ref = Vt0 + error0
+    PSY.set_V_ref!(avr, V_ref)
+    set_V_ref(dynamic_device, V_ref)
+    avr_states = @view device_states[get_local_state_ix(dynamic_device, PSY.ESST4B)]
+    avr_states .= (Vt0, Vr10, Vr0, Vm0)
+    return
+end
+
+# Start of the amplifier output for the exciter field current `V_FE0`
+_amplifier_start(::DynamicWrapper, ::PSY.EXAC1, V_FE0) = V_FE0
+
+function _amplifier_start(dynamic_device::DynamicWrapper, avr::PSY.EXAC1A, V_FE0)
+    limits = PSY.get_Vr_lim(avr)
+    check_start_limits(dynamic_device, "regulator output Vr", V_FE0, limits)
+    return V_FE0
+end
+
+function _amplifier_start(dynamic_device::DynamicWrapper, avr::PSY.EXAC2, V_FE0)
+    Kb = PSY.get_Kb(avr)
+    _check_positive(PSY.get_name(dynamic_device), "Kb", Kb)
+    limits = PSY.get_Vr_lim(avr)
+    check_start_limits(dynamic_device, "regulator output Vr", V_FE0, limits)
+    # An active limiter takes the control from the voltage reference
+    V_L0 = PSY.get_Kl(avr) * (PSY.get_V_lr(avr) - V_FE0)
+    variable = "field current limiter input Va - Vh"
+    check_start_limits(dynamic_device, variable, V_FE0 / Kb, (-Inf, V_L0))
+    return V_FE0 / Kb + PSY.get_Kh(avr) * V_FE0
+end
+
+function initialize_avr!(
+    device_states,
+    static::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: Union{PSY.EXAC1, PSY.EXAC1A, PSY.EXAC2},
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    Vf0 = inner_vars[Vf_var]
+    Ifd0 = inner_vars[Xad_Ifd_var]
+    Vt0 = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    Ka = PSY.get_Ka(avr)
+    Tf = PSY.get_Tf(avr)
+    _check_positive(name, "Ka", Ka)
+    _check_positive(name, "Te", PSY.get_Te(avr))
+    _check_positive(name, "Tf", Tf)
+    _check_saturation_points(avr, name)
+
+    check_start_limits(dynamic_device, "field voltage Vf", Vf0, (0.0, Inf))
+    Ve0 = rectifier_source_voltage(Vf0, PSY.get_Kc(avr) * Ifd0)
+    V_FE0 = _exciter_field_current(avr, Ve0, Ifd0)
+    Va0 = _amplifier_start(dynamic_device, avr, V_FE0)
+    check_start_limits(dynamic_device, "amplifier output Va", Va0, _amplifier_limits(avr))
+    lag = ("Tb", PSY.get_Tb(avr))
+    Vr10 = _lead_lag_start(name, Va0 / Ka, ("Tc", PSY.get_Tc(avr)), lag)
+    Vr30 = -(PSY.get_Kf(avr) / Tf) * _rate_feedback_signal(avr, V_FE0, Vf0)
+    V_ref = Vt0 + Va0 / Ka
+    PSY.set_V_ref!(avr, V_ref)
+    set_V_ref(dynamic_device, V_ref)
+    avr_states = @view device_states[get_local_state_ix(dynamic_device, A)]
+    avr_states .= (Vt0, Vr10, Va0, Ve0, Vr30)
+    return
+end
+
+function initialize_avr!(
+    device_states,
+    static::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.EXPIC1, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    Efd0 = inner_vars[Vf_var]
+    Ifd0 = inner_vars[Xad_Ifd_var]
+    Vt0 = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    Ka = PSY.get_Ka(avr)
+    Kf = PSY.get_Kf(avr)
+    _, T_washout = _rate_feedback_time_constants(avr)
+    _check_positive(name, "Ka", Ka)
+    if Kf > 0.0 && T_washout == 0.0
+        error("AVR of $name has Kf = $Kf with Tf_1 and Tf_2 = 0")
+    end
+
+    E_00 = Efd0
+    if PSY.get_Te(avr) > 0.0
+        _check_saturation_points(avr, name)
+        E_00 = PSY.get_Ke(avr) * Efd0 + dc_exciter_saturation(avr, Efd0)
+    end
+    check_start_limits(dynamic_device, "exciter input E0", E_00, PSY.get_Efd_lim(avr))
+    V_E0 = _compound_source_voltage(avr, device_states, inner_vars, dynamic_device)
+    V_B0 = _expic1_source_voltage(avr, V_E0, Ifd0)
+    V_B0 > 0.0 || _error_no_rectifier_voltage(
+        "rectifier of the EXPIC1",
+        name,
+        V_E0,
+        Ifd0;
+        gains = "Kp = $(PSY.get_Kp(avr)) and Ki = $(PSY.get_Ki(avr))",
+        Kc = "Kc" => PSY.get_Kc(avr),
+    )
+    Vr0 = E_00 / V_B0
+    check_start_limits(dynamic_device, "regulator output Vr", Vr0, PSY.get_Vr_lim(avr))
+    check_start_limits(dynamic_device, "amplifier output Va", Vr0, PSY.get_Va_lim(avr))
+    lag = ("Ta_2 and Ta_4", _filter_time_constant(avr))
+    Vr20 = _lead_lag_start(name, Vr0, ("Ta_3", PSY.get_Ta_3(avr)), lag)
+    Vr40 = T_washout > 0.0 ? -(Kf / T_washout) * Vr0 : 0.0
+    # The integrator holds the output of the regulator, so the error is zero
+    PSY.set_V_ref!(avr, Vt0)
+    set_V_ref(dynamic_device, Vt0)
+    avr_states = @view device_states[get_local_state_ix(dynamic_device, PSY.EXPIC1)]
+    avr_states .= (Vt0, Vr0 / Ka, Vr20, Efd0, Vr0, Vr40)
+    return
+end
+
+function initialize_avr!(
+    device_states,
+    static::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.EX4VSA, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    Vf0 = inner_vars[Vf_var]
+    Ifd0 = inner_vars[Xad_Ifd_var]
+    Vt0 = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    G = PSY.get_G(avr)
+    _check_positive(name, "G", G)
+    check_start_limits(dynamic_device, "field voltage Vex", Vf0, PSY.get_E_lim(avr))
+    lag = ("Tb", PSY.get_Tb(avr))
+    Vll0 = _lead_lag_start(name, Vf0, ("Ta", PSY.get_Ta(avr)), lag)
+    oel0 = first(PSY.get_Oel_lim(avr))
+    overcurrent = Ifd0 - PSY.get_Iflim(avr)
+    if overcurrent >= 0.0
+        delay = -oel0 / (PSY.get_f(avr) + PSY.get_Spar(avr) * overcurrent)
+        @warn "The field current of $name is $Ifd0 at the start, and the limit of its EX4VSA is Iflim = $(PSY.get_Iflim(avr)). The start is not steady: the timer of the limiter runs from the start, and the limiter acts after $(round(delay; digits = 3)) s at this field current."
+    end
+    V_ref = Vt0 + Vf0 / G
+    PSY.set_V_ref!(avr, V_ref)
+    set_V_ref(dynamic_device, V_ref)
+    avr_states = @view device_states[get_local_state_ix(dynamic_device, PSY.EX4VSA)]
+    avr_states .= (Vll0, Vf0, oel0)
+    return
 end

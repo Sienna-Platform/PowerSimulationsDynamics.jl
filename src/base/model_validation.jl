@@ -26,6 +26,40 @@ end
 # Error for the data of an exciter that its model does not support
 _check_exciter_data(::PSY.ExcitationSystemDynamics, name) = nothing
 
+function _check_exciter_data(avr::PSY.EXPIC1, name)
+    if PSY.get_Ta_2(avr) > 0.0 && PSY.get_Ta_4(avr) > 0.0
+        error(
+            "Device $name: EXPIC1 has Ta_2 = $(PSY.get_Ta_2(avr)) and Ta_4 = $(PSY.get_Ta_4(avr)), but its data type has one state for the two lags. One of them must be zero.",
+        )
+    end
+    return
+end
+
+function _check_exciter_data(avr::PSY.EX4VSA, name)
+    # With `d = 0` the limiter can turn on and off without end, and with a positive `K2` it raises
+    # the excitation
+    for (field, value) in (("d", PSY.get_d(avr)), ("K2", PSY.get_K2(avr)))
+        value >= 0.0 &&
+            error("Device $name: EX4VSA has $field = $value, and it must be negative.")
+    end
+    f, Spar = PSY.get_f(avr), PSY.get_Spar(avr)
+    if min(f, Spar) < 0.0 || f == Spar == 0.0
+        error(
+            "Device $name: EX4VSA has f = $f and Spar = $Spar. The timer of its limiter runs up with the rate f + Spar (Ifd - Iflim), so none can be negative and one must be positive.",
+        )
+    end
+    oel_min, oel_max = PSY.get_Oel_lim(avr)
+    if !(oel_min < 0.0 < oel_max)
+        error(
+            "Device $name: EX4VSA has Oel_lim = ($oel_min, $oel_max). The timer of its limiter starts at the lower limit, and the limiter acts above zero, so the limits need Oel_min < 0 < Oel_max.",
+        )
+    end
+    if PSY.get_K1(avr) != 0.0
+        @warn "Device $name: EX4VSA has K1 = $(PSY.get_K1(avr)), and the model does not use it."
+    end
+    return
+end
+
 function _check_exciter_data(avr::PSY.ST8C, name)
     flag = PSY.get_SW1_Flag(avr)
     0 <= flag <= 2 || error(

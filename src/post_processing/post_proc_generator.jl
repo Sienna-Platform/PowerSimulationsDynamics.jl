@@ -771,6 +771,14 @@ function _field_voltage(
     return post_proc_state_series(res, (name, :Vf), dt, unique_timestamps)
 end
 
+_field_voltage(
+    ::PSY.EX4VSA,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+) = post_proc_state_series(res, (name, :Vex), dt, unique_timestamps)
+
 """
 Function to obtain the field voltage time series of a Dynamic Generator with avr AVRFixed.
 
@@ -827,11 +835,12 @@ function _field_voltage(
 end
 
 """
-Function to obtain the field voltage time series of a Dynamic Generator with avr EXAC1.
+Function to obtain the field voltage time series of a Dynamic Generator with avrs that have
+the exciter voltage before the rectifier as a state.
 
 """
 function _field_voltage(
-    avr::PSY.EXAC1,
+    avr::Union{PSY.ESAC6A, PSY.EXAC1, PSY.EXAC1A, PSY.EXAC2},
     name::String,
     res::SimulationResults,
     dt::Union{Nothing, Float64, Vector{Float64}},
@@ -840,6 +849,20 @@ function _field_voltage(
     ts, Ve = post_proc_state_series(res, (name, :Ve), dt, unique_timestamps)
     _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
     return ts, rectified_voltage.(Ve, PSY.get_Kc(avr) .* Ifd)
+end
+
+"""
+Function to obtain the field voltage time series of a Dynamic Generator with avr ESAC8B.
+
+"""
+function _field_voltage(
+    ::PSY.ESAC8B,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    return post_proc_state_series(res, (name, :Efd), dt, unique_timestamps)
 end
 
 # Terminal voltage and current of a generator, per unit of the machine, as `_terminal_current`
@@ -855,6 +878,25 @@ function _terminal_phasor_series(
     device = PSY.get_component(PSY.DynamicGenerator, sys, name)
     ratio = PSY.get_base_power(sys) / PSY.get_base_power(device)
     return complex.(V_R, V_I), ratio .* complex.(I_R, I_I)
+end
+
+"""
+Function to obtain the field voltage time series of a Dynamic Generator with avr ESST4B.
+
+"""
+function _field_voltage(
+    avr::PSY.ESST4B,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, Vr2 = post_proc_state_series(res, (name, :Vr2), dt, unique_timestamps)
+    _, Vm = post_proc_state_series(res, (name, :Vm), dt, unique_timestamps)
+    _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
+    V, I = _terminal_phasor_series(res, name, dt, unique_timestamps)
+    V_E = _compound_source_voltage.(Ref(avr), V, I)
+    return ts, _esst4b_field_voltage.(Ref(avr), V_E, Ifd, Vr2, Vm)
 end
 
 """

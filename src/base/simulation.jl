@@ -123,7 +123,7 @@ Builds the simulation object and conducts the indexing process.
 - `torque_ref` and `B_shunt` of an induction machine
 - the internal voltage and angle of a `Source`, and their bias in a `PeriodicVariableSource`
 - `hysteresis_binary_logic` of a `PSS2C`, which also changes during the simulation
-- the `I_lr` of an `ST6B` whose field current limiter acts at the start, in the `ext` of the exciter. The parameter `I_lr` keeps its data
+- the `Ke` of an `IEEET1`, `ESDC1A` or `ESDC2A` that has `Ke = 0`, and the `I_lr` of an `ST6B` whose field current limiter acts at the start, in the `ext` of the exciter. The parameters `Ke` and `I_lr` keep their data
 
 # Arguments:
 - `::SimulationModel` : Type of Simulation Model. [`ResidualModel`](@ref) or [`MassMatrixModel`](@ref).
@@ -797,7 +797,7 @@ function _execute!(sim::Simulation, solver; kwargs...)
         _get_synchronism_callback(sim, get(kwargs, :angle_limit, Inf), loss),
     )
 
-    _hold_start_sides!(get_simulation_inputs(sim))
+    _hold_start_sides!(get_simulation_inputs(sim), sim.x0_init)
     start = @timed SciMLBase.init(
         sim.problem,
         solver;
@@ -823,6 +823,7 @@ function _execute!(sim::Simulation, solver; kwargs...)
         time_log[:sec_in_gc] = start.gctime + run.gctime
         missed = _get_missed_times(sim.event_queue, integrator.t)
     finally
+        _release_sides!(get_simulation_inputs(sim))
         # The results before an error help to find its cause.
         sim.results = SimulationResults(
             get_simulation_inputs(sim),
@@ -964,7 +965,7 @@ end
 Function that returns the references `P_ref`, `Q_ref`, `V_ref` and `ω_ref` of all the dynamic devices, in per unit, by the name of the device.
 
 They are the values that the simulation has now: the setpoints of the start before a run, and those after each [`ControlReferenceChange`](@ref) after it. An [`InputSignal`](@ref) is not in them.
-A device also has `I_lr` if the initialization replaced this parameter of its exciter: see [`Simulation!`](@ref).
+A device also has `Ke` or `I_lr` if the initialization replaced this parameter of its exciter: see [`Simulation!`](@ref).
 
 # Arguments
 

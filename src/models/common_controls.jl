@@ -222,6 +222,37 @@ function _lead_lag_hold(y_end, y, dydt, y_min::Float64, y_max::Float64, T::Float
 end
 
 """
+Lead-Lag Block with non-windup limits
+                y_max
+               /¯¯¯¯¯¯
+     ┌───────────┐
+     │   1 + sT1 │
+u -> │ K ─────── │ -> y
+     │   1 + sT2 │
+     └───────────┘
+      ______/
+      y_min
+
+Internal State: x
+"""
+
+function lead_lag_mass_matrix_nonwindup(
+    u::Z,
+    x::Z,
+    K::Float64,
+    T1::Float64,
+    T2::Float64,
+    y_min::Float64,
+    y_max::Float64,
+) where {Z <: ACCEPTED_REAL_TYPES}
+    y, dxdt_scaled = lead_lag_mass_matrix(u, x, K, T1, T2)
+    # Without a lag there is no state to hold
+    hold =
+        T2 < eps() ? one(y) : _lead_lag_hold(K * u, y, dxdt_scaled, y_min, y_max, T2)
+    return _clamp(y, y_min, y_max), hold * dxdt_scaled
+end
+
+"""
 2nd Order Low Pass Filter
      ┌──────────────────┐
      │         K        │

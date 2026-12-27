@@ -1,19 +1,58 @@
-# Blocks that change their equations when a quantity passes a limit: the output of a PSS2C. A side
-# tells if a quantity is above its limit. During a run, only the events change the sides, so a trial
-# step of a solver cannot do it.
+# Blocks that change their equations when a quantity passes a limit: the timer of a delayed field
+# current limiter, and the output of a PSS2C. A side tells if a quantity is above its limit. During
+# a run, only the events change the sides, so a trial step of a solver cannot do it.
 
-_has_sides(::PSY.PowerSystemStabilizerDynamics) = false
+_has_sides(::PSY.DynamicComponent) = false
+_has_sides(::PSY.EX4VSA) = true
 # A negative PSSON disables the switch
 _has_sides(pss::PSY.PSS2C) = last(PSY.get_PSS_Hysteresis_param(pss)) >= 0.0
 
 _get_switched_components(::PSY.DynamicInjection) = ()
-_get_switched_components(generator::PSY.DynamicGenerator) =
-    filter(_has_sides, (PSY.get_power_system_stabilizer_dynamics(generator),))
+_get_switched_components(generator::PSY.DynamicGenerator) = filter(
+    _has_sides,
+    (
+        PSY.get_excitation_system_dynamics(generator),
+        PSY.get_power_system_stabilizer_dynamics(generator),
+    ),
+)
 
 _get_switched_blocks(inputs::SimulationInputs) = [
     (wrapper, component) for wrapper in get_dynamic_injectors(inputs) for
     component in _get_switched_components(get_device(wrapper))
 ]
+
+################################## Field current limiter ##################################
+
+# Field current above `Iflim + d`, field current above `Iflim`, and timer above zero. The first two
+# change the rate of the timer, and the limiter acts while the timer is above zero.
+const LimiterSides = NTuple{3, Bool}
+
+"""
+Distance of the three quantities to their limits, at the state vector `x` of the system.
+"""
+function _measure(wrapper::DynamicWrapper, avr::PSY.EX4VSA, inputs::SimulationInputs, x)
+    device = _evaluate_device(wrapper, inputs, x)
+    overcurrent = device.inner_vars[Xad_Ifd_var] - PSY.get_Iflim(avr)
+    return (overcurrent - PSY.get_d(avr), overcurrent, x[get_global_index(wrapper)[:oel]])
+end
+
+_find_sides(::PSY.EX4VSA, (above_band, overcurrent, timer), _) =
+    (above_band >= 0.0, overcurrent >= 0.0, timer > 0.0)
+_get_margins(::PSY.EX4VSA, measured, _) = measured
+
+# Only a run holds the sides. Without them, the states give the sides.
+_get_sides(wrapper::DynamicWrapper, ::PSY.EX4VSA) =
+    get(get_ext(wrapper), "limiter_sides", nothing)::Union{Nothing, LimiterSides}
+_hold_sides!(wrapper::DynamicWrapper, ::PSY.EX4VSA, sides) =
+    get_ext(wrapper)["limiter_sides"] = sides
+_release_sides!(wrapper::DynamicWrapper, avr::PSY.EX4VSA) =
+    _hold_sides!(wrapper, avr, nothing)
+
+_get_sides(wrapper::DynamicWrapper, avr::PSY.EX4VSA, measured) =
+    something(_get_sides(wrapper, avr), _find_sides(avr, measured, nothing))
+
+# While a build looks for the steady state, the timer waits and the limiter is off
+_get_idle_sides(::DynamicWrapper, ::PSY.EX4VSA) = (true, false, false)
 
 ################################### Output of a PSS2C ####################################
 
@@ -41,6 +80,7 @@ end
 _get_sides(::DynamicWrapper, pss::PSY.PSS2C) = (_is_output_on(pss),)
 _hold_sides!(::DynamicWrapper, pss::PSY.PSS2C, (is_on,)) =
     PSY.set_hysteresis_binary_logic!(pss, Int(is_on))
+_release_sides!(::DynamicWrapper, ::PSY.PSS2C) = nothing
 
 # Unless the user changed the side after the run
 function _return_to_start_side!(wrapper::DynamicWrapper, pss::PSY.PSS2C)
@@ -125,11 +165,17 @@ function _correct_sides!(integrator)
 end
 
 """
-Keep the sides at the start of a run. The start of the run corrects them with an event.
+Hold the sides of a run that starts at the state `x0`. A block that already has sides keeps them, and
+the start of the run corrects them with an event.
 """
-function _hold_start_sides!(inputs::SimulationInputs)
+function _hold_start_sides!(inputs::SimulationInputs, x0)
     for (wrapper, component) in _get_switched_blocks(inputs)
         sides = _get_sides(wrapper, component)
+        if isnothing(sides)
+            sides =
+                _find_sides(component, _measure(wrapper, component, inputs, x0), nothing)
+            _hold_sides!(wrapper, component, sides)
+        end
         get_ext(wrapper)[_get_changes_key(component)] = [(-Inf, sides)]
     end
     return
@@ -139,6 +185,9 @@ end
 _return_to_start_side!(wrapper, component) = nothing
 _return_to_start_sides!(inputs::SimulationInputs) =
     foreach(block -> _return_to_start_side!(block...), _get_switched_blocks(inputs))
+
+_release_sides!(inputs::SimulationInputs) =
+    foreach(block -> _release_sides!(block...), _get_switched_blocks(inputs))
 
 # Call `f` with the sides that `choose` gives, and then give back the present sides
 function _with_sides(choose, f, inputs::SimulationInputs)
