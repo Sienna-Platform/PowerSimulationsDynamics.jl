@@ -8,6 +8,9 @@ const INPUT_CASES = Dict(
     "psid_test_threebus_machine_vsm" => Dict(101 => 1.02, 102 => 1.0142, 103 => 1.0059),
 )
 
+# Voltages of the raw file; the droop inverter is unstable at higher ones
+const STABLE_DROOP = Dict(101 => 1.00001, 102 => 1.0)
+
 function build_input_case(name::String, voltages = INPUT_CASES[name])
     # The raw files of some cases have 50 Hz in their header.
     sys = PSB.build_system(
@@ -142,31 +145,6 @@ function residual_from(sim, x, start)
     residual = similar(x)
     model(residual, zero(x), x, nothing, 0.0)
     return residual
-end
-
-# Rates, inner variables and current of one device at the states `x` of the simulation
-function evaluate_device(sim, wrapper, x)
-    model = ResidualModel(sim.inputs, sim.x0_init, PSID.SimCache)
-    model(similar(x), zero(x), x, nothing, 0.0)
-    range = PSID.get_ix_range(wrapper)
-    bus = PSID.get_bus_ix(wrapper)
-    ode = zeros(length(range))
-    inner_vars = zeros(length(PSID.get_inner_vars_index(wrapper)))
-    I_R, I_I = zeros(1), zeros(1)
-    PSID.device!(
-        x[range],
-        ode,
-        x[bus],
-        x[bus + PSID.get_bus_count(sim.inputs)],
-        I_R,
-        I_I,
-        PSID.get_global_vars(model.cache, eltype(x)),
-        inner_vars,
-        wrapper,
-        nothing,
-        0.0,
-    )
-    return (; ode, inner_vars, current = [I_R; I_I])
 end
 
 # Central differences of the model, with a new cache for each evaluation
