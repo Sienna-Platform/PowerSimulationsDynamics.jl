@@ -292,7 +292,8 @@ function initialize_inner!(
         _limit_commands(control, VoltageLogic(), V0, P0 / V0, (I_min, I_max) -> Q0 / V0)
     check("active current", P0 / V0, commands.Ip_lim)
     check("reactive current", Q0 / V0, commands.Iq_lim)
-    check("reactive current without the injection", I_icv, commands.Iq_lim)
+    PSY.get_Q_Flag(control) &&
+        check("reactive current without the injection", I_icv, commands.Iq_lim)
 
     _set_start_states!(
         view(device_states, get_local_state_ix(dynamic_device, PSY.RECurrentControlD)),

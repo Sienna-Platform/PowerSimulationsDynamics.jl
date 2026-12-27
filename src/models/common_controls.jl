@@ -1746,5 +1746,5 @@ _terminal_phasors(inner_vars) = (
 function _converter_power(inner_vars)
     V, I = _terminal_phasors(inner_vars)
     S = V * conj(I)
-    return real(S), imag(S), sqrt(abs2(V))
+    return real(S), imag(S), _magnitude(V)
 end

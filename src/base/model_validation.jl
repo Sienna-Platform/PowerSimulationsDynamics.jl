@@ -170,6 +170,7 @@ _works_with(
 _works_with(::PSY.ActiveVirtualOscillator, ::PSY.ReactiveVirtualOscillator) = true
 _works_with(::PSY.ActivePowerPI, ::PSY.ReactivePowerPI) = true
 _works_with(::PSY.ActiveRenewableControllerAB, ::PSY.ReactiveRenewableControllerAB) = true
+_works_with(::PSY.ActiveOuterBESSController, ::PSY.ReactiveOuterBESSController) = true
 
 # References of the outer control that the inner control needs. A new control is valid by default.
 _gives_references(::PSY.ActivePowerControl, ::PSY.InnerControl) = true
@@ -395,12 +396,23 @@ end
 
 _command_limit(control::PSY.RECurrentControlD) = PSY.get_I_max(control)
 
-# The three parts of REEC_D work only together.
+# The parts of REEC_D work only together, and also those of the battery control.
 _works_with(::PSY.ActiveRenewableControllerAD, ::PSY.ReactiveRenewableControllerAD) = true
 
-_works_with(::PSY.ActiveRenewableControllerAD, ::PSY.ReactivePowerControl) = false
+_works_with(
+    ::Union{PSY.ActiveRenewableControllerAD, PSY.ActiveOuterBESSController},
+    ::PSY.ReactivePowerControl,
+) = false
 
-_works_with(::PSY.ActivePowerControl, ::PSY.ReactiveRenewableControllerAD) = false
+_works_with(
+    ::PSY.ActivePowerControl,
+    ::Union{PSY.ReactiveRenewableControllerAD, PSY.ReactiveOuterBESSController},
+) = false
+
+_works_with(
+    ::Union{PSY.ActiveRenewableControllerAD, PSY.ActiveOuterBESSController},
+    ::Union{PSY.ReactiveRenewableControllerAD, PSY.ReactiveOuterBESSController},
+) = false
 
 _gives_references(::PSY.ActiveRenewableControllerAD, ::PSY.RECurrentControlD) = true
 

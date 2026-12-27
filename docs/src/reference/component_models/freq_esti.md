@@ -75,11 +75,11 @@ or the last branch of such filter.
 These controls need the frequency of their bus, and their models have no PLL.
 The simulation adds a filter to each of them, with one more state `:θ_freq`:
 
-| Device                                             | Measures when                                          | Time constant ``T`` |
-|:-------------------------------------------------- |:------------------------------------------------------ |:------------------- |
-| `AggregateDistributedGenerationA`                  | `Freq_Flag = 1`                                        | `Trf`               |
-| An inverter with `ActiveRenewableControllerAB`     | `Freq_Flag = 1`, and `D_dn` or `D_up` is not zero      | `T_freq`            |
-| A machine with `IEEEST`, `PSS2A`, `PSS2B`, `PSS2C` | The input code is 2, for one or both of the two inputs | `T_freq`            |
+| Device                                             | Measures when                                                           | Time constant ``T`` |
+|:-------------------------------------------------- |:----------------------------------------------------------------------- |:------------------- |
+| `AggregateDistributedGenerationA`                  | `Freq_Flag = 1`                                                         | `Trf`               |
+| An inverter with `ActiveRenewableControllerAB`     | `Plant_Flag` and `Freq_Flag` are true, and `D_dn` or `D_up` is not zero | `T_freq`            |
+| A machine with `IEEEST`, `PSS2A`, `PSS2B`, `PSS2C` | The input code is 2, for one or both of the two inputs                  | `T_freq`            |
 
 The default of `T_freq` is 0.02 s.
 A `T_freq` of zero or less is an error when the device measures.

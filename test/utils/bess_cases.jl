@@ -78,21 +78,22 @@ bess_converter() = RenewableEnergyVoltageConverterTypeA(;
     Lvpl_sw = 0,
 )
 
-bess_inner(; I_max = 1.2, Q_Flag = false, Ke = 0.0) = RECurrentControlB(;
-    Q_Flag,
-    Ke,
-    PQ_Flag = true,
-    Vdip_lim = (min = -99.0, max = 99.0),
-    T_rv = 0.02,
-    dbd_pnts = (-0.01, 0.01),
-    K_qv = 0.0,
-    Iqinj_lim = (min = -1.1, max = 1.1),
-    V_ref0 = 0.0,
-    K_vp = 10.0,
-    K_vi = 60.0,
-    T_iq = BESS_T_CONVERTER,
-    I_max,
-)
+bess_inner(; I_max = 1.2, Q_Flag = false, Ke = 0.0, K_qv = 0.0, V_ref0 = 0.0) =
+    RECurrentControlB(;
+        Q_Flag,
+        Ke,
+        PQ_Flag = true,
+        Vdip_lim = (min = -99.0, max = 99.0),
+        T_rv = 0.02,
+        dbd_pnts = (-0.01, 0.01),
+        K_qv,
+        Iqinj_lim = (min = -1.1, max = 1.1),
+        V_ref0,
+        K_vp = 10.0,
+        K_vi = 60.0,
+        T_iq = BESS_T_CONVERTER,
+        I_max,
+    )
 
 bess_filter(; lg = BESS_FILTER.lg, rg = BESS_FILTER.rg) = LCLFilter(;
     lf = BESS_FILTER.lf,
@@ -109,13 +110,15 @@ bess_for(
     converter = bess_converter(),
     inner = bess_inner(; p.I_max),
     filter = bess_filter(),
+    active = bess_active(p),
+    reactive = bess_reactive(p),
 ) =
     PSY.DynamicInverter(;
         name = get_name(generator),
         frequency_ref = 60.0,
         converter,
-        active_power_control = bess_active(p),
-        reactive_power_control = bess_reactive(p),
+        active_power_control = active,
+        reactive_power_control = reactive,
         inner_control = inner,
         dc_source = FixedDCSource(; voltage = 1.0),
         reference_frame_rotation = bess_pll(p.pll),

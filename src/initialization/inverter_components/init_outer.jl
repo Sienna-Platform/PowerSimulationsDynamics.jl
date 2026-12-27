@@ -461,8 +461,13 @@ function initialize_outer!(
     outer_control = get_outer_control(dynamic_device)
     active = get_active_power_control(outer_control)
     reactive = get_reactive_power_control(outer_control)
+    # The current control adds its injection to the current of this reference.
+    inner_control = PSY.get_inner_control(dynamic_device)
+    _set_start_voltage!(dynamic_device, inner_control, V0)
+    V_ref0 = _start_voltage(dynamic_device, inner_control)
+    Q_ref0 = Q0 - V0 * _get_reactive_injection(inner_control, V_ref0, V0)
     check_start_limits(dynamic_device, "active power", P0, PSY.get_P_lim(active))
-    check_start_limits(dynamic_device, "reactive power", Q0, PSY.get_Q_lim(reactive))
+    check_start_limits(dynamic_device, "reactive power", Q_ref0, PSY.get_Q_lim(reactive))
     if PSY.get_FL_Q(reactive) == 1
         P_bus =
             inner_vars[Vr_inv_var] * inner_vars[Ir_filter_var] +
@@ -470,13 +475,13 @@ function initialize_outer!(
         min(abs(P_bus), abs(P0)) < MIN_POWER_FACTOR_POWER && error(
             "$(PSY.get_name(dynamic_device)) starts with an active power of $P_bus pu at the bus and $P0 pu behind the filter, below $MIN_POWER_FACTOR_POWER pu, so FL_Q = 1 has no power factor to hold. Use FL_Q = 0 or 2.",
         )
-        PSY.set_QP_ratio!(reactive, Q0 / P0)
+        PSY.set_QP_ratio!(reactive, Q_ref0 / P0)
     end
 
     PSY.set_P_ref!(active, P0)
     set_P_ref(dynamic_device, P0)
-    PSY.set_Q_ref!(reactive, Q0)
-    set_Q_ref(dynamic_device, Q0)
+    PSY.set_Q_ref!(reactive, Q_ref0)
+    set_Q_ref(dynamic_device, Q_ref0)
     PSY.set_V_ref!(reactive, V0)
     set_V_ref(dynamic_device, V0)
     PSY.set_Q_ref!(PSY.get_converter(dynamic_device), Q0)
@@ -487,7 +492,7 @@ function initialize_outer!(
     device_states[local_ix] .= get.(Ref(start), names, 0.0)
     inner_vars[P_ES_var] = P0
     inner_vars[Id_oc_var] = P0 / V0
-    inner_vars[Iq_oc_var] = Q0 / V0
+    inner_vars[Iq_oc_var] = Q_ref0 / V0
     return
 end
 

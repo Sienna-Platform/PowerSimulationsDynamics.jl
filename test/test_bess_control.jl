@@ -597,6 +597,32 @@ end
     ) ≈ start.Q / start.P
 end
 
+@testset "A battery starts with the reactive injection of its current control, FL_Q = $FL_Q" for FL_Q in
+                                                                                                 0:2
+    p = bess_parameters(; FL_Q)
+    plain = bess_simulation(bess_case(p; P = 0.4))
+    sys = bess_case(p; P = 0.4, inner = bess_inner(; K_qv = 2.0, V_ref0 = 1.05))
+    sim = bess_simulation(sys)
+    start(sim, state) = read_initial_conditions(sim)[BESS][state]
+    # The current control gives a part of the same current.
+    @test start(sim, :Iq) ≈ start(plain, :Iq) atol = 1e-6
+    @test start(plain, :I_icv) - start(sim, :I_icv) > 0.05
+    @test execute!(sim, Rodas5P(); BESS_TOLERANCES...) == PSID.SIMULATION_FINALIZED
+    _, Iq = get_state_series(read_results(sim), (BESS, :Iq))
+    @test maximum(abs, Iq .- first(Iq)) < 1e-6
+end
+
+@testset "The two parts of the battery control work only together" begin
+    other = outer_control_TypeAB()
+    for part in (
+        (; active = other.active_power_control),
+        (; reactive = other.reactive_power_control),
+    )
+        sys = bess_case(bess_parameters(); part...)
+        @test_throws "does not work with the reactive power control" bess_inputs(sys)
+    end
+end
+
 @testset "A battery charges down to -Ke I_max of its RECurrentControlB" begin
     I_max, Ke = 1.2, 0.5
     inner = bess_inner(; I_max, Ke)

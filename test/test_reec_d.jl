@@ -522,6 +522,17 @@ end
     )
         @test_throws text start(reec_case(reec_parameters(; options...); P))
     end
+    # The current before the injection has a limit only in the voltage control.
+    injection = (;
+        VDL_q = [(x = 1.0, y = 0.5)],
+        K_qv = 100.0,
+        V_ref0 = 1.2,
+        Iqinj_lim = (min = -0.8, max = 0.8),
+    )
+    @test !isempty(start(reec_case(reec_parameters(; injection...))))
+    @test_throws "reactive current without the injection" start(
+        reec_case(reec_parameters(; injection..., Q_Flag = true)),
+    )
 end
 
 @testset "REEC_D rejects a plant control without its data" begin
