@@ -156,6 +156,19 @@ end
     end
 end
 
+@testset "Test that a search gives the advice about the solver in its first run" begin
+    is_known = Bool[]
+    function fault(duration)
+        push!(is_known, PSID._is_solver_known())
+        return bolted_fault(duration)
+    end
+    sys = build_clearing_case()
+    clearing_time(fault, sys, last(CLEARING_SOLVERS), (0.05, 0.8); tolerance = 0.1)
+    @test length(is_known) > 3
+    @test is_known == (1:length(is_known) .> 1)
+    @test !PSID._is_solver_known()
+end
+
 @testset "Test the clearing time of two machines without a source" begin
     sys = build_clearing_case(; H_receiving = 5.0)
     _, exact, _ = equal_area(sys, 0.3, 1.0; H_receiving = 5.0)

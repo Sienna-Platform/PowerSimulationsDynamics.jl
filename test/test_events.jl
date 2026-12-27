@@ -8,6 +8,7 @@ import SparseArrays
 
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/event_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/jacobian_cases.jl"))
 
 # The two solvers share the models, but not the way to restart.
 function test_event_solvers(sys, events; tols = (1e-8,), limit = 1e-5, kwargs...)
@@ -283,7 +284,7 @@ end
     inputs = PSID.get_simulation_inputs(sim)
     x0 = PSID.get_initial_conditions(sim)
     algebraic = findall(!, PSID.get_DAE_vector(inputs))
-    J = PSID.get_jacobian(MassMatrixModel, inputs, x0, 0).Jv[algebraic, algebraic]
+    J = PSID.get_jacobian(MassMatrixModel, inputs, x0, false).Jv[algebraic, algebraic]
     @test LinearAlgebra.rank(J) < length(algebraic)
     trip = BranchTrip(0.5, Line, "BUS 1-BUS 2-i_1")
     fault = BusFault(0.5, 0.6, 102; r = 1e-3)
@@ -310,12 +311,15 @@ end
 
     # An event without a solution for these states stops the simulation.
     other = event_device(sys, "generator-103-1")
-    for (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))
+    for (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P())),
+        sparse_jacobian in (true, false)
+
         sim = event_simulation(
             model,
             sys,
             SingularTrip(0.5, other);
             console_level = Logging.Error + 1,
+            sparse_jacobian,
         )
         @test execute!(sim, solver; console_level = Logging.Error + 1) ==
               PSID.SIMULATION_FAILED
@@ -335,6 +339,24 @@ end
         tol = 1e-9,
     )
     @test test_speed_derivative(sim, 0.6) > 0.1
+end
+
+@testset "The step at an event is the same with a sparse Jacobian" begin
+    sys = build_controls_case(; pss = pss_input(; input_code = 1, A5 = 0.05))
+    fault = BusFault(0.5, 0.6, 102; r = 1e-3)
+    dense, sparse = map((false, true)) do sparse_jacobian
+        sim = run_event_case(
+            MassMatrixModel,
+            Rodas5P(),
+            sys,
+            [fault];
+            tol = 1e-9,
+            sparse_jacobian,
+        )
+        @test test_speed_derivative(sim, 0.6) > 0.1
+        return sim
+    end
+    @test solution_difference(dense, sparse) < 1e-6
 end
 
 @testset "The rank test of a sparse Jacobian" begin
@@ -372,19 +394,21 @@ end
     @test singular * step ≈ residual
 end
 
-# The two ways that a step at an event can take
+# Model, solver and options of the three ways that a step at an event can take
 const EVENT_SETUPS = (
-    (ResidualModel, IDA()),
-    (MassMatrixModel, Rodas5P()),
+    (ResidualModel, IDA(), (;)),
+    (MassMatrixModel, Rodas5P(), (;)),
+    (MassMatrixModel, Rodas5P(), (; sparse_jacobian = true)),
 )
 
 load_at_bus(sys, number) =
     only(get_components(l -> get_number(get_bus(l)) == number, PSY.StandardLoad, sys))
 
 # The current of these loads has no path, or needs a voltage without a limit.
-@testset "An island without a source stops the simulation, $model" for (
+@testset "An island without a source stops the simulation, $model, $options" for (
         model,
         solver,
+        options,
     ) in EVENT_SETUPS,
     (loads, buses_without_load) in (
         (transform_load_to_constant_current, [102]),
@@ -399,7 +423,7 @@ load_at_bus(sys, number) =
         GeneratorTrip(0.5, event_device(sys, "generator-103-1")),
     ]
     append!(events, LoadTrip.(0.5, load_at_bus.(Ref(sys), buses_without_load)))
-    sim = event_simulation(model, sys, events; tspan = (0.0, 0.6))
+    sim = event_simulation(model, sys, events; tspan = (0.0, 0.6), options...)
     @test execute!(sim, solver; console_level = Logging.Error + 1) == PSID.SIMULATION_FAILED
     @test occursin("no solution after the perturbation at time 0.5", event_log(sim))
 end
@@ -419,15 +443,16 @@ function island_events(sys, power)
 end
 
 # An entry that stays between the island and the source would give a voltage below the limit.
-@testset "An island of small loads without a source stops the simulation, $model" for (
+@testset "An island of small loads without a source stops the simulation, $model, $options" for (
         model,
         solver,
+        options,
     ) in EVENT_SETUPS,
     power in (3e-5, 1e-4, 3e-4)
 
     sys = build_event_threebus(; loads = transform_load_to_constant_power)
     events = island_events(sys, power)
-    sim = event_simulation(model, sys, events; tspan = (0.0, 0.6))
+    sim = event_simulation(model, sys, events; tspan = (0.0, 0.6), options...)
     @test execute!(sim, solver; console_level = Logging.Error + 1) == PSID.SIMULATION_FAILED
     @test occursin("no solution after the perturbation at time 0.5", event_log(sim))
 end
@@ -466,9 +491,10 @@ function build_event_ring()
 end
 
 # The rows of this Ybus do not sum to zero in single precision, so Newton finds voltages.
-@testset "An island in a ring without a source stops the simulation, $model" for (
+@testset "An island in a ring without a source stops the simulation, $model, $options" for (
     model,
     solver,
+    options,
 ) in EVENT_SETUPS
     sys = build_event_ring()
     sim = event_simulation(
@@ -476,15 +502,17 @@ end
         sys,
         island_events(sys, 0.01);
         tspan = (0.0, 0.6),
+        options...,
     )
     @test execute!(sim, solver; console_level = Logging.Error + 1) == PSID.SIMULATION_FAILED
     @test occursin("no solution after the perturbation at time 0.5", event_log(sim))
 end
 
 # From the voltages of a bolted fault, Newton finds the low voltage solution of the load.
-@testset "A constant power load connects when the last fault clears, $model" for (
+@testset "A constant power load connects when the last fault clears, $model, $options" for (
     model,
     solver,
+    options,
 ) in EVENT_SETUPS
     sys = build_event_threebus()
     load = load_at_bus(sys, 103)
@@ -495,7 +523,7 @@ end
     ]
     function run(faults, time)
         events = [trips; LoadChange(time, load, :P_ref_power, 0.5); faults]
-        sim = run_event_case(model, solver, sys, events; tspan = (0.0, 0.8))
+        sim = run_event_case(model, solver, sys, events; tspan = (0.0, 0.8), options...)
         _, V = get_voltage_magnitude_series(read_results(sim), 103; dt = [0.62, 0.8])
         return V
     end
@@ -528,9 +556,10 @@ end
     @test results.solution.retcode == SciMLBase.ReturnCode.Success
 end
 
-@testset "The step near the load limit" begin
+@testset "The step near the load limit, $sparse_jacobian" for sparse_jacobian in
+                                                              (false, true)
     sys = build_event_threebus(; loads = transform_load_to_constant_current)
-    sim = event_simulation(MassMatrixModel, sys, PSID.Perturbation[])
+    sim = event_simulation(MassMatrixModel, sys, PSID.Perturbation[]; sparse_jacobian)
     # Largest error of the algebraic equations after the step, or `Inf` without a solution
     function step_error(current)
         run = deepcopy(sim)
@@ -702,16 +731,73 @@ const JUMP_CASES = (
 
     # A numerator without a lag needs the derivative of the jump.
     sys = build(; improper...)
-    sim = event_simulation(
-        MassMatrixModel,
-        sys,
-        event(sys);
-        console_level = Logging.Error + 1,
-    )
-    @test execute!(sim, solver; console_level = Logging.Error + 1) == PSID.SIMULATION_FAILED
-    @test occursin("follow a jump at once: $state of $EVENT_GENERATOR.", event_log(sim))
-    @test occursin("above zero to $parameter of $EVENT_GENERATOR.", event_log(sim))
-    @test !occursin("The network has no solution", event_log(sim))
+    for sparse_jacobian in (false, true)
+        sim = event_simulation(
+            MassMatrixModel,
+            sys,
+            event(sys);
+            sparse_jacobian,
+            console_level = Logging.Error + 1,
+        )
+        @test execute!(sim, solver; console_level = Logging.Error + 1) ==
+              PSID.SIMULATION_FAILED
+        @test occursin("follow a jump at once: $state of $EVENT_GENERATOR.", event_log(sim))
+        @test occursin("above zero to $parameter of $EVENT_GENERATOR.", event_log(sim))
+        @test !occursin("The network has no solution", event_log(sim))
+    end
+end
+
+lagless_exciter() = PSY.ESAC1A(;
+    Tr = 0.0,
+    Tb = 0.0,
+    Tc = 0.0,
+    Ka = 40.0,
+    Ta = 0.0,
+    Va_lim = (-14.5, 14.5),
+    Te = 0.8,
+    Kf = 0.03,
+    Tf = 1.0,
+    Kc = 0.2,
+    Kd = 0.38,
+    Ke = 1.0,
+    E_sat = (3.0, 4.0),
+    Se = (0.03, 0.1),
+    Vr_lim = (-5.43, 6.03),
+)
+
+@testset "The Jacobian of blocks without time constants, $name, $model" for (
+        name,
+        build,
+        states,
+    ) in (
+        ("IEEEST", event_stabilizer, (:x_p1, :x_p2, :x_p3, :x_p4)),
+        (
+            "IEEEST with A5",
+            () -> event_stabilizer(; A5 = 0.05),
+            (:x_p1, :x_p2, :x_p3),
+        ),
+        (
+            "DEGOV",
+            () -> jump_governor(; Td = 0.0),
+            (:x_ecb1, :x_ecb2, :x_a1, :x_a2),
+        ),
+        (
+            "ESAC1A",
+            () -> replace_controls!(build_event_threebus(); avr = lagless_exciter()),
+            (:Vm, :Vr1, :Vr2),
+        ),
+    ),
+    model in (ResidualModel, MassMatrixModel)
+
+    sys = build()
+    # Only the mass matrix model takes a governor with a delay.
+    model == ResidualModel && !isempty(PSID.get_system_delays(sys)) && continue
+    sim = event_simulation(model, sys, PSID.Perturbation[])
+    @test sim.status == PSID.BUILT
+    index = PSID.make_global_state_map(sim.inputs)[EVENT_GENERATOR]
+    differential = PSID.get_DAE_vector(sim.inputs)
+    @test !any(state -> differential[index[state]], states)
+    test_jacobians(sim)
 end
 
 @testset "Test the error for a jump of the current of a filter without capacitance" begin
@@ -740,11 +826,12 @@ end
 
 @testset "Test a perturbation without a solution stops the simulation" begin
     sys = build_event_threebus(; loads = transform_load_to_constant_power)
-    for (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))
+    for (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P())),
+        sparse_jacobian in (true, false)
 
         # The loads need more power than a bus at zero voltage can give.
         fault = BusFault(0.5, 0.6, 102; r = 1e-4)
-        sim = event_simulation(model, sys, fault)
+        sim = event_simulation(model, sys, fault; sparse_jacobian)
         @test execute!(sim, solver; console_level = Logging.Error + 1) ==
               PSID.SIMULATION_FAILED
         @test occursin("no solution after the perturbation at time 0.5", event_log(sim))
@@ -756,7 +843,7 @@ end
         @test voltage[end] ≈ voltage[1] rtol = 1e-6
         @test occursin("Simulation Results", sprint(show, MIME"text/plain"(), results))
         fault = BusFault(0.5, 0.6, 102; r = 0.5)
-        run_event_case(model, solver, sys, [fault])
+        run_event_case(model, solver, sys, [fault]; sparse_jacobian)
     end
 end
 

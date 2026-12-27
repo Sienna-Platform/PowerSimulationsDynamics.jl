@@ -25,8 +25,8 @@ const SAVED_CASES = (
 )
 
 const SAVED_SOLVERS = (
-    ("IDA", ResidualModel, IDA()),
-    ("Rodas5P", MassMatrixModel, Rodas5P()),
+    ("IDA with KLU", ResidualModel, IDA(; linear_solver = :KLU), true),
+    ("Rodas5P", MassMatrixModel, Rodas5P(), false),
 )
 
 # `Simulation!` writes the set points in the system, and the second run needs them.
@@ -51,7 +51,7 @@ run_saved!(sim, solver) =
         second_events,
         options,
     ) in SAVED_CASES,
-    (solver_name, model, solver) in SAVED_SOLVERS
+    (solver_name, model, solver, sparse_jacobian) in SAVED_SOLVERS
 
     sys = build()
     full = saved_simulation(
@@ -59,6 +59,7 @@ run_saved!(sim, solver) =
         sys,
         first_events,
         (0.0, 0.12);
+        sparse_jacobian,
         options...,
     )
     @test run_saved!(full, solver) == PSID.SIMULATION_FINALIZED
@@ -71,6 +72,7 @@ run_saved!(sim, solver) =
         (SAVE_TIME, 0.12);
         initialize_simulation = false,
         initial_conditions = x0,
+        sparse_jacobian,
         options...,
     )
     @test restarted.status == PSID.BUILT
@@ -83,10 +85,17 @@ run_saved!(sim, solver) =
 end
 
 # A fault at the time of the start comes from a condition that is true there.
-@testset "Start in a fault, $solver_name" for (solver_name, model, solver) in SAVED_SOLVERS
+@testset "Start in a fault, $solver_name" for (
+    solver_name,
+    model,
+    solver,
+    sparse_jacobian,
+) in SAVED_SOLVERS
     sys = build_equation_case()
+    options = (; sparse_jacobian)
     fault(start, duration) = BusFault(start, start + duration, 103; r = 0.05)
-    full = saved_simulation(model, sys, [fault(0.02, 0.1)], (0.0, 0.3))
+    full =
+        saved_simulation(model, sys, [fault(0.02, 0.1)], (0.0, 0.3); options...)
     @test run_saved!(full, solver) == PSID.SIMULATION_FINALIZED
     restarted = saved_simulation(
         model,
@@ -95,6 +104,7 @@ end
         (SAVE_TIME, 0.3);
         initialize_simulation = false,
         initial_conditions = event_solution(full)(SAVE_TIME),
+        options...,
     )
     @test restarted.status == PSID.BUILT
     @test run_saved!(restarted, solver) == PSID.SIMULATION_FINALIZED
@@ -196,12 +206,15 @@ end
         first_events,
         second_events,
         options,
-    ) in SAVED_CASES[2:3],
-    (solver_name, model, solver) in SAVED_SOLVERS
+    ) in SAVED_CASES[[
+        2,
+        3,
+    ]],
+    (solver_name, model, solver, sparse_jacobian) in SAVED_SOLVERS
 
     sys = build()
     start(events, tspan; kwargs...) =
-        saved_simulation(model, sys, events, tspan; options..., kwargs...)
+        saved_simulation(model, sys, events, tspan; sparse_jacobian, options..., kwargs...)
     full = start(first_events, (0.0, 0.12))
     @test run_saved!(full, solver) == PSID.SIMULATION_FINALIZED
     x0 = event_solution(full)(SAVE_TIME)
@@ -215,6 +228,7 @@ end
         initialize_simulation = false,
         initial_conditions = x0,
         console_level = Logging.Error + 1,
+        sparse_jacobian,
         options...,
     )
     sim = restart(sys)
@@ -264,30 +278,26 @@ saved_governor() = SteamTurbineGov1(;
         build,
         change!,
         fits,
-        options,
     ) in (
-        ("no change", build_event_threebus, identity, true, (;)),
+        ("no change", build_event_threebus, identity, true),
         (
             "fewer states",
             build_event_threebus,
             sys -> replace_controls!(sys; avr = AVRFixed(1.0)),
             false,
-            (;),
         ),
-        ("the same components again", build_event_threebus, replace_unit!, true, (;)),
+        ("the same components again", build_event_threebus, replace_unit!, true),
         (
             "same names of the states",
             build_event_threebus,
             sys -> replace_controls!(sys; avr = avr_type2()),
             false,
-            (;),
         ),
         (
             "other names of the states",
             build_event_threebus,
             sys -> replace_controls!(sys; avr = saved_sexs(), governor = saved_governor()),
             false,
-            (;),
         ),
     ),
     (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))
@@ -298,7 +308,6 @@ saved_governor() = SteamTurbineGov1(;
         sys,
         PSID.Perturbation[],
         (0.0, 0.1);
-        options...,
         kwargs...,
     )
     x0 = start().x0_init
@@ -330,10 +339,8 @@ end
     (ResidualModel, IDA()),
     (MassMatrixModel, Rodas5P()),
 )
-    sys = replace_controls!(
-        build_event_threebus();
-        pss = PSS2C(; DUAL_INPUT_PSS..., PSS2B_DATA..., PSS2C_DATA...),
-    )
+    pss = PSS2C(; DUAL_INPUT_PSS..., PSS2B_DATA..., PSS2C_DATA...)
+    sys = replace_controls!(build_event_threebus(); pss)
     sim = saved_simulation(model, sys, PSID.Perturbation[], (0.0, 0.1))
     @test run_saved!(sim, solver) == PSID.SIMULATION_FINALIZED
     @test !isempty(sim.callbacks)
@@ -414,4 +421,82 @@ end
     log = event_log(sim)
     @test occursin("The given states do not fit $changed ", log)
     @test occursin("Make a new `Simulation` with the states of the new system.", log)
+end
+
+# The other unit then holds the angle of the power flow.
+function set_reference_unit!(sys, is_in_service)
+    unit, other =
+        [get_component(ThermalStandard, sys, "generator-$k-1") for k in (101, 102)]
+    PSY.set_available!(unit, is_in_service)
+    if is_in_service
+        PSY.set_bustype!(get_bus(unit), ACBusTypes.REF)
+        PSY.set_bustype!(get_bus(other), ACBusTypes.PV)
+    else
+        PSY.set_bustype!(get_bus(unit), ACBusTypes.PQ)
+        PSY.set_bustype!(get_bus(other), ACBusTypes.REF)
+    end
+    return
+end
+
+# `changed` is the part that the given states do not fit.
+@testset "A second run with another unit or frame, $name, $(nameof(model))" for (
+        name,
+        (first_frame, second_frame),
+        (is_in_first, is_in_second),
+        changed,
+    ) in (
+        (
+            "reference unit goes out",
+            (ReferenceBus(), ReferenceBus()),
+            (true, false),
+            "generator-101-1",
+        ),
+        (
+            "reference unit comes in",
+            (ReferenceBus(), ReferenceBus()),
+            (false, true),
+            "generator-101-1",
+        ),
+        # These two frames have the same states.
+        (
+            "reference bus to constant frequency",
+            (ReferenceBus(), ConstantFrequency()),
+            (true, true),
+            "",
+        ),
+    ),
+    (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))
+
+    sys = build_equation_case()
+    set_reference_unit!(sys, is_in_first)
+    load = only(get_components(StandardLoad, sys))
+    start(frequency_reference; kwargs...) = saved_simulation(
+        model,
+        sys,
+        [LoadChange(0.02, load, :P_ref_impedance, 1.3)],
+        (0.0, 0.1);
+        frequency_reference,
+        kwargs...,
+    )
+    given =
+        (; initialize_simulation = false, initial_conditions = start(first_frame).x0_init)
+    sims = (start(first_frame), start(first_frame; given...))
+    for sim in sims
+        @test run_saved!(sim, solver) == PSID.SIMULATION_FINALIZED
+        sim.frequency_reference = second_frame
+    end
+    set_reference_unit!(sys, is_in_second)
+    for (sim, kwargs) in zip(sims, ((;), given))
+        if isempty(changed) || isempty(kwargs)
+            new = start(second_frame; kwargs...)
+            for run in (sim, new)
+                @test run_saved!(run, solver) == PSID.SIMULATION_FINALIZED
+            end
+            @test event_solution(sim).t == event_solution(new).t
+            @test event_solution(sim).u == event_solution(new).u
+        else
+            @test run_saved!(sim, solver) == PSID.SIMULATION_FAILED
+            @test occursin("The given states do not fit $changed ", event_log(sim))
+        end
+    end
 end

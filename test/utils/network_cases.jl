@@ -11,19 +11,6 @@ case_generator(machine) =
         power_system_stabilizer_dynamics = pss_none(),
     )
 
-# Generic renewable plant, with the voltage converter behind an LCL filter or the current one
-case_renewable(converter, filter) =
-    generator -> DynamicInverter(;
-        name = get_name(generator),
-        frequency_ref = 60.0,
-        converter = converter,
-        outer_control_TypeAB()...,
-        inner_control = inner_ctrl_typeB(),
-        dc_source = dc_source_lv(),
-        reference_frame_rotation = no_pll(),
-        filter = filter,
-    )
-
 converter_regca_voltage() = PSY.RenewableEnergyVoltageConverterTypeA(
     0.02,
     10.0,
@@ -45,7 +32,7 @@ Three buses in a ring of lines with charging: a Marconato machine at 101, `unit`
 resistive load at 103.
 """
 function build_three_bus_case(unit = case_generator(machine_marconato()))
-    sys = load_case(joinpath(TEST_FILES_DIR, "data_tests", "ThreeBusMultiLoad.raw"))
+    sys, _ = load_case(joinpath(TEST_FILES_DIR, "data_tests", "ThreeBusMultiLoad.raw"))
     units = Dict(101 => case_generator(machine_marconato()), 102 => unit)
     for generator in collect(get_components(Generator, sys))
         dynamic_unit = units[get_number(get_bus(generator))](generator)
@@ -161,5 +148,85 @@ function build_radial_case(; line, load, R_th = 1e-7)
             input_basis = u"CU",
         ),
     )
+    return sys
+end
+
+const UNIT_LINE = (r = 0.01, x = 0.1)
+const UNIT_SHUNT = (b = 0.05,)
+const UNIT_NAME = "generator-102-1"
+# Not the base of the system, so the tests also check the conversion
+const UNIT_BASE_POWER = 200.0
+
+"""
+The radial case with the model `unit` in a generator at bus 2, next to the load. The power is in
+per unit on the system base.
+"""
+function build_unit_case(unit; active_power = 0.5, reactive_power = 0.1)
+    sys = build_radial_case(; line = UNIT_LINE, load = UNIT_SHUNT)
+    generator = ThermalStandard(;
+        name = UNIT_NAME,
+        available = true,
+        status = PSY.OperationalStates.ONLINE,
+        bus = PSY.get_bus(sys, 2),
+        active_power_setpoint = active_power * 100.0 / UNIT_BASE_POWER,
+        reactive_power_setpoint = reactive_power * 100.0 / UNIT_BASE_POWER,
+        rating = 2.0,
+        active_power_limits = (min = 0.0, max = 2.0),
+        reactive_power_limits = (min = -2.0, max = 2.0),
+        ramp_limits = nothing,
+        operation_cost = PSY.ThermalGenerationCost(nothing),
+        base_power = UNIT_BASE_POWER,
+        input_basis = u"CU",
+    )
+    add_component!(sys, generator)
+    add_component!(sys, unit(generator), generator)
+    return sys
+end
+
+fixed_generator(machine) =
+    generator -> DynamicGenerator(;
+        name = get_name(generator),
+        frequency_ref = 60.0,
+        synchronous_machine_dynamics = machine,
+        shaft = shaft_damping(),
+        excitation_system_dynamics = avr_fixed(),
+        turbine_governor_dynamics = tg_none(),
+        power_system_stabilizer_dynamics = pss_none(),
+    )
+
+"""
+Constant impedance load at a bus, in per unit.
+"""
+function add_case_load!(
+    sys,
+    bus_number;
+    name = "bus-load",
+    active_power = 0.1,
+    current_active_power = 0.0,
+)
+    load = StandardLoad(;
+        name = name,
+        available = true,
+        bus = PSY.get_bus(sys, bus_number),
+        base_power = 100.0,
+        impedance_active_power = active_power,
+        current_active_power = current_active_power,
+        input_basis = u"CU",
+    )
+    add_component!(sys, load)
+    return load
+end
+
+"""
+Give the lines an admittance of 2 - 8im per unit. Single precision holds it and its sums exactly,
+so the power flow and the dynamic branches have the same network.
+"""
+function set_exact_lines!(sys)
+    r, x = reim(1 / complex(2.0, -8.0))
+    for line in get_components(Line, sys)
+        PSY.set_r!(line, r * u"SU")
+        PSY.set_x!(line, x * u"SU")
+        PSY.set_b!(line, (from = 0.03125 * u"SU", to = 0.03125 * u"SU"))
+    end
     return sys
 end

@@ -35,7 +35,7 @@ function build_equation_case(
     unit = equation_generator(machine_marconato());
     reference = equation_generator(machine_marconato()),
 )
-    sys = load_case(joinpath(TEST_FILES_DIR, "data_tests", "ThreeBusMultiLoad.raw"))
+    sys, _ = load_case(joinpath(TEST_FILES_DIR, "data_tests", "ThreeBusMultiLoad.raw"))
     units = Dict(101 => reference, 102 => unit)
     for generator in collect(get_components(Generator, sys))
         add_component!(sys, units[get_number(get_bus(generator))](generator), generator)
@@ -46,10 +46,11 @@ function build_equation_case(
     return sys
 end
 
-# Largest difference between the first run and the others in quantities that do not depend on the frame
+# Largest difference between the first run and the others in quantities that do not depend on the frame.
+# It is zero for one run, which a control that measures the speed of the frame has.
 function frame_difference(runs, series)
     values = map(run -> series(run)[2], runs)
-    return maximum(value -> maximum(abs, value - values[1]), values[2:end])
+    return maximum(value -> maximum(abs, value - values[1]), values[2:end]; init = 0.0)
 end
 
 # One more unit at `bus`, with the dynamic model `unit(generator)`
@@ -100,13 +101,15 @@ function run_load_step(sys, frequency_reference; load_step = 1.5)
         frequency_reference = frequency_reference,
     )
     @test sim.status == PSID.BUILT
-    @test execute!(
-        sim,
-        Rodas5P();
-        abstol = 1e-10,
-        reltol = 1e-10,
-        saveat = 0.01,
-    ) ==
+    @test execute!(sim, Rodas5P(); abstol = 1e-10, reltol = 1e-10, saveat = 0.01) ==
           PSID.SIMULATION_FINALIZED
     return sim
+end
+
+function outer_control_droop_TypeAB(droop = 20.0)
+    outer = outer_control_TypeAB_FreqFlag()
+    PSY.set_D_dn!(outer.active_power_control, droop)
+    PSY.set_D_up!(outer.active_power_control, droop)
+    PSY.set_fdbd_pnts!(outer.active_power_control, (0.0, 0.0))
+    return outer
 end

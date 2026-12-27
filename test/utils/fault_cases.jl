@@ -35,3 +35,9 @@ fault_log(sim) =
     read(joinpath(sim.simulation_folder, PSID.SIMULATION_LOG_FILENAME), String)
 
 build_radial() = build_radial_case(; line = FAULT_LINE, load = FAULT_SHUNT)
+
+function voltage_at(sim, bus, t)
+    ix = PSID.get_lookup(sim.inputs)[bus]
+    u = read_results(sim).solution(t)
+    return complex(u[ix], u[ix + PSID.get_bus_count(sim.inputs)])
+end
