@@ -33,7 +33,7 @@ function test_degov1_implicit(dyr_file, csv_file, init_cond, eigs_value)
     path = (joinpath(pwd(), "test-psse-degov1"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file_dir, dyr_file)
+        sys, _ = load_case(raw_file_dir, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -110,7 +110,7 @@ function test_degov1_mass_matrix(dyr_file, csv_file, init_cond, eigs_value)
     path = (joinpath(pwd(), "test-psse-degov1"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file_dir, dyr_file)
+        sys, _ = load_case(raw_file_dir, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -209,20 +209,14 @@ end
 
 @testset "Test 63 DEGOV1 with delay: $name" for (name, dyr_file) in zip(names, dyr_files)
     function run_speed(model, solver, Td)
-        sys = load_case(raw_file_dir, dyr_file)
+        sys, _ = load_case(raw_file_dir, dyr_file)
         foreach(transform_load_to_constant_impedance, get_components(StandardLoad, sys))
         unit = get_component(DynamicGenerator, sys, "generator-102-1")
         PSY.set_Td!(get_turbine_governor_dynamics(unit), Td)
         trip = BranchTrip(0.5, Line, "BUS 1-BUS 2-i_1")
         sim = Simulation(model, sys, mktempdir(), (0.0, 4.0), trip)
         @test sim.status == PSID.BUILT
-        @test execute!(
-            sim,
-            solver;
-            abstol = 1e-8,
-            reltol = 1e-8,
-            saveat = 0.01,
-        ) ==
+        @test execute!(sim, solver; abstol = 1e-8, reltol = 1e-8, saveat = 0.01) ==
               PSID.SIMULATION_FINALIZED
         return last(get_frequency_series(read_results(sim), "generator-102-1"))
     end

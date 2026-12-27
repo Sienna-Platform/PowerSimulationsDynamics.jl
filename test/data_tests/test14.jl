@@ -7,7 +7,7 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 
 ############### Data Network ########################
 threebus_file_dir = joinpath(dirname(@__FILE__), "ThreeBusMulti.raw")
-threebus_sys = load_case(threebus_file_dir)
+threebus_sys, _ = load_case(threebus_file_dir)
 
 function inv_case78(static_device)
     return DynamicInverter(;

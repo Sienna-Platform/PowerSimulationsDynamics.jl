@@ -46,8 +46,7 @@ perturbation = ControlReferenceChange(0.1, case_gen, :P_ref, 0.6)
         @test small_sig.stable
 
         # Test Eigenvalues — per-eigenvalue tolerance to accommodate Float32 Ybus precision
-        # (absolute floor 1e-3; relative 1% above that). The reference test46_eigvals must
-        # be regenerated under the current Float32 Ybus regime.
+        # (absolute floor 1e-3; relative 1% above that).
         @test all(
             abs(e1 - e2) ≤ max(1e-2 * abs(e2), 1e-3) for
             (e1, e2) in zip(eigs, test46_eigvals)
@@ -98,8 +97,7 @@ end
         @test small_sig.stable
 
         # Test Eigenvalues — per-eigenvalue tolerance to accommodate Float32 Ybus precision
-        # (absolute floor 1e-3; relative 1% above that). The reference test46_eigvals must
-        # be regenerated under the current Float32 Ybus regime.
+        # (absolute floor 1e-3; relative 1% above that).
         @test all(
             abs(e1 - e2) ≤ max(1e-2 * abs(e2), 1e-3) for
             (e1, e2) in zip(eigs, test46_eigvals)

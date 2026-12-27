@@ -46,6 +46,7 @@ function test_sundials(solver)
             path,
             tspan, #time span
             Ybus_change; #Type of Fault
+            power_flow = artifact,
             dynamic_branches = dynamic_branches,
         )
 

@@ -1,5 +1,5 @@
 # WSCC 9 bus case with 30% more active load and the same dynamic model on every unit.
-ninebus_sys = load_case(joinpath(TEST_FILES_DIR, "data_tests/WSCC 9 bus.raw"))
+ninebus_sys, _ = load_case(joinpath(TEST_FILES_DIR, "data_tests/WSCC 9 bus.raw"))
 
 for l in get_components(PSY.StandardLoad, ninebus_sys)
     set_constant_active_power!(l, 1.3 * get_constant_active_power(l, u"SU") * u"SU")

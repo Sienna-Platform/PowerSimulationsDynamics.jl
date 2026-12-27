@@ -52,7 +52,7 @@ const TORQUE_CONTROLS = Dict(
     x = sim.x0_init .+ 1e-3
     @test residual_from(sim, x, NaN) == residual_from(sim, x, 0.0)
     @test maximum(abs, residual_from(sim, sim.x0_init, 0.0)) < 1e-8
-    jacobian = PSID.get_jacobian(ResidualModel, sim.inputs, x, 0)
+    jacobian = PSID.get_jacobian(ResidualModel, sim.inputs, x, false)
     jacobian(jacobian.Jv, x, sim.inputs, 0.0)
     @test maximum(abs, jacobian.Jv .- difference_jacobian(sim, x)) < 1e-4
 end

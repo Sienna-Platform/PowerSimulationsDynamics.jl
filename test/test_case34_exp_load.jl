@@ -13,10 +13,10 @@ raw_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/LOAD/ThreeBusMulti.raw")
 dyr_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/LOAD/ThreeBus_GENROU.dyr")
 
 # Create Constant Power load system
-sys_power = load_case(raw_file, dyr_file)
+sys_power, _ = load_case(raw_file, dyr_file)
 
 # Create Exponential load system
-sys_exp = load_case(raw_file, dyr_file)
+sys_exp, _ = load_case(raw_file, dyr_file)
 tspan = (0.0, 20.0)
 # Replace Constant Power loads for Exponential loads
 for l in collect(get_components(PSY.StandardLoad, sys_exp))

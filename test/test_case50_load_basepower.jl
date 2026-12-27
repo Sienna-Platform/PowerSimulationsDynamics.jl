@@ -43,7 +43,7 @@ function dyn_gen_classic(generator)
 end
 
 OMIB_dir = joinpath(TEST_FILES_DIR, "data_tests", "OMIB.raw")
-omib_sys = load_case(OMIB_dir)
+omib_sys, artifact = load_case(OMIB_dir)
 add_source_to_ref(omib_sys)
 b = get_component(Bus, omib_sys, "BUS 2")
 l = standard_load(b)
@@ -53,13 +53,15 @@ case_gen = dyn_gen_classic(gen)
 add_component!(omib_sys, case_gen, gen)
 
 pert = LoadChange(0.1, l, :P_ref_impedance, 0.3)
-sim = Simulation!(MassMatrixModel, omib_sys, pwd(), (0.0, 1.0), pert)
+sim = Simulation!(MassMatrixModel, omib_sys, pwd(), (0.0, 1.0), pert; power_flow = artifact
+)
 execute!(sim, Rodas5())
 results = read_results(sim)
 _, P_refchange_original = get_activepower_branch_flow(results, "BUS 1-BUS 2-i_1", :to)
 
 pert = LoadTrip(0.1, l)
-sim = Simulation!(MassMatrixModel, omib_sys, pwd(), (0.0, 1.0), pert)
+sim = Simulation!(MassMatrixModel, omib_sys, pwd(), (0.0, 1.0), pert; power_flow = artifact
+)
 execute!(sim, Rodas5())
 results = read_results(sim)
 _, P_trip_original = get_activepower_branch_flow(results, "BUS 1-BUS 2-i_1", :to)
@@ -67,7 +69,7 @@ _, P_trip_original = get_activepower_branch_flow(results, "BUS 1-BUS 2-i_1", :to
 # Change base power of load, setpoints, and perturbation such that
 # the result should be identical to the original system.
 OMIB_dir = joinpath(TEST_FILES_DIR, "data_tests", "OMIB.raw")
-omib_sys = load_case(OMIB_dir)
+omib_sys, artifact = load_case(OMIB_dir)
 add_source_to_ref(omib_sys)
 b = get_component(Bus, omib_sys, "BUS 2")
 l = standard_load(b)
@@ -80,13 +82,15 @@ add_component!(omib_sys, case_gen, gen)
 PSY.rebase_component!(l, get_base_power(l) / 2)
 pert = LoadChange(0.1, l, :P_ref_impedance, 0.6)
 
-sim = Simulation!(MassMatrixModel, omib_sys, pwd(), (0.0, 1.0), pert)
+sim = Simulation!(MassMatrixModel, omib_sys, pwd(), (0.0, 1.0), pert; power_flow = artifact
+)
 execute!(sim, Rodas5())
 results = read_results(sim)
 _, P_refchange_new = get_activepower_branch_flow(results, "BUS 1-BUS 2-i_1", :to)
 
 pert = LoadTrip(0.1, l)
-sim = Simulation!(MassMatrixModel, omib_sys, pwd(), (0.0, 1.0), pert)
+sim = Simulation!(MassMatrixModel, omib_sys, pwd(), (0.0, 1.0), pert; power_flow = artifact
+)
 execute!(sim, Rodas5())
 results = read_results(sim)
 _, P_trip_new = get_activepower_branch_flow(results, "BUS 1-BUS 2-i_1", :to)

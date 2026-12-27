@@ -26,7 +26,8 @@ tsteps = tspan[1]:0.1:tspan[2]
             ResidualModel,
             sys, # system
             path,
-            tspan,
+            tspan;
+            power_flow = artifact,
         )
 
         #Solve problem
@@ -67,7 +68,8 @@ end
             MassMatrixModel,
             sys, # system
             path,
-            tspan,
+            tspan;
+            power_flow = artifact,
         )
 
         #Solve problem
@@ -113,13 +115,13 @@ pvs_two_series(source) = PeriodicVariableSource(;
 )
 
 function build_two_series()
-    omib = load_case(sys_dir)
+    omib, omib_artifact = load_case(sys_dir)
     add_source_to_ref(omib)
     generator = first(get_components(Generator, omib))
     add_component!(omib, dyn_gen_second_order(generator), generator)
     infinite_bus = first(get_components(Source, omib))
     add_component!(omib, pvs_two_series(infinite_bus), infinite_bus)
-    return omib
+    return omib, omib_artifact
 end
 
 @testset "Test 28 Periodic Variable Source with its own voltage frequencies, start at $t_start s" for t_start in
@@ -134,13 +136,14 @@ end
             (ω, (a, b)) in zip(frequencies, coefficients)
         )
 
-    omib = build_two_series()
+    omib, omib_artifact = build_two_series()
     times = t_start .+ tsteps
     sim = Simulation(
         ResidualModel,
         omib,
         mktempdir(),
         (t_start, last(times));
+        power_flow = omib_artifact,
     )
     @test execute!(sim, IDA(); abstol = 1e-8, reltol = 1e-8, saveat = times) ==
           PSID.SIMULATION_FINALIZED
@@ -170,8 +173,8 @@ end
 end
 
 @testset "A periodic source moves from the first instant" begin
-    omib = build_two_series()
-    start(model) = Simulation(model, omib, mktempdir(), tspan)
+    omib, omib_artifact = build_two_series()
+    start(model) = Simulation(model, omib, mktempdir(), tspan; power_flow = omib_artifact)
     sim = start(ResidualModel)
     # The rates of the two series at t = 0
     states = PSID.make_global_state_map(sim.inputs)["InfBus"]
@@ -187,12 +190,12 @@ end
 end
 
 @testset "The solver gets the time derivative of a periodic source" begin
-    omib = build_two_series()
-    start(system) =
-        Simulation(MassMatrixModel, system, mktempdir(), tspan)
+    omib, omib_artifact = build_two_series()
+    start(system, artifact) =
+        Simulation(MassMatrixModel, system, mktempdir(), tspan; power_flow = artifact)
 
     # The second derivatives of the two series
-    sim = start(omib)
+    sim = start(omib, omib_artifact)
     states = PSID.make_global_state_map(sim.inputs)["InfBus"]
     bend(ω, a, b, t) = -ω^2 * (a * sin(ω * t) + b * cos(ω * t))
     dT = similar(sim.x0_init)
@@ -208,7 +211,7 @@ end
 
     # With a derivative of zero, Rodas5P takes 1085 steps in case 28, with an error of 4.8e-6.
     function run_case(; tolerance)
-        sim = start(sys)
+        sim = start(sys, artifact)
         @test execute!(
             sim,
             Rodas5P();

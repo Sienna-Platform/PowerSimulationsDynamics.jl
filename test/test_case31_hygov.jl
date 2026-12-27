@@ -16,7 +16,7 @@ csv_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/HYGOV/HYGOV_RESULTS.csv")
     path = (joinpath(pwd(), "test-psse-hygov"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file, dyr_file)
+        sys, _ = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -83,7 +83,7 @@ end
     path = (joinpath(pwd(), "test-psse-hygov"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file, dyr_file)
+        sys, _ = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -147,7 +147,7 @@ end
     path = (joinpath(pwd(), "test-hygov-kundur"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(
+        sys, _ = load_case(
             joinpath(TEST_FILES_DIR, "data_tests/11BUS_KUNDUR.raw"),
             joinpath(TEST_FILES_DIR, "data_tests/11BUS_KUNDUR_B.dyr"),
         )

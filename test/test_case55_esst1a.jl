@@ -21,14 +21,12 @@ function get_gen_by_number(system, number)
     end
 end
 
-# ESST1A
-
 @testset "Test 53 ESST1A ResidualModel" begin
     path = joinpath(pwd(), "test-psse-esst1a")
     !isdir(path) && mkdir(path)
     try
         # Define system
-        sys = load_case(raw_file, dyr_file)
+        sys, _ = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end

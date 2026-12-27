@@ -13,7 +13,8 @@ The system is small-signal stable thanks to the PSS
 raw_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/STAB1/OMIB_SSS.raw")
 dyr_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/STAB1/OMIB_SSS.dyr")
 
-sys = load_case(raw_file, dyr_file)
+# The header says 50 Hz, but the reference results have 60 Hz.
+sys, _ = load_case(raw_file, dyr_file; base_frequency = 60.0)
 for l in get_components(PSY.StandardLoad, sys)
     transform_load_to_constant_impedance(l)
 end

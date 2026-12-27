@@ -6,18 +6,6 @@ include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
 
 const TG_UNIT = "generator-102-1"
 
-# With `T1 = T2 = 0` the first block has index 2, and the solver stops at tight tolerances
-tg_degov(; Td = 0.0) = PSY.DEGOV(;
-    T1 = 0.05,
-    T2 = 0.5,
-    T3 = 0.05,
-    K = 1.0,
-    T4 = 5.0,
-    T5 = 0.2,
-    T6 = 0.1,
-    Td = Td,
-)
-
 # Data of benchmarks/psse/DEGOV1
 tg_degov1(; Td) = DEGOV1(;
     droop_flag = 1,
@@ -49,8 +37,7 @@ tg_degov1(; Td) = DEGOV1(;
         tspan = (0.0, 4.0),
     )
     solver = iszero(delay) ? Rodas5P() : MethodOfSteps(Rodas5P())
-    @test execute!(sim, solver; abstol = 1e-8, reltol = 1e-8) ==
-          PSID.SIMULATION_FINALIZED
+    @test execute!(sim, solver; abstol = 1e-8, reltol = 1e-8) == PSID.SIMULATION_FINALIZED
     results = read_results(sim)
     solution = results.solution
     h(p, t; idxs) = solution(max(t, 0.0); idxs = idxs)
@@ -76,15 +63,18 @@ tg_degov1(; Td) = DEGOV1(;
     @test maximum(abs, torque .- torque[1]) > 1e-3
 end
 
-# An event at a multiple of the delay, and events one delay apart.
+# An event at a multiple of the delay, events one delay apart, and a fault that lasts one delay.
 # The sum of the times is not always the next time: 0.7 + 0.1 < 0.8
 const TG_DELAY_EVENTS = (
     (0.1, "event at 1.0", [(1.0, 2.0)]),
     (0.3, "event at 0.9", [(0.9, 2.0)]),
     (0.1, "events at 1.0 and 1.1", [(1.0, 2.0), (1.1, 0.5)]),
     (0.1, "events at 0.7 and 0.8", [(0.7, 2.0), (0.8, 0.5)]),
+    (0.1, "fault from 1.0 to 1.1", BusFault(1.0, 1.1, 102; r = 0.05)),
+    (0.1, "fault from 0.7 to 0.8", BusFault(0.7, 0.8, 102; r = 0.05)),
 )
-delay_events(steps) =
+delay_events(fault::BusFault) = fault
+delay_events(steps::Vector) =
     [BranchImpedanceChange(t, Line, "BUS 1-BUS 2-i_1", factor) for (t, factor) in steps]
 
 @testset "Test DEGOV with a delay of $delay, $label" for (delay, label, events) in

@@ -107,12 +107,7 @@ end
     )
     @test max_difference(rodas4, rodas5p) < 1e-4
     # The default solver differentiates the model with respect to time with dual numbers.
-    default = run_solver_case(
-        sys,
-        MassMatrixModel,
-        MethodOfSteps(Rodas4());
-        step = step,
-    )
+    default = run_solver_case(sys, MassMatrixModel, MethodOfSteps(Rodas4()); step = step)
     @test max_difference(default, rodas4) < 1e-4
     @test max_difference(rodas4, rodas4[1:1, :] .* ones(size(rodas4, 1))) > 1e-2
 end

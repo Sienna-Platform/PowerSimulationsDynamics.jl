@@ -9,7 +9,7 @@ and the generator located in bus 3.
 ############### LOAD DATA ########################
 ##################################################
 
-threebus_sys = load_psid_case("psid_test_threebus_simple_marconato")
+threebus_sys, artifact = load_psid_case("psid_test_threebus_simple_marconato")
 Ybus_fault = get_ybus_fault_threebus_sys(threebus_sys)
 
 ##################################################
@@ -33,7 +33,8 @@ Ybus_change = NetworkSwitch(
             threebus_sys, #system
             path,
             tspan, #time span
-            Ybus_change, #Type of Fault
+            Ybus_change; #Type of Fault
+            power_flow = artifact,
         )
 
         # Test Initial Condition
@@ -91,7 +92,8 @@ end
             threebus_sys, #system
             path,
             tspan, #time span
-            Ybus_change, #Type of Fault
+            Ybus_change; #Type of Fault
+            power_flow = artifact,
         )
 
         # Test Initial Condition

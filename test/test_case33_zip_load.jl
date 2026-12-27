@@ -26,7 +26,7 @@ function test_zipload_implicit(csv_file, eigs_value, load_model)
     path = (joinpath(pwd(), "test-psse-zipload"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file, dyr_file)
+        sys, _ = load_case(raw_file, dyr_file)
         if load_model == "ConstantPower"
             for l in get_components(PSY.StandardLoad, sys)
                 transform_load_to_constant_power(l)
@@ -96,7 +96,7 @@ function test_zipload_mass_matrix(csv_file, eigs_value, load_model)
     path = (joinpath(pwd(), "test-psse-zipload"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file, dyr_file)
+        sys, _ = load_case(raw_file, dyr_file)
         if load_model == "ConstantPower"
             for l in get_components(PSY.StandardLoad, sys)
                 transform_load_to_constant_power(l)

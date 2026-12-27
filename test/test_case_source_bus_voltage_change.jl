@@ -4,12 +4,14 @@ This case study a three bus system with 1 machine (One d- One q-: 4th order mode
 The test changes botht he voltage magnitude and phase angle of the source bus.
 """
 
+using PowerSystems: @u_str
+
 ##################################################
 ############### LOAD DATA ########################
 ##################################################
 
 # Use the sme test data as Test 09
-threebus_sys = load_psid_case("psid_test_threebus_machine_vsm")
+threebus_sys, artifact = load_psid_case("psid_test_threebus_machine_vsm")
 
 ##################################################
 ############### SOLVE PROBLEM ####################
@@ -33,7 +35,8 @@ V_source_change = SourceBusVoltageChange(1.0, case_source, :V_ref, 1.02)
             threebus_sys, # system
             path,
             tspan,
-            V_source_change,
+            V_source_change;
+            power_flow = artifact,
         )
 
         # Test Initial Condition
@@ -65,7 +68,8 @@ end
             threebus_sys, # system
             path,
             tspan,
-            V_source_change,
+            V_source_change;
+            power_flow = artifact,
         )
 
         # Test Initial Condition
@@ -107,7 +111,8 @@ V_source_change = SourceBusVoltageChange(1.0, case_source, :θ_ref, 0.1)
             threebus_sys, # system
             path,
             tspan,
-            V_source_change,
+            V_source_change;
+            power_flow = artifact,
         )
 
         # Test Initial Condition
@@ -139,7 +144,8 @@ end
             threebus_sys, # system
             path,
             tspan,
-            V_source_change,
+            V_source_change;
+            power_flow = artifact,
         )
 
         # Test Initial Condition
@@ -176,6 +182,7 @@ end
         mktempdir(),
         (0.0, 1.0),
         SourceBusVoltageChange(0.1, case_source, signal, value);
+        power_flow = artifact,
     )
     @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
           PSID.SIMULATION_FINALIZED

@@ -1,4 +1,4 @@
-# Systems and simulations for the tests of the models
+# Systems for the tests of the control inputs and the linear model
 
 const INPUT_CASES = Dict(
     "psid_test_omib" => Dict(101 => 1.05, 102 => 1.04),
@@ -110,7 +110,7 @@ input_simulation(
 # Components of a generator of the PSS/E benchmarks
 function psse_controls(dyr; raw = "ThreeBusMulti.raw", name = "generator-102-1")
     path = joinpath(TEST_FILES_DIR, "benchmarks/psse", dyr)
-    sys = load_case(joinpath(dirname(path), raw), path)
+    sys, _ = load_case(joinpath(dirname(path), raw), path)
     unit = get_component(DynamicGenerator, sys, name)
     return (
         machine = PSY.get_synchronous_machine_dynamics(unit),
@@ -122,7 +122,7 @@ function psse_controls(dyr; raw = "ThreeBusMulti.raw", name = "generator-102-1")
 end
 
 function build_dera_case(freq_flag; kwargs...)
-    sys = load_case(joinpath(TEST_FILES_DIR, "benchmarks/psse/DERA/ThreeBusMulti.raw"))
+    sys, _ = load_case(joinpath(TEST_FILES_DIR, "benchmarks/psse/DERA/ThreeBusMulti.raw"))
     for g in collect(get_components(ThermalStandard, sys))
         PSY.get_bustype(PSY.get_bus(g)) == ACBusTypes.REF && remove_component!(sys, g)
     end
@@ -155,3 +155,15 @@ function difference_jacobian(sim, x; h = 1e-6)
     end
     return reduce(hcat, columns)
 end
+
+# With `T1 = T2 = 0` the first block has index 2, and the solver stops at tight tolerances
+tg_degov(; Td = 0.0) = PSY.DEGOV(;
+    T1 = 0.05,
+    T2 = 0.5,
+    T3 = 0.05,
+    K = 1.0,
+    T4 = 5.0,
+    T5 = 0.2,
+    T6 = 0.1,
+    Td = Td,
+)

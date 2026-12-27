@@ -32,7 +32,7 @@ function test_dera_residual(freqflag_value, csv_file, init_cond, eigs_value)
     path = (joinpath(pwd(), "test-psse-dera"))
     !isdir(path) && mkdir(path)
     try
-        threebus_sys = load_case(raw_file)
+        threebus_sys, _ = load_case(raw_file)
         for g in get_components(ThermalStandard, threebus_sys)
             g.bus.bustype == ACBusTypes.REF && remove_component!(threebus_sys, g)
         end
@@ -97,7 +97,7 @@ function test_dera_massmatrix(freqflag_value, csv_file, init_cond, eigs_value)
     path = (joinpath(pwd(), "test-psse-dera"))
     !isdir(path) && mkdir(path)
     try
-        threebus_sys = load_case(raw_file)
+        threebus_sys, _ = load_case(raw_file)
         for g in get_components(ThermalStandard, threebus_sys)
             g.bus.bustype == ACBusTypes.REF && remove_component!(threebus_sys, g)
         end

@@ -11,7 +11,7 @@ The perturbation increase the reference power (analogy for mechanical power) fro
 ############### LOAD DATA ########################
 ##################################################
 
-omib_sys = load_psid_case("psid_test_gfoll_inverter")
+omib_sys, artifact = load_psid_case("psid_test_gfoll_inverter")
 case_inv = [g for g in get_components(DynamicInjection, omib_sys)][1]
 
 ##################################################
@@ -38,7 +38,8 @@ Pref_change = ControlReferenceChange(1.0, case_inv, :P_ref, 0.7)
             omib_sys, # system
             path,
             tspan,
-            Pref_change,
+            Pref_change;
+            power_flow = artifact,
         )
 
         # Test Initial Condition
@@ -103,7 +104,8 @@ end
             omib_sys, # system
             path,
             tspan,
-            Pref_change,
+            Pref_change;
+            power_flow = artifact,
         )
 
         # Test Initial Condition

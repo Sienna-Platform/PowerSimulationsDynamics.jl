@@ -33,6 +33,7 @@ Ybus_change = NetworkSwitch(
             path,
             tspan, #time span
             Ybus_change; #Type of Fault
+            power_flow = artifact,
             dynamic_branches = dynamic_branches,
         )
         # Get dictionary of initial conditions
@@ -76,6 +77,7 @@ end
             path,
             tspan, #time span
             Ybus_change; #Type of Fault
+            power_flow = artifact,
             dynamic_branches = dynamic_branches,
         )
 

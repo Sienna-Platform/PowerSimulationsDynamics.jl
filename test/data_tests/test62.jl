@@ -7,7 +7,7 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 
 ############### Data Network ########################
 threebus_file_dir = joinpath(dirname(@__FILE__), "ThreeBusNetwork.raw")
-threebus_sys = load_case(threebus_file_dir)
+threebus_sys, artifact = load_case(threebus_file_dir)
 add_source_to_ref(threebus_sys)
 
 function dyn_gen_tg_simple(generator)

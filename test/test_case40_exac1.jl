@@ -12,7 +12,7 @@ The disturbance is the outage of one line between buses 1 and 4
 raw_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/EXAC1/TVC_System_32.raw")
 dyr_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/EXAC1/TVC_System.dyr")
 
-sys = load_case(raw_file, dyr_file)
+sys, _ = load_case(raw_file, dyr_file)
 for l in get_components(PSY.StandardLoad, sys)
     transform_load_to_constant_impedance(l)
 end

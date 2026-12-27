@@ -1,25 +1,5 @@
 using PowerSystems
 
-esst1a_avr() = ESST1A(;
-    UEL_flags = 1,
-    PSS_flags = 1,
-    Tr = 0.01,
-    Vi_lim = (-5.0, 5.0),
-    Tc = 14.1421356237310,
-    Tb = 20.0,
-    Tc1 = 14.1421356237310,
-    Tb1 = 20.0,
-    Ka = 200.0,
-    Ta = 0.1,
-    Va_lim = (min = 2.1, max = 6.3),
-    Vr_lim = (min = 0.0, max = 6.0),
-    Kc = 0.5,
-    Kf = 0.01,
-    Tf = 0.01,
-    K_lr = 0.01,
-    I_lr = 2.8,
-)
-
 ######################################
 ############ Generators ##############
 ######################################
@@ -299,6 +279,26 @@ avr_exst1() = PSY.EXST1(;
     Tf = 0.1,
 )
 
+esst1a_avr() = ESST1A(;
+    UEL_flags = 1,
+    PSS_flags = 1,
+    Tr = 0.01,
+    Vi_lim = (-5.0, 5.0),
+    Tc = 14.1421356237310,
+    Tb = 20.0,
+    Tc1 = 14.1421356237310,
+    Tb1 = 20.0,
+    Ka = 200.0,
+    Ta = 0.1,
+    Va_lim = (min = 2.1, max = 6.3),
+    Vr_lim = (min = 0.0, max = 6.0),
+    Kc = 0.5,
+    Kf = 0.01,
+    Tf = 0.01,
+    K_lr = 0.01,
+    I_lr = 2.8,
+)
+
 ######################################
 ############# Inverters ##############
 ######################################
@@ -443,7 +443,7 @@ current_mode_inner() = CurrentModeControl(;
 ####### Generic Renewable Models ########
 #########################################
 
-function outer_control_TypeAB(; V_Flag = 0)
+function outer_control_TypeAB()
     function active_ab()
         return ActiveRenewableControllerAB(;
             bus_control = 0,
@@ -474,7 +474,7 @@ function outer_control_TypeAB(; V_Flag = 0)
             VC_Flag = false,
             Ref_Flag = false,
             PF_Flag = false,
-            V_Flag = Bool(V_Flag),
+            V_Flag = false,
             T_fltr = 0.02,
             K_p = 18.0,
             K_i = 50.0,
@@ -554,8 +554,8 @@ function outer_control_TypeAB_FreqFlag()
     )
 end
 
-inner_ctrl_typeB(; Q_Flag = 0) = RECurrentControlB(;
-    Q_Flag = Bool(Q_Flag),
+inner_ctrl_typeB() = RECurrentControlB(;
+    Q_Flag = false,
     PQ_Flag = false,
     Vdip_lim = (-99.0, 99.0),
     T_rv = 0.02,

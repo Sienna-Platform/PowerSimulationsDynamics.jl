@@ -30,7 +30,8 @@ Pref_change = ControlReferenceChange(1.0, case_inv, :P_ref, 0.7)
             omib_sys, # system
             path,
             tspan,
-            Pref_change,
+            Pref_change;
+            power_flow = artifact,
         )
 
         # Test Initial Condition
@@ -80,7 +81,8 @@ end
             omib_sys, # system
             path,
             tspan,
-            Pref_change,
+            Pref_change;
+            power_flow = artifact,
         )
 
         # Test Initial Condition

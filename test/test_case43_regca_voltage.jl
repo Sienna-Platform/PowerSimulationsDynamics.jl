@@ -13,7 +13,7 @@ Note: The model will not work with a capacitor value different than zero.
 raw_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/RENA/ThreeBusRenewable.raw")
 dyr_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/RENA/ThreeBus_REN_A_DEFAULT_FLAG.dyr")
 
-sys = load_case(raw_file, dyr_file)
+sys, _ = load_case(raw_file, dyr_file)
 for l in get_components(PSY.StandardLoad, sys)
     transform_load_to_constant_impedance(l)
 end

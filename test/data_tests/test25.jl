@@ -6,7 +6,7 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 
 ############### Data Network ########################
 sys_dir = joinpath(dirname(@__FILE__), "ThreeBusMultiLoad.raw")
-sys = load_case(sys_dir)
+sys, artifact = load_case(sys_dir)
 
 ############### Data Dynamic devices ########################
 function dyn_gen_marconato(generator)

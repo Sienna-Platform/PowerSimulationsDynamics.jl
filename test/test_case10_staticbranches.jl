@@ -32,7 +32,8 @@ Ybus_change = NetworkSwitch(
             threebus_sys, #system,
             path,
             tspan, #time span
-            Ybus_change, #Type of Fault
+            Ybus_change; #Type of Fault
+            power_flow = artifact,
         )
 
         # Test Initial Condition
@@ -78,7 +79,8 @@ end
             threebus_sys, #system,
             path,
             tspan, #time span
-            Ybus_change, #Type of Fault
+            Ybus_change; #Type of Fault
+            power_flow = artifact,
         )
 
         # Test Initial Condition

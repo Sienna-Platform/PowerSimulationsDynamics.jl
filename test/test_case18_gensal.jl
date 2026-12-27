@@ -42,7 +42,7 @@ tspan = (0.0, 20.0)
 function test_gensal_implicit(dyr_file, csv_file, init_cond, eigs_value)
     path = mktempdir()
     try
-        sys = load_case(raw_file_dir, dyr_file)
+        sys, _ = load_case(raw_file_dir, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -107,7 +107,7 @@ end
 function test_gensal_mass_matrix(dyr_file, csv_file, init_cond, eigs_value)
     path = mktempdir()
     try
-        sys = load_case(raw_file_dir, dyr_file)
+        sys, _ = load_case(raw_file_dir, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end

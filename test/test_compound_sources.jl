@@ -99,8 +99,8 @@ end
     (ST8C_MODEL, (K_i2 = 2.0, VB2_max = 1.2)),
 )
     trip = BranchTrip(1.0, Line, "BUS 1-BUS 2-i_1")
-    avr = m.build(; changes...)
     options = (tolerance = 1e-10, atol = 1e-6)
+    avr = m.build(; changes...)
     test_event_against_diagram(m, avr, trip, [1.0], MassMatrixModel, Rodas5P(); options...)
 end
 

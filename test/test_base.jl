@@ -2,8 +2,16 @@
 ############### LOAD DATA ########################
 ##################################################
 
-omib_sys = load_psid_case("psid_test_omib")
-omib_sys_file = load_psid_case("psid_test_omib")
+# A System alone gives the operating point here, so the bus of the Source needs its voltage.
+function build_base_omib()
+    sys, _ = load_psid_case("psid_test_omib")
+    ref_bus = get_bus(only(get_components(Source, sys)))
+    PSY.set_voltage_setpoint!(ref_bus, 1.05)
+    return sys
+end
+
+omib_sys = build_base_omib()
+omib_sys_file = build_base_omib()
 
 ##################################################
 ############### SOLVE PROBLEM ####################
@@ -178,7 +186,7 @@ end
 @testset "Hybrid Line Indexing" begin
     ## Create threebus system with more dyn lines ##
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys_dyns = load_case(three_bus_file_dir)
+    threebus_sys_dyns, artifact = load_case(three_bus_file_dir)
     for l in get_components(PSY.StandardLoad, threebus_sys_dyns)
         transform_load_to_constant_impedance(l)
     end
@@ -204,6 +212,7 @@ end
         mktempdir(),
         (0.0, 10.0);
         dynamic_branches = dynamic_branches,
+        power_flow = artifact,
         console_level = Logging.Error,
     )
     @test sim.status == PSID.BUILT
@@ -238,6 +247,7 @@ end
         pwd(),
         (0.0, 10.0);
         dynamic_branches = dynamic_branches,
+        power_flow = artifact,
         console_level = Logging.Error,
     )
     @test sim.status == PSID.BUILT
@@ -266,7 +276,7 @@ end
         joinpath(TEST_FILES_DIR, "benchmarks/psse/GENROU/ThreeBusMulti_LessLoad.raw")
     dyr_file_dir =
         joinpath(TEST_FILES_DIR, "benchmarks/psse/GENROU/ThreeBus_GENROU_SEXS.dyr")
-    sys = load_case(threebus_file_dir, dyr_file_dir)
+    sys, _ = load_case(threebus_file_dir, dyr_file_dir)
     for l in get_components(PSY.StandardLoad, sys)
         transform_load_to_constant_impedance(l)
     end
@@ -379,7 +389,7 @@ end
 
 @testset "Test Network Modification Callback Affects" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys = load_case(three_bus_file_dir)
+    threebus_sys, artifact = load_case(three_bus_file_dir)
     add_source_to_ref(threebus_sys)
     for l in get_components(PSY.StandardLoad, threebus_sys)
         transform_load_to_constant_impedance(l)
@@ -397,7 +407,12 @@ end
 
     ybus_original = PNM.Ybus(threebus_sys; include_constant_impedance_loads = false)
 
-    inputs = PSID.SimulationInputs(ResidualModel, threebus_sys, ConstantFrequency())
+    inputs = PSID.SimulationInputs(
+        ResidualModel,
+        threebus_sys,
+        ConstantFrequency(),
+        PSID.OperatingPoint(artifact, threebus_sys),
+    )
 
     for i in 1:3, j in 1:3
         complex_ybus = ybus_original.data[i, j]
@@ -428,7 +443,7 @@ end
         @test isapprox(inputs.ybus_rectangular[i, j + 3], imag(complex_ybus), atol = 1e-6)
     end
 
-    threebus_sys = load_case(three_bus_file_dir)
+    threebus_sys, artifact = load_case(three_bus_file_dir)
     ybus_original = PNM.Ybus(threebus_sys; include_constant_impedance_loads = false)
     cb1 = NetworkSwitch(1.0, ybus_original)
 
@@ -445,13 +460,9 @@ end
     end
 end
 
-# The order of the devices follows the storage of the System, which is not fixed.
-injector_by_name(inputs, name) =
-    only(filter(x -> PSY.get_name(x) == name, inputs.dynamic_injectors))
-
 @testset "Test Generation perturbations callback affects" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys = load_case(three_bus_file_dir)
+    threebus_sys, artifact = load_case(three_bus_file_dir)
     for l in get_components(PSY.StandardLoad, threebus_sys)
         transform_load_to_constant_impedance(l)
     end
@@ -473,7 +484,12 @@ injector_by_name(inputs, name) =
     cref = ControlReferenceChange(1.0, mach, :P_ref, 10.0)
     ωref = ControlReferenceChange(1.0, inv, :ω_ref, 0.9)
 
-    inputs = PSID.SimulationInputs(ResidualModel, threebus_sys, ConstantFrequency())
+    inputs = PSID.SimulationInputs(
+        ResidualModel,
+        threebus_sys,
+        ConstantFrequency(),
+        PSID.OperatingPoint(artifact, threebus_sys),
+    )
     integrator_for_test = MockIntegrator(inputs)
 
     cref_affect_f = PSID.get_affect(inputs, threebus_sys, cref)
@@ -482,10 +498,15 @@ injector_by_name(inputs, name) =
     cref_affect_f(integrator_for_test)
     ωref_affect_f(integrator_for_test)
 
-    @test PSID.get_P_ref(injector_by_name(inputs, "generator-102-1")) == 10.0
-    @test PSID.get_ω_ref(injector_by_name(inputs, "generator-103-1")) == 0.9
+    @test PSID.get_P_ref(inputs.dynamic_injectors[1]) == 10.0
+    @test PSID.get_ω_ref(inputs.dynamic_injectors[2]) == 0.9
 
-    inputs = PSID.SimulationInputs(ResidualModel, threebus_sys, ConstantFrequency())
+    inputs = PSID.SimulationInputs(
+        ResidualModel,
+        threebus_sys,
+        ConstantFrequency(),
+        PSID.OperatingPoint(artifact, threebus_sys),
+    )
     integrator_for_test = MockIntegrator(inputs)
 
     mach_trip = PSID.GeneratorTrip(1.0, mach)
@@ -497,13 +518,13 @@ injector_by_name(inputs, name) =
     mtrip_affect_f(integrator_for_test)
     itrip_affect_f(integrator_for_test)
 
-    @test PSID.get_connection_status(injector_by_name(inputs, "generator-102-1")) == 0.0
-    @test PSID.get_connection_status(injector_by_name(inputs, "generator-103-1")) == 0.0
+    @test PSID.get_connection_status(inputs.dynamic_injectors[1]) == 0.0
+    @test PSID.get_connection_status(inputs.dynamic_injectors[2]) == 0.0
 end
 
 @testset "Test Load perturbations callback affects" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys = load_case(three_bus_file_dir)
+    threebus_sys, artifact = load_case(three_bus_file_dir)
     for l in get_components(PSY.StandardLoad, threebus_sys)
         transform_load_to_constant_impedance(l)
     end
@@ -525,7 +546,12 @@ end
     load_val = LoadChange(1.0, load_1, :P_ref_impedance, 10.0)
     load_trip = LoadTrip(1.0, load_2)
 
-    inputs = PSID.SimulationInputs(ResidualModel, threebus_sys, ConstantFrequency())
+    inputs = PSID.SimulationInputs(
+        ResidualModel,
+        threebus_sys,
+        ConstantFrequency(),
+        PSID.OperatingPoint(artifact, threebus_sys),
+    )
     integrator_for_test = MockIntegrator(inputs)
 
     lref_affect_f = PSID.get_affect(inputs, threebus_sys, load_val)
@@ -542,7 +568,7 @@ end
 
 @testset "Device order does not follow the System" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys = load_case(three_bus_file_dir)
+    threebus_sys, artifact = load_case(three_bus_file_dir)
     add_source_to_ref(threebus_sys)
     for g in get_components(Generator, threebus_sys)
         add_component!(threebus_sys, dyn_gen_second_order(g), g)
@@ -573,7 +599,7 @@ end
         ResidualModel,
         threebus_sys,
         ConstantFrequency(),
-        PSID.OperatingPoint(nothing, threebus_sys),
+        PSID.OperatingPoint(artifact, threebus_sys),
     )
     devices = PSID.get_dynamic_injectors(inputs)
     @test get_name.(devices) == ["generator-102-1"; "generator-103-1"; names]
@@ -583,7 +609,7 @@ end
 
 @testset "Global Index" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys_dyns = load_case(three_bus_file_dir)
+    threebus_sys_dyns, artifact = load_case(three_bus_file_dir)
     for l in get_components(PSY.StandardLoad, threebus_sys_dyns)
         transform_load_to_constant_impedance(l)
     end
@@ -609,20 +635,19 @@ end
         mktempdir(),
         (0.0, 10.0);
         dynamic_branches = dynamic_branches,
+        power_flow = artifact,
         console_level = Logging.Error,
     )
     global_index = PSID.make_global_state_map(sim.inputs)
     @test_throws ErrorException PSID.get_state_from_ix(global_index, 40)
     @test ("V_2", :R) == PSID.get_state_from_ix(global_index, 2)
     @test ("BUS 2-BUS 3-i_1", :Il_I) == PSID.get_state_from_ix(global_index, 10)
-    for state in (("generator-102-1", :Vr1), ("generator-103-1", :ε_pll))
-        ix = global_index[state[1]][state[2]]
-        @test state == PSID.get_state_from_ix(global_index, ix)
-    end
+    @test ("generator-102-1", :Vr1) == PSID.get_state_from_ix(global_index, 16)
+    @test ("generator-103-1", :ε_pll) == PSID.get_state_from_ix(global_index, 30)
 end
 
 @testset "Frequency Reference" begin
-    sys = load_case(
+    sys, artifact = load_case(
         joinpath(TEST_FILES_DIR, "data_tests/240busWECC_2018_PSS32_fixed_shunts.raw"),
         joinpath(TEST_FILES_DIR, "data_tests/240busWECC_2018_PSS.dyr");
         bus_name_formatter = x -> string(strip(x["name"])) * "-" * string(x["index"]),
@@ -637,6 +662,7 @@ end
         (0.0, 20.0); #time span
         # Not initialized to speed up the test
         initialize_simulation = false,
+        power_flow = artifact,
         console_level = Logging.Error,
     )
 
@@ -649,6 +675,7 @@ end
         (0.0, 20.0);
         # Not initialized to speed up the test
         initialize_simulation = false,
+        power_flow = artifact,
         frequency_reference = ConstantFrequency(),
         console_level = Logging.Error,
     )
@@ -722,7 +749,6 @@ end
 @testset "Jacobian" begin
     for model_type in [ResidualModel, MassMatrixModel]
         omib_sys_copy = deepcopy(omib_sys)
-        @test_throws IS.ConflictingInputsError get_jacobian(model_type, omib_sys_copy, -1)
         jac = get_jacobian(model_type, omib_sys_copy)
         @test isa(jac, Function)
         @test isa(jac.Jv, PSID.SparseArrays.SparseMatrixCSC{Float64, Int64})
@@ -740,7 +766,7 @@ end
         jac(test_JM, test_dx, test_x, 0, 0.0, 0)
         @test test_JM == jac.Jv
 
-        jac_dense = get_jacobian(model_type, omib_sys_copy, 0)
+        jac_dense = get_jacobian(model_type, omib_sys_copy; sparse_jacobian = false)
         @test isa(jac_dense, Function)
         @test !isa(jac_dense.Jv, PSID.SparseArrays.SparseMatrixCSC{Float64, Int64})
         @test isa(jac_dense.Jv, Matrix{Float64})
@@ -752,13 +778,12 @@ end
         model_type = MassMatrixModel
         omib_sys_copy = deepcopy(omib_sys)
         add_degov_to_omib!(omib_sys_copy)
-        @test_throws IS.ConflictingInputsError get_jacobian(model_type, omib_sys_copy, -1)
 
         jac = get_jacobian(model_type, omib_sys_copy)
         @test isa(jac, Function)
         @test isa(jac.Jv, PSID.SparseArrays.SparseMatrixCSC{Float64, Int64})
 
-        jac_dense = get_jacobian(model_type, omib_sys_copy, 0)
+        jac_dense = get_jacobian(model_type, omib_sys_copy; sparse_jacobian = false)
         @test isa(jac_dense, Function)
         @test !isa(jac_dense.Jv, PSID.SparseArrays.SparseMatrixCSC{Float64, Int64})
         @test isa(jac_dense.Jv, Matrix{Float64})
@@ -836,7 +861,7 @@ end
 
 @testset "Test 01 OMIB AVR Error" begin
     # Define Classic OMIB with different AVR
-    omib_sys_error = load_psid_case("psid_test_omib")
+    omib_sys_error = build_base_omib()
     ############### Data Dynamic devices ########################
     function dyn_gen_error(generator)
         return DynamicGenerator(;

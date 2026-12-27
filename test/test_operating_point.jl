@@ -918,7 +918,7 @@ function load_switched_shunt_case(binit)
             header => header * record,
         ),
     )
-    sys = load_case(raw, joinpath(folder, "ThreeBus_DEGOV1_nodelay_flag0.dyr"))
+    sys, _ = load_case(raw, joinpath(folder, "ThreeBus_DEGOV1_nodelay_flag0.dyr"))
     foreach(transform_load_to_constant_power, get_components(PSY.StandardLoad, sys))
     return sys, only(get_components(PSY.SwitchedAdmittance, sys))
 end
@@ -950,6 +950,20 @@ end
     add_component!(sys, fixed)
     @test maximum(abs, switched - run_voltage()) < 1e-6
     @test maximum(abs, switched .- switched[1]) > 1e-2
+end
+
+@testset "Test the engaged blocks of a switched shunt" begin
+    sys, shunt = load_switched_shunt_case(60.0)
+    PSY.set_admittance_setting!(shunt, nothing)
+    PSY.set_Y_increase!(shunt, [0.01 + 0.2im, -0.1im])
+    PSY.set_number_of_steps!(shunt, [3, 2])
+    PSY.set_number_engaged!(shunt, [2, 1])
+    sim = build_simulation(sys)
+    test_solved_voltages(sim; atol = 1e-8)
+    wrapper = only(PSID.get_static_loads(PSID.get_simulation_inputs(sim)))
+    V = PSID.get_V_ref(wrapper)
+    @test PSID.get_P_impedance(wrapper) ≈ 0.02 * V^2
+    @test PSID.get_Q_impedance(wrapper) ≈ -0.3 * V^2
 end
 
 @testset "Test the largest unit on the reference bus gives the frequency" begin
@@ -1029,20 +1043,6 @@ PSY.get_name(::UnknownLoad) = "unknown-load"
 
 @testset "Test a load without a model gives an error" begin
     @test_throws "unknown-load" PSID._zip_load_terms(UnknownLoad(), 1.0)
-end
-
-@testset "Test the engaged blocks of a switched shunt" begin
-    sys, shunt = load_switched_shunt_case(60.0)
-    PSY.set_admittance_setting!(shunt, nothing)
-    PSY.set_Y_increase!(shunt, [0.01 + 0.2im, -0.1im])
-    PSY.set_number_of_steps!(shunt, [3, 2])
-    PSY.set_number_engaged!(shunt, [2, 1])
-    sim = build_simulation(sys)
-    test_solved_voltages(sim; atol = 1e-8)
-    wrapper = only(PSID.get_static_loads(PSID.get_simulation_inputs(sim)))
-    V = PSID.get_V_ref(wrapper)
-    @test PSID.get_P_impedance(wrapper) ≈ 0.02 * V^2
-    @test PSID.get_Q_impedance(wrapper) ≈ -0.3 * V^2
 end
 
 @testset "Test LoadTrip and LoadChange on a switched shunt give an error" begin
@@ -1551,4 +1551,16 @@ end
     message = r"Invalid initial condition values.*generator-102-1 - :δ"
     status = @test_logs (:error, message) PSID.check_valid_values(start, inputs)
     @test status == PSID.BUILD_FAILED
+end
+
+# This can only fail on macOS, where the default solver of PowerFlows does not always give the same
+# last bit.
+@testset "The power flow of a simulation always gives the same bits" begin
+    sys = PSB.build_system(PSB.PSIDSystems, "psid_11bus_andes")
+    voltages = map(1:300) do _
+        data = PSID._make_power_flow_data(sys)
+        PF.solve_power_flow!(data)
+        return [PF.get_bus_magnitude(data); PF.get_bus_angles(data)]
+    end
+    @test allequal(voltages)
 end

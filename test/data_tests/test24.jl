@@ -6,7 +6,7 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 
 ############### Data Network ########################
 omib_file_dir = joinpath(dirname(@__FILE__), "OMIB_DARCO_PSR.raw")
-omib_sys = load_case(omib_file_dir)
+omib_sys, artifact = load_case(omib_file_dir; base_frequency = 60.0)
 add_source_to_ref(omib_sys)
 
 ############### Data Dynamic devices ########################

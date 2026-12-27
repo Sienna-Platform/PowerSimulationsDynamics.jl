@@ -33,7 +33,7 @@ function test_pidgov_implicit(dyr_file, csv_file, init_cond, eigs_value)
     path = (joinpath(pwd(), "test-psse-pidgov"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file_dir, dyr_file)
+        sys, _ = load_case(raw_file_dir, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -111,7 +111,7 @@ function test_pidgov_mass_matrix(dyr_file, csv_file, init_cond, eigs_value)
     path = (joinpath(pwd(), "test-psse-pidgov"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file_dir, dyr_file)
+        sys, _ = load_case(raw_file_dir, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end

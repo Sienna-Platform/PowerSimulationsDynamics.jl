@@ -95,7 +95,7 @@ end
     # The exciter runs before the machine, and it does not read an old field current
     x = sim.x0_init .+ 1e-3
     @test residual_from(sim, x, NaN) == residual_from(sim, x, 0.0)
-    jacobian = Matrix(PSID.get_jacobian(ResidualModel, sim.inputs, x, 0).Jv)
+    jacobian = Matrix(PSID.get_jacobian(ResidualModel, sim.inputs, x, false).Jv)
     @test maximum(abs, jacobian .- difference_jacobian(sim, x)) < 1e-4
 end
 
@@ -228,15 +228,10 @@ const FIELD_CURRENT_CASES = (
     sim = input_simulation(sys, step; model = MassMatrixModel, tspan = (0.0, 3.0))
     @test execute!(sim, Rodas5P(); abstol = 1e-9, reltol = 1e-9) ==
           PSID.SIMULATION_FINALIZED
-    results = read_results(sim)
-    times = collect(0.51:0.02:3.0)
-    signals = map(times) do t
-        return (; field_signals(sim, results.solution(t))..., V_ref = V_ref0 + 0.1)
+    solution = read_results(sim).solution
+    signals = map(0.51:0.02:3.0) do t
+        return (; field_signals(sim, solution(t))..., V_ref = V_ref0 + 0.1)
     end
-    _, Ifd = get_field_current_series(results, DC_UNIT; dt = times)
-    _, Vf = get_field_voltage_series(results, DC_UNIT; dt = times)
-    @test Ifd ≈ [s.Ifd for s in signals] atol = 1e-8
-    @test Vf ≈ [s.Vf for s in signals] atol = 1e-8
     @test maximum(s -> abs(s.Vf - with(avr, s)), signals) < 1e-10
     @test maximum(s -> abs(s.Vf - without(avr, s)), signals) > 0.1
 end

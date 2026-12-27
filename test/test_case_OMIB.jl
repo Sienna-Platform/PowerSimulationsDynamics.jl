@@ -8,7 +8,7 @@ drop a circuit on the (double circuit) line connecting the two buses, doubling i
 ############### LOAD DATA ########################
 ##################################################
 
-omib_sys = load_psid_case("psid_test_omib")
+omib_sys, artifact = load_psid_case("psid_test_omib")
 
 #Compute Y_bus after fault
 fault_branch = deepcopy(collect(get_components(Branch, omib_sys))[1])
@@ -38,7 +38,8 @@ Ybus_change = NetworkSwitch(
             omib_sys, #system
             path,
             (0.0, 20.0), #time span
-            Ybus_change,
+            Ybus_change;
+            power_flow = artifact,
         )
 
         # Test Initial Condition
@@ -110,7 +111,8 @@ end
             omib_sys, #system
             path,
             (0.0, 20.0), #time span
-            Ybus_change,
+            Ybus_change;
+            power_flow = artifact,
         )
 
         # Test Initial Condition

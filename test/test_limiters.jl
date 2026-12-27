@@ -159,7 +159,7 @@ AVR in the order of its diagram, and `scaled` says that the limits follow the te
 function limiter_cases()
     function psse_case(path)
         file = joinpath(TEST_FILES_DIR, "benchmarks/psse", path)
-        sys = load_case(joinpath(dirname(file), "ThreeBusMulti.raw"), file)
+        sys, _ = load_case(joinpath(dirname(file), "ThreeBusMulti.raw"), file)
         foreach(
             transform_load_to_constant_impedance,
             get_components(PSY.StandardLoad, sys),
@@ -310,7 +310,7 @@ end
 # Three bus case of the PSS/E benchmarks, after `change!` of its first dynamic generator
 function limited_start_case(change!, dyr)
     path = joinpath(TEST_FILES_DIR, "benchmarks/psse", dyr)
-    sys = load_case(joinpath(dirname(path), "ThreeBusMulti.raw"), path)
+    sys, _ = load_case(joinpath(dirname(path), "ThreeBusMulti.raw"), path)
     foreach(transform_load_to_constant_impedance, get_components(PSY.StandardLoad, sys))
     change!(get_component(DynamicGenerator, sys, "generator-102-1"))
     return sys
@@ -320,7 +320,7 @@ end
 function limited_renewable_case(change!; Q_Flag)
     dir = joinpath(TEST_FILES_DIR, "benchmarks/psse/RENA")
     dyr = joinpath(dir, "ThreeBus_REN_A_NOFREQFLAG_with_REF_FLAG.dyr")
-    sys = load_case(joinpath(dir, "ThreeBusRenewable.raw"), dyr)
+    sys, _ = load_case(joinpath(dir, "ThreeBusRenewable.raw"), dyr)
     foreach(transform_load_to_constant_impedance, get_components(PSY.StandardLoad, sys))
     plant = get_component(DynamicInverter, sys, "generator-103-1")
     PSY.set_Q_Flag!(PSY.get_inner_control(plant), Q_Flag)

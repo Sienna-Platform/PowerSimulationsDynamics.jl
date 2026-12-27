@@ -92,7 +92,7 @@ pss2b_pss() = PSY.PSS2B(;
     !isdir(path) && mkdir(path)
     try
         # Define system
-        sys = load_case(raw_file, dyr_file)
+        sys, _ = load_case(raw_file, dyr_file)
 
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)

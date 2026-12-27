@@ -5,7 +5,7 @@ const PSY = PowerSystems
 include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 ############### Data Network ########################
 threebus_file_dir = joinpath(dirname(@__FILE__), "ThreeBusInverter.raw")
-threebus_sys = load_case(threebus_file_dir)
+threebus_sys, artifact = load_case(threebus_file_dir)
 add_source_to_ref(threebus_sys)
 
 ############### Data devices ########################
@@ -46,7 +46,7 @@ for g in get_components(Generator, threebus_sys)
 end
 
 #Create Ybus_Fault
-sys2 = load_case(threebus_file_dir)
+sys2, _ = load_case(threebus_file_dir)
 add_source_to_ref(sys2)
 fault_branches = get_components(ACBranch, sys2)
 for br in fault_branches

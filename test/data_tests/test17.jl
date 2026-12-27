@@ -7,7 +7,7 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 ############### Data Network ########################
 
 raw_file_dir = joinpath(dirname(@__FILE__), "../benchmarks/psse/GENROU/ThreeBusMulti.raw")
-sys = load_case(raw_file_dir)
+sys, _ = load_case(raw_file_dir)
 
 #Replace Gen101 by Source
 remove_component!(ThermalStandard, sys, "generator-101-1");

@@ -18,7 +18,7 @@ csv_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/EXST1/results_PSSe.csv")
     !isdir(path) && mkdir(path)
     try
         # Define system
-        sys = load_case(raw_file, dyr_file)
+        sys, _ = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end

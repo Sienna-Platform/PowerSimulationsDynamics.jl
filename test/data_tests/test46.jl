@@ -7,7 +7,7 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 
 ############### Data Network ########################
 sys_dir = joinpath(dirname(@__FILE__), "OMIB_ActiveLoad.raw")
-sys = load_case(sys_dir)
+sys, artifact = load_case(sys_dir)
 
 function inv_model(static_device)
     return DynamicInverter(;

@@ -20,7 +20,7 @@ dyr_file = joinpath(TEST_FILES_DIR, "data_tests/TVC_System_motor.dyr")
     path = (joinpath(pwd(), "test-ind-mot_5th"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file, dyr_file)
+        sys, _ = load_case(raw_file, dyr_file)
         time_span = (0.0, 20.0)
         perturbation_trip = BranchTrip(1.0, Line, "BUS1-BUS4-i_1")
         # Create Simulation with Constant Power
@@ -73,7 +73,7 @@ end
     path = (joinpath(pwd(), "test-ind-mot_5th"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file, dyr_file)
+        sys, _ = load_case(raw_file, dyr_file)
         time_span = (0.0, 20.0)
         perturbation_trip = BranchTrip(1.0, Line, "BUS1-BUS4-i_1")
         # Create Simulation with Constant Power

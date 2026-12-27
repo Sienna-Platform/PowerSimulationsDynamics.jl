@@ -34,7 +34,7 @@ function test_renA_implicit(csv_file, init_cond, eigs_value, F_Flag)
     path = (joinpath(pwd(), "test-psse-renA"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(threebus_file_dir)
+        sys, artifact = load_case(threebus_file_dir)
         add_source_to_ref(sys)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
@@ -47,7 +47,8 @@ function test_renA_implicit(csv_file, init_cond, eigs_value, F_Flag)
 
         Ybus_change = BranchTrip(1.0, Line, "BUS 1-BUS 3-i_1")
 
-        sim = Simulation(ResidualModel, sys, path, tspan, Ybus_change)
+        sim = Simulation(ResidualModel, sys, path, tspan, Ybus_change; power_flow = artifact
+        )
 
         # Test Initial Condition
         diff_val = [0.0]
@@ -106,7 +107,7 @@ function test_renA_mass_matrix(csv_file, init_cond, eigs_value, F_Flag)
     path = (joinpath(pwd(), "test-psse-renA"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(threebus_file_dir)
+        sys, artifact = load_case(threebus_file_dir)
         add_source_to_ref(sys)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
@@ -119,7 +120,14 @@ function test_renA_mass_matrix(csv_file, init_cond, eigs_value, F_Flag)
 
         Ybus_change = BranchTrip(1.0, Line, "BUS 1-BUS 3-i_1")
 
-        sim = Simulation(MassMatrixModel, sys, path, tspan, Ybus_change)
+        sim = Simulation(
+            MassMatrixModel,
+            sys,
+            path,
+            tspan,
+            Ybus_change;
+            power_flow = artifact,
+        )
 
         # Test Initial Condition
         diff_val = [0.0]
@@ -249,7 +257,7 @@ function test_renA_implicit_dyr(dyr_file, csv_file, init_cond, eigs_value, tspan
     path = (joinpath(pwd(), "test-psse-renA_dyr"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file_dir, dyr_file)
+        sys, _ = load_case(raw_file_dir, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -315,7 +323,7 @@ function test_renA_massmatrix_dyr(dyr_file, csv_file, init_cond, eigs_value, tsp
     path = (joinpath(pwd(), "test-psse-renA_dyr"))
     !isdir(path) && mkdir(path)
     try
-        sys = load_case(raw_file_dir, dyr_file)
+        sys, _ = load_case(raw_file_dir, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -410,7 +418,7 @@ end
         names,
         F_flags,
     ), X_source in (10.0, 1e5)
-    sys = load_case(threebus_file_dir)
+    sys, artifact = load_case(threebus_file_dir)
     add_source_to_ref(sys)
     foreach(transform_load_to_constant_impedance, get_components(PSY.StandardLoad, sys))
     unit = only(get_components(Generator, sys))
@@ -422,7 +430,7 @@ end
     # IDA stops at the trip of this case with 1e-6, also without a filter.
     for (model, solver, tol) in
         ((ResidualModel, IDA(), 1e-4), (MassMatrixModel, Rodas5P(), 1e-6))
-        sim = Simulation(model, sys, mktempdir(), tspan, trip)
+        sim = Simulation(model, sys, mktempdir(), tspan, trip; power_flow = artifact)
         @test sim.status == PSID.BUILT
         op = PSID.get_operating_point(PSID.get_simulation_inputs(sim))
         Vm, _ = PSID.get_voltage(op, PSY.get_bus(unit))
