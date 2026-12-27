@@ -1,6 +1,16 @@
 # Name, type and state indexes of each part of the model, to check the given states in a new build
 const StateLayout = Tuple{String, DataType, Base.ImmutableDict{Symbol, Int}}
 
+# Options that select the dynamic branches. Each build uses them, because the System can change.
+const DynamicBranchOptions =
+    @NamedTuple{names::Vector{String}, all_lines::Bool, all_branches::Bool}
+
+_read_dynamic_branch_options(kwargs) = DynamicBranchOptions((
+    copy(get(kwargs, :dynamic_branches, String[])),
+    get(kwargs, :all_lines_dynamic, false),
+    get(kwargs, :all_branches_dynamic, false),
+))
+
 mutable struct Simulation{T <: SimulationModel}
     status::BUILD_STATUS
     problem::Union{Nothing, SciMLBase.AbstractDEProblem}
@@ -23,7 +33,7 @@ mutable struct Simulation{T <: SimulationModel}
     frequency_reference::Union{ConstantFrequency, ReferenceBus}
     power_flow::Union{Nothing, PF.PowerFlowData, String}
     use_constant_power_loads_in_pf::Bool
-    dynamic_branches::Vector{PSY.Line}
+    dynamic_branches::DynamicBranchOptions
     sparse_jacobian::Bool
     event_queue::EventQueue
     # At the end of the last finished run
@@ -54,6 +64,8 @@ function Simulation(
     _check_power_flow(power_flow)
     _check_loads_in_pf(sys, use_constant_power_loads_in_pf)
     _check_dynamic_models(sys)
+    # An option that does not fit the System throws here, before the build.
+    get_dynamic_branches(sys, dynamic_branches...)
     return Simulation{T}(
         BUILD_INCOMPLETE,
         nothing,
@@ -143,9 +155,9 @@ Builds the simulation object and conducts the indexing process.
 - `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. There are two options:
     - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
     - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a voltage source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
-- `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. See [Dynamic Branches](@ref). The `System` does not change.
+- `dynamic_branches::Vector{String}` : Default empty. Names of the lines and two-winding transformers that the simulation models with differential equations instead of the admittance matrix. See [Dynamic Branches](@ref). The `System` does not change.
 - `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
-- `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them is not a line.
+- `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them has no dynamic model.
 - `sparse_jacobian::Bool` : Default `true` for a [`ResidualModel`](@ref) and `false` for a [`MassMatrixModel`](@ref). Selects a sparse or a dense matrix for the Jacobian. The results are the same, and a large system is faster with a sparse one: see [Large Systems](@ref).
 - `system_to_file::Bool` : Default `false`. Serializes the initialized system
 - `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`. With `Logging.Error` the simulation prints only errors, for example in many parallel runs.
@@ -174,12 +186,7 @@ function Simulation!(
         frequency_reference = get(kwargs, :frequency_reference, ReferenceBus()),
         power_flow = get(kwargs, :power_flow, nothing),
         use_constant_power_loads_in_pf = get(kwargs, :use_constant_power_loads_in_pf, true),
-        dynamic_branches = get_dynamic_branches(
-            system,
-            get(kwargs, :dynamic_branches, String[]),
-            get(kwargs, :all_lines_dynamic, false),
-            get(kwargs, :all_branches_dynamic, false),
-        ),
+        dynamic_branches = _read_dynamic_branch_options(kwargs),
         sparse_jacobian = get(kwargs, :sparse_jacobian, _is_sparse_by_default(T)),
     )
 
@@ -220,9 +227,9 @@ Builds the simulation object and conducts the indexing process. The original sys
 - `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. There are two options:
     - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
     - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a voltage source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
-- `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. See [Dynamic Branches](@ref). The `System` does not change.
+- `dynamic_branches::Vector{String}` : Default empty. Names of the lines and two-winding transformers that the simulation models with differential equations instead of the admittance matrix. See [Dynamic Branches](@ref). The `System` does not change.
 - `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
-- `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them is not a line.
+- `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them has no dynamic model.
 - `sparse_jacobian::Bool` : Default `true` for a [`ResidualModel`](@ref) and `false` for a [`MassMatrixModel`](@ref). Selects a sparse or a dense matrix for the Jacobian. The results are the same, and a large system is faster with a sparse one: see [Large Systems](@ref).
 - `system_to_file::Bool` : Default `false`. Serializes the initialized system
 - `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`. With `Logging.Error` the simulation prints only errors, for example in many parallel runs.
@@ -252,12 +259,7 @@ function Simulation(
         frequency_reference = get(kwargs, :frequency_reference, ReferenceBus()),
         power_flow = get(kwargs, :power_flow, nothing),
         use_constant_power_loads_in_pf = get(kwargs, :use_constant_power_loads_in_pf, true),
-        dynamic_branches = get_dynamic_branches(
-            simulation_system,
-            get(kwargs, :dynamic_branches, String[]),
-            get(kwargs, :all_lines_dynamic, false),
-            get(kwargs, :all_branches_dynamic, false),
-        ),
+        dynamic_branches = _read_dynamic_branch_options(kwargs),
         sparse_jacobian = get(kwargs, :sparse_jacobian, _is_sparse_by_default(T)),
     )
     build!(sim; kwargs...)
@@ -330,7 +332,7 @@ function _build_inputs!(sim::Simulation{T}) where {T <: SimulationModel}
         simulation_system,
         sim.frequency_reference,
         op,
-        sim.dynamic_branches,
+        get_dynamic_branches(simulation_system, sim.dynamic_branches...),
     )
     @debug "Simulation Inputs Created"
     return

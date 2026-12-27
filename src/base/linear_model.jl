@@ -323,6 +323,7 @@ function _linearize(
 
     # Jacobian blocks: J and F for the equations, H and G for the outputs, by variables and inputs
     J = get_jacobian(T, sim_inputs, x0, false).Jv
+    _check_voltage_equations(J, sim_inputs)
     H = ForwardDiff.jacobian(evaluate_outputs, x0)
     F = zeros(length(x0), length(inputs))
     G = zeros(length(outputs), length(inputs))

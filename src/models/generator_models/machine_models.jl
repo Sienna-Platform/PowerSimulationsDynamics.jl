@@ -156,6 +156,36 @@ function _marconato_field_current(machine, eq_p, i_d)
 end
 
 """
+Add the derivative of the current of the machine, divided by the base speed, to the balance of its
+bus. The currents are linear in the states, so `_stator_currents` also gives their derivatives.
+"""
+function mdl_current_derivative!(
+    balance_r,
+    balance_i,
+    device_states,
+    output_ode,
+    dynamic_device::DynamicWrapper{<:PSY.DynamicGenerator{M}},
+) where {M <: StatorFluxMachine}
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, M)
+    δ_ix = first(get_input_port_ix(dynamic_device, M))
+    i_d, i_q, _ = _stator_currents(machine, view(device_states, local_ix), nothing)
+    di_d, di_q, _ = _stator_currents(machine, view(output_ode, local_ix), nothing)
+    dδ = output_ode[δ_ix]
+
+    # The dq frame turns with δ. This is `dq_ri` without its matrix.
+    s, c = sincos(device_states[δ_ix])
+    dI_r = s * (di_d - dδ * i_q) + c * (di_q + dδ * i_d)
+    dI_i = s * (di_q + dδ * i_d) - c * (di_d - dδ * i_q)
+
+    ωb = 2 * π * get_system_base_frequency(dynamic_device)
+    scale = PSY.get_base_power(dynamic_device) / get_system_base_power(dynamic_device) / ωb
+    balance_r[1] += scale * dI_r
+    balance_i[1] += scale * dI_i
+    return
+end
+
+"""
 Current that the machine gives to the network, for the exciters that use it. It is a phasor in the
 frame of the network, per unit of the machine.
 """

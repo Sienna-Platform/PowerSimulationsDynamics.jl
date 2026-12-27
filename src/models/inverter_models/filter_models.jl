@@ -193,3 +193,24 @@ function mdl_filter_ode!(
     current_i[1] += ratio_power * Ii_filt
     return
 end
+
+"""
+Add the derivative of the current of the inverter, divided by the base speed, to the balance of its
+bus. The mass matrix holds `lg / Ω`, so `output_ode / lg` is that derivative.
+"""
+function mdl_current_derivative!(
+    balance_r,
+    balance_i,
+    device_states,
+    output_ode,
+    dynamic_device::DynamicWrapper{<:PSY.DynamicInverter},
+)
+    filter = PSY.get_filter(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, filter)
+    scale =
+        PSY.get_base_power(dynamic_device) / get_system_base_power(dynamic_device) /
+        PSY.get_lg(filter)
+    balance_r[1] += scale * output_ode[local_ix[5]]
+    balance_i[1] += scale * output_ode[local_ix[6]]
+    return
+end

@@ -261,6 +261,7 @@ function system_mass_matrix!(
     for branch in get_dynamic_branches(inputs)
         mdl_element!(dx, x, branch, inputs, cache, h, t)
     end
+    _differentiate_balances!(current_balance, inputs, cache, x, V, V)
     bus_range = get_bus_range(inputs)
     dx[bus_range] .= network_model(inputs, current_balance, view(x, bus_range))
     return

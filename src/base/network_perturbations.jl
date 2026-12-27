@@ -54,7 +54,11 @@ function _get_branch_for_perturbation(
     perturbation::T,
 ) where {T <: Perturbation}
     branch = _get_connected_branch(sys, perturbation)
-    if any(wrapper -> get_branch(wrapper) === branch, get_dynamic_branches(inputs))
+    ix = findfirst(wrapper -> get_branch(wrapper) === branch, get_dynamic_branches(inputs))
+    if !isnothing(ix)
+        wrapper = get_dynamic_branches(inputs)[ix]
+        _check_differentiated_bus(inputs, get_bus_ix_from(wrapper), perturbation)
+        _check_differentiated_bus(inputs, get_bus_ix_to(wrapper), perturbation)
         throw(
             IS.ConflictingInputsError(
                 "$T supports only static branches, and $(perturbation.branch_name) is a dynamic branch. Take it out of `dynamic_branches`.",
@@ -137,9 +141,6 @@ function _series_entries(branch::PSY.ACBranch, nr::PNM.NetworkReductionData)
     y = 1.0 / complex(PNM.get_equivalent_r(data), PNM.get_equivalent_x(data))
     return _series_entries(y, _complex_tap(data))
 end
-
-_complex_tap(data::PNM.EquivalentBranch) =
-    PNM.get_equivalent_tap(data) * cis(PNM.get_equivalent_shift(data))
 
 _series_entries(y::ComplexF64, tap::ComplexF64) =
     (y / abs2(tap), -y / conj(tap), -y / tap, y)
@@ -331,6 +332,27 @@ function NetworkSwitch(time::Float64, ybus::PNM.Ybus)
 end
 
 """
+Largest entry of a column of the static Ybus that can be a rounding error, for a bus whose
+dynamic branches with a total admittance `y_dynamic` were taken out of it in single precision.
+"""
+_get_rounding_limit(column, y_dynamic) =
+    4 * eps(Float32) * (maximum(abs, column) + y_dynamic)
+
+_get_admittance(branch::BranchWrapper) = 1 / abs(complex(get_r(branch), get_x(branch)))
+
+# The static Ybus of a NetworkSwitch, with the later changes of its branches, has more than
+# rounding errors at the bus.
+function _is_in_ybus(
+    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
+    bus::AlgebraicBus,
+    inputs,
+)
+    column = ybus[:, bus.bus_ix]
+    limit = _get_rounding_limit(column, sum(_get_admittance, bus.branches))
+    return any(y -> abs(y) > limit, column + get_ybus_changes(inputs)[:, bus.bus_ix])
+end
+
+"""
 Ybus of a [`NetworkSwitch`](@ref) with only the static elements.
 """
 function _get_static_ybus(switch::NetworkSwitch, inputs::SimulationInputs)
@@ -346,6 +368,7 @@ function _remove_dynamic_branches!(
     network::CompleteNetwork,
     inputs::SimulationInputs,
 )
+    y_dynamic = zeros(get_bus_count(inputs))
     for wrapper in get_dynamic_branches(inputs)
         branch = get_branch(wrapper)
         entries = _branch_entries(branch, get_network_reduction_data(inputs))
@@ -363,6 +386,25 @@ function _remove_dynamic_branches!(
             )
         end
         ybus_update!(ybus, branch, get_lookup(inputs), .-entries)
+        for ix in (get_bus_ix_from(wrapper), get_bus_ix_to(wrapper))
+            y_dynamic[ix] += _get_admittance(wrapper)
+        end
+    end
+    for ix in findall(!iszero, y_dynamic)
+        _clear_small_entries!(ybus, ix, y_dynamic[ix])
+    end
+    return
+end
+
+function _clear_small_entries!(
+    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
+    bus_ix::Int,
+    y_dynamic::Float64,
+)
+    limit = _get_rounding_limit(ybus[:, bus_ix], y_dynamic)
+    values = SparseArrays.nonzeros(ybus)
+    for col in (bus_ix, bus_ix + size(ybus, 2) ÷ 2), k in SparseArrays.nzrange(ybus, col)
+        abs(values[k]) <= limit && (values[k] = 0)
     end
     return
 end
@@ -474,10 +516,18 @@ function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::NetworkSwit
     end
     _check_buses(pert.network, inputs)
     ybus = _get_static_ybus(pert, inputs)
+    for bus in get_differentiated_buses(inputs)
+        _is_in_ybus(ybus, bus, inputs) && _throw_differentiated_bus(bus, pert)
+        _clear_small_entries!(ybus, bus.bus_ix, sum(_get_admittance, bus.branches))
+    end
     return (integrator) -> begin
         copyto!(get_ybus(integrator.p), ybus)
         copyto!(get_original_ybus(integrator.p), ybus)
         empty!(get_network_elements(integrator.p))
+        # The new network replaces all the static elements.
+        for bus in get_balanced_buses(integrator.p)
+            push!(empty!(bus.static_elements), ybus)
+        end
         empty!(get_changed_branches(integrator.p))
         fill!(get_ybus_changes(integrator.p), 0.0)
         push!(get_network_changes(integrator.p), pert)

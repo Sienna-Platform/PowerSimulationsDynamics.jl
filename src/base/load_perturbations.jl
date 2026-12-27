@@ -162,6 +162,8 @@ function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadChange)
     end
     wrapped_device_ix = _find_zip_load_ix(inputs, ld)
     term = _get_load_signals(ld)[pert.signal]
+    bus_ix = get_bus_ix(get_static_loads(inputs)[wrapped_device_ix])
+    _check_differentiated_bus(inputs, bus_ix, pert)
     value = _get_new_value(pert, sys)
     return (integrator) -> begin
         wrapper = get_static_loads(integrator.p)[wrapped_device_ix]

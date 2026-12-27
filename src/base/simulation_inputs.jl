@@ -75,12 +75,16 @@ mutable struct SimulationInputs
     delays::Vector
     operating_point::OperatingPoint
     input_signals::Vector{ActiveSignal}
+    # Buses whose voltage comes from the derivative of the current balance.
+    differentiated_buses::Vector{AlgebraicBus}
+    # The other buses without capacitance that connect a dynamic branch.
+    balanced_buses::Vector{AlgebraicBus}
 
     function SimulationInputs(
         sys::PSY.System,
         frequency_reference::T,
         op::OperatingPoint,
-        dynamic_branches::Vector{PSY.Line},
+        dynamic_branches::Vector{PSY.ACTransmission},
     ) where {T <: Union{ConstantFrequency, ReferenceBus}}
         n_buses = get_n_buses(sys)
         Ybus, lookup, network_reduction_data, static_elements =
@@ -91,7 +95,12 @@ mutable struct SimulationInputs
         )
 
         TimerOutputs.@timeit BUILD_TIMER "Wrap Branches" begin
-            wrapped_branches = _wrap_dynamic_branches(sys, dynamic_branches, lookup)
+            wrapped_branches = _wrap_dynamic_branches(
+                sys,
+                dynamic_branches,
+                lookup,
+                network_reduction_data,
+            )
             has_dyn_lines = !isempty(wrapped_branches)
             aux_states = 0
             for br in wrapped_branches
@@ -108,15 +117,15 @@ mutable struct SimulationInputs
             var_count = wrapped_injectors[end].ix_range[end]
         end
 
+        TimerOutputs.@timeit BUILD_TIMER "Wrap Static Injectors" begin
+            wrapped_loads = _wrap_loads(sys, op, lookup)
+            wrapped_static_injectors = _wrap_static_injectors(sys, op, lookup)
+        end
+
         TimerOutputs.@timeit BUILD_TIMER "Calculate MM, DAE_vector, Total Shunts" begin
             mass_matrix = _make_mass_matrix(wrapped_injectors, var_count, n_buses)
             DAE_vector = _make_DAE_vector(mass_matrix, n_buses)
             total_shunts = _make_total_shunts(wrapped_branches, n_buses)
-        end
-
-        TimerOutputs.@timeit BUILD_TIMER "Wrap Static Injectors" begin
-            wrapped_loads = _wrap_loads(sys, op, lookup)
-            wrapped_static_injectors = _wrap_static_injectors(sys, op, lookup)
         end
 
         _adjust_states!(
@@ -125,6 +134,16 @@ mutable struct SimulationInputs
             total_shunts,
             n_buses,
             PSY.get_frequency(sys),
+        )
+        differentiated_buses, balanced_buses = _make_algebraic_buses(
+            lookup,
+            DAE_vector,
+            mass_matrix,
+            static_elements,
+            total_shunts,
+            wrapped_branches,
+            wrapped_injectors,
+            Iterators.flatten((wrapped_static_injectors, wrapped_loads)),
         )
 
         global_vars =
@@ -172,11 +191,15 @@ mutable struct SimulationInputs
             delays,
             op,
             ActiveSignal[],
+            differentiated_buses,
+            balanced_buses,
         )
     end
 end
 
 get_operating_point(inputs::SimulationInputs) = inputs.operating_point
+get_differentiated_buses(inputs::SimulationInputs) = inputs.differentiated_buses
+get_balanced_buses(inputs::SimulationInputs) = inputs.balanced_buses
 get_dynamic_injectors(inputs::SimulationInputs) = inputs.dynamic_injectors
 get_dynamic_branches(inputs::SimulationInputs) = inputs.dynamic_branches
 get_static_injectors(inputs::SimulationInputs) = inputs.static_injectors
@@ -243,7 +266,7 @@ function SimulationInputs(
     sys::PSY.System,
     frequency_reference::Union{ConstantFrequency, ReferenceBus},
     op::OperatingPoint,
-    dynamic_branches::Vector{PSY.Line} = PSY.Line[],
+    dynamic_branches::Vector{PSY.ACTransmission} = PSY.ACTransmission[],
 )
     return SimulationInputs(
         sys,
@@ -261,7 +284,7 @@ function SimulationInputs(
     sys::PSY.System,
     frequency_reference::Union{ConstantFrequency, ReferenceBus},
     op::OperatingPoint,
-    dynamic_branches::Vector{PSY.Line} = PSY.Line[],
+    dynamic_branches::Vector{PSY.ACTransmission} = PSY.ACTransmission[],
 )
     return SimulationInputs(
         sys,
@@ -344,40 +367,32 @@ end
 
 function _wrap_dynamic_branches(
     sys::PSY.System,
-    dynamic_branches::Vector{PSY.Line},
+    dynamic_branches::Vector{PSY.ACTransmission},
     lookup::Dict{Int, Int},
+    network_reduction_data::PNM.NetworkReductionData,
 )
     branches_start = 2 * get_n_buses(sys) + 1
+    branches_count = 1
     sys_base_power = PSY.get_base_power(sys)
     sys_base_freq = PSY.get_frequency(sys)
-    wrapped_branches = Vector{BranchWrapper}(undef, length(dynamic_branches))
-    if !isempty(wrapped_branches)
-        branches_count = 1
-        for (ix, br) in enumerate(dynamic_branches)
-            @debug "Wrapping Branch $(PSY.get_name(br))"
-            arc = PSY.get_arc(br)
-            n_states = length(DYNAMIC_BRANCH_STATES)
-            from_bus_number = PSY.get_number(arc.from)
-            to_bus_number = PSY.get_number(arc.to)
-            bus_ix_from = lookup[from_bus_number]
-            bus_ix_to = lookup[to_bus_number]
-            ix_range = range(branches_start; length = n_states)
-            ode_range = range(branches_count; length = n_states)
-            @debug "ix_range=$ix_range ode_range=$ode_range"
-            wrapped_branches[ix] = BranchWrapper(
-                br,
-                bus_ix_from,
-                bus_ix_to,
-                ix_range,
-                ode_range,
-                sys_base_power,
-                sys_base_freq,
-            )
-            branches_count += n_states
-            branches_start += n_states
-        end
-    else
-        @debug("System doesn't contain Dynamic Branches")
+    wrapped_branches = BranchWrapper[]
+    for br in dynamic_branches
+        @debug "Wrapping Branch $(PSY.get_name(br))"
+        arc = PSY.get_arc(br)
+        wrapper = BranchWrapper(
+            br,
+            PNM.equivalent_branch(br, network_reduction_data),
+            lookup[PSY.get_number(PSY.get_from(arc))],
+            lookup[PSY.get_number(PSY.get_to(arc))],
+            branches_start,
+            branches_count,
+            sys_base_power,
+            sys_base_freq,
+        )
+        push!(wrapped_branches, wrapper)
+        n_states = PSY.get_n_states(wrapper)
+        branches_start += n_states
+        branches_count += n_states
     end
     return wrapped_branches
 end
@@ -437,7 +452,7 @@ Static branches and shunts with entries in the Ybus, by the index of each of the
 """
 function _get_static_elements(
     sys::PSY.System,
-    dynamic_branches::Vector{PSY.Line},
+    dynamic_branches::Vector{PSY.ACTransmission},
     lookup::Dict{Int, Int},
     nr::PNM.NetworkReductionData,
 )
@@ -455,8 +470,31 @@ function _get_static_elements(
     return elements
 end
 
+"""
+Set to zero the entries where only dynamic branches were. The subtraction in single precision
+leaves rounding errors of about 1e-6 there.
+"""
+function _clear_rounding!(
+    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
+    dynamic_branches::Vector{PSY.ACTransmission},
+    lookup::Dict{Int, Int},
+    static_elements::Dict{Int, Vector{Any}},
+)
+    n = length(lookup)
+    for branch in dynamic_branches
+        arc = PSY.get_arc(branch)
+        buses =
+            [lookup[PSY.get_number(bus)] for bus in (PSY.get_from(arc), PSY.get_to(arc))]
+        for row in buses, col in buses
+            isdisjoint(get(static_elements, row, []), get(static_elements, col, [])) &&
+                (ybus[[row, row + n], [col, col + n]] .= 0)
+        end
+    end
+    return
+end
+
 # Dynamic branches leave the static Ybus here, and nowhere else.
-function _get_ybus(sys::PSY.System, dynamic_branches::Vector{PSY.Line})
+function _get_ybus(sys::PSY.System, dynamic_branches::Vector{PSY.ACTransmission})
     Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
     lookup = Ybus_.lookup[1]
     network_reduction_data = PNM.get_network_reduction_data(Ybus_)
@@ -472,6 +510,7 @@ function _get_ybus(sys::PSY.System, dynamic_branches::Vector{PSY.Line})
             entries = _branch_entries(br, network_reduction_data)
             ybus_update!(ybus_rectangular, br, lookup, .-entries)
         end
+        _clear_rounding!(ybus_rectangular, dynamic_branches, lookup, static_elements)
     end
     return ybus_rectangular, lookup, network_reduction_data, static_elements
 end
@@ -495,14 +534,9 @@ end
 function _make_total_shunts(wrapped_branches, n_buses::Int)
     shunts = SparseArrays.spzeros(2 * n_buses, 2 * n_buses)
     for br in wrapped_branches
-        bus_ix_from = get_bus_ix_from(br)
-        bus_ix_to = get_bus_ix_to(br)
-        for (ix, g, b) in zip((bus_ix_from, bus_ix_to), PSY.get_g(br), PSY.get_b(br))
-            shunts[ix, ix] += g
-            shunts[ix, ix + n_buses] += b
-            shunts[ix + n_buses, ix] -= b
-            shunts[ix + n_buses, ix + n_buses] += g
-        end
+        y_from, y_to = get_bus_shunts(br)
+        ybus_update!(shunts, get_bus_ix_from(br), ComplexF64(y_from))
+        ybus_update!(shunts, get_bus_ix_to(br), ComplexF64(y_to))
     end
     return shunts
 end

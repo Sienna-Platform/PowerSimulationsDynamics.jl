@@ -199,24 +199,18 @@ function _set_start_time!(
 end
 
 function initialize_dynamic_device!(branch::BranchWrapper, op::OperatingPoint)
-    device_states = zeros(PSY.get_n_states(branch))
     #PowerFlow Data
     arc = PSY.get_arc(branch)
     Vm_from, θ_from = get_voltage(op, PSY.get_from(arc))
     Vm_to, θ_to = get_voltage(op, PSY.get_to(arc))
-    V_R_from = Vm_from * cos(θ_from)
-    V_I_from = Vm_from * sin(θ_from)
-    V_R_to = Vm_to * cos(θ_to)
-    V_I_to = Vm_to * sin(θ_to)
-    R = PSY.get_r(branch)
-    X = PSY.get_x(branch)
-    Zmag_sq = R^2 + X^2
-    #Compute Current
-    I_R = R * (V_R_from - V_R_to) / Zmag_sq + X * (V_I_from - V_I_to) / Zmag_sq
-    I_I = R * (V_I_from - V_I_to) / Zmag_sq - X * (V_R_from - V_R_to) / Zmag_sq
-    #Update Current
-    device_states[1] = I_R
-    device_states[2] = I_I
+    V_from = Vm_from * cis(θ_from)
+    V_to = Vm_to * cis(θ_to)
+    #Current of the series element and of the magnetizing shunts, in the order of the states
+    I = (get_inverse_tap(branch) * V_from - V_to) / complex(get_r(branch), get_x(branch))
+    device_states = [real(I), imag(I)]
+    for (b, V) in zip(get_b_magnetizing(branch), (V_from, V_to))
+        b < 0.0 && push!(device_states, real(im * b * V), imag(im * b * V))
+    end
     return device_states
 end
 

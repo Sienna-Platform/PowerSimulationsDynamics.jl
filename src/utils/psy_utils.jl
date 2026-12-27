@@ -52,12 +52,9 @@ function get_injection_without_dynamics(sys::PSY.System)
     )
 end
 
-_is_line(::PSY.ACBranch) = false
-_is_line(::PSY.Line) = true
-
 """
-Available lines of `sys` that the simulation models with current states, sorted by name: the ones
-in `names`, and all lines when requested.
+Available branches of `sys` that the simulation models with current states, sorted by name: the ones
+in `names`, and all lines or all branches when requested.
 """
 function get_dynamic_branches(
     sys::PSY.System,
@@ -65,21 +62,31 @@ function get_dynamic_branches(
     all_lines::Bool,
     all_branches::Bool,
 )
-    branches = PSY.get_components(PSY.ACBranch, sys) do branch
-        return PSY.get_available(branch) && (
-            all_branches ||
-            (all_lines && _is_line(branch)) ||
-            PSY.get_name(branch) in names
-        )
-    end
-    wrong = [
-        setdiff(names, PSY.get_name.(branches))
-        PSY.get_name.(filter(!_is_line, collect(branches)))
-    ]
-    if !isempty(wrong)
+    branches = collect(
+        PSY.ACBranch,
+        PSY.get_components(PSY.ACBranch, sys) do branch
+            return PSY.get_available(branch) && PSY.get_name(branch) in names
+        end,
+    )
+    unknown = setdiff(names, PSY.get_name.(branches))
+    if !isempty(unknown)
         throw(
             IS.ConflictingInputsError(
-                "Only an available Line can be a dynamic branch, and these are not: $(join(wrong, ", ")).",
+                "`dynamic_branches` has names that are not available AC branches of the System: $(join(unknown, ", ")).",
+            ),
+        )
+    end
+    # Branches are a super set of Lines. Both options together are redundant.
+    if all_branches
+        append!(branches, PSY.get_components(PSY.get_available, PSY.ACBranch, sys))
+    elseif all_lines
+        append!(branches, PSY.get_components(PSY.get_available, PSY.Line, sys))
+    end
+    unique!(branch -> (typeof(branch), PSY.get_name(branch)), branches)
+    if !allunique(PSY.get_name.(branches))
+        throw(
+            IS.ConflictingInputsError(
+                "Two dynamic branches of different types have the same name. The simulation finds the states of a branch by its name, so rename one of them.",
             ),
         )
     end
@@ -92,11 +99,32 @@ function get_dynamic_branches(
             ),
         )
     end
-    return sort!(collect(PSY.Line, branches); by = PSY.get_name)
+    foreach(_check_dynamic_branch, branches)
+    sort!(branches; by = PSY.get_name)
+    return convert(Vector{PSY.ACTransmission}, branches)
 end
 
-# Real form `[G B; -B G]` of the transpose of `ybus`. `network_model` reads it by columns, and
-# column `i` then holds row `i` of `ybus`. The two differ only with phase shifters.
+function _check_dynamic_branch(branch::Union{PSY.Line, PSY.TwoWindingTransformer})
+    if PSY.get_x(branch, u"SU") <= 0.0
+        throw(
+            IS.ConflictingInputsError(
+                "$(typeof(branch)) $(PSY.get_name(branch)) needs a positive reactance to be a dynamic branch.",
+            ),
+        )
+    end
+    return
+end
+
+_check_dynamic_branch(branch::PSY.ACBranch) = throw(
+    IS.ConflictingInputsError(
+        "$(typeof(branch)) $(PSY.get_name(branch)) has no dynamic model. Only a Line or a TwoWindingTransformer can be a dynamic branch.",
+    ),
+)
+
+"""
+Real form `[G B; -B G]` of the transpose of `ybus`. `network_model` reads it by columns, and
+column `i` then holds row `i` of `ybus`. The two differ only with phase shifters.
+"""
 function transform_ybus_to_rectangular(
     ybus::SparseArrays.SparseMatrixCSC{Complex{Float32}, Int},
 )

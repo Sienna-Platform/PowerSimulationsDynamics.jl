@@ -1,4 +1,24 @@
 """
+Throw an error for a perturbation that adds or cuts a current at a differentiated bus.
+"""
+function _check_differentiated_bus(
+    inputs::SimulationInputs,
+    bus_ix::Int,
+    pert::Perturbation,
+)
+    for bus in get_differentiated_buses(inputs)
+        bus.bus_ix == bus_ix && _throw_differentiated_bus(bus, pert)
+    end
+    return
+end
+
+_throw_differentiated_bus(bus::AlgebraicBus, pert::Perturbation) = throw(
+    IS.ConflictingInputsError(
+        "The $(nameof(typeof(pert))) cannot act at the bus $(bus.number). The bus has no capacitance and no conductance, so the derivatives of the currents of its dynamic branches and devices give its voltage, and the perturbation would cut or add a current at once. Use another bus, such as the other side of a transformer, or give this bus a capacitance, such as the charging of a line.",
+    ),
+)
+
+"""
     BusFault(time::Float64, clearing_time::Float64, bus::Int; r::Float64 = 0.0, x::Float64 = 0.0)
 
 A three-phase fault: a shunt of impedance `r + jx` from a bus to ground, removed at the clearing time.
@@ -287,6 +307,8 @@ end
 
 function get_affect(inputs::SimulationInputs, ::PSY.System, pert::GeneratorTrip)
     wrapped_device_ix = _find_device_index(inputs, pert.device)
+    bus_ix = get_bus_ix(get_dynamic_injectors(inputs)[wrapped_device_ix])
+    _check_differentiated_bus(inputs, bus_ix, pert)
     return (integrator) -> begin
         wrapped_device = get_dynamic_injectors(integrator.p)[wrapped_device_ix]
         ix_range = get_ix_range(wrapped_device)

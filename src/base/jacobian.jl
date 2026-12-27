@@ -101,6 +101,8 @@ struct JacobianElement{E}
     columns::Vector{Int}
     # Index of each row and column in the stored values of the matrix
     positions::Matrix{Int}
+    # The differentiated buses of the element, each with no other element
+    buses::Vector{AlgebraicBus}
 end
 
 """
@@ -128,6 +130,20 @@ function _get_elements(inputs::SimulationInputs)
     ]
 end
 
+_changes_current(element, wrapper) = element === wrapper
+
+# The derivative of the current balance is linear, so each element adds its own part.
+function _get_differentiated_buses(element, ix::Vector{Int}, inputs::SimulationInputs)
+    buses = AlgebraicBus[]
+    for (; number, bus_ix, injectors, branches) in get_differentiated_buses(inputs)
+        own_injectors = filter(injector -> _changes_current(element, injector), injectors)
+        own_branches = filter(branch -> _changes_current(element, branch), branches)
+        bus_ix in ix || !isempty(own_branches) || continue
+        push!(buses, AlgebraicBus(number, bus_ix, own_injectors, own_branches, [], []))
+    end
+    return buses
+end
+
 _get_new_networks(::Perturbation) = ()
 _get_new_networks(switch::NetworkSwitch) = (switch.ybus_rectangular,)
 
@@ -141,13 +157,17 @@ function _get_jacobian_structure(inputs::SimulationInputs, perturbations)
         filter!(!iszero, collect(values(get_global_vars_update_pointers(inputs))))
     blocks = map(_get_elements(inputs)) do element
         ix = get_element_ix(element, inputs)
-        return element, ix, union(ix, frequency_ix)
+        buses = _get_differentiated_buses(element, ix, inputs)
+        for bus in buses
+            union!(ix, _get_voltage_ix(inputs, bus.bus_ix))
+        end
+        return element, ix, union(ix, frequency_ix), buses
     end
 
     # The diagonal, and both axes of each bus, where an event can connect a load or a fault
     buses_r, buses_i = 1:n_buses, (n_buses + 1):(2 * n_buses)
     all_rows, all_columns = [1:n; buses_r; buses_i], [1:n; buses_i; buses_r]
-    for (_, rows, columns) in blocks, column in columns
+    for (_, rows, columns, _) in blocks, column in columns
         append!(all_rows, rows)
         append!(all_columns, fill(column, length(rows)))
     end
@@ -164,10 +184,10 @@ function _get_jacobian_structure(inputs::SimulationInputs, perturbations)
     structure =
         SparseArrays.sparse(all_rows, all_columns, zeros(length(all_rows)), n, n)
 
-    elements = map(blocks) do (element, rows, columns)
+    elements = map(blocks) do (element, rows, columns, buses)
         positions =
             [_get_position(structure, row, column) for row in rows, column in columns]
-        return JacobianElement(element, rows, columns, positions)
+        return JacobianElement(element, rows, columns, positions, buses)
     end
     return structure, elements
 end
@@ -184,7 +204,7 @@ in dual numbers with zero derivatives, and `output` is a buffer.
 """
 function _add_element!(
     values::Vector{Float64},
-    (; element, rows, columns, positions)::JacobianElement,
+    (; element, rows, columns, positions, buses)::JacobianElement,
     x::Vector{U},
     output::Vector{U},
     inputs::SimulationInputs,
@@ -193,6 +213,7 @@ function _add_element!(
     t,
 ) where {Tag, N, U <: ForwardDiff.Dual{Tag, Float64, N}}
     current_balance = get_current_balance(cache, U)
+    branches_ode = get_branches_ode(cache, U)
     n_balances = length(current_balance)
     for start in 1:N:length(columns)
         chunk = start:min(start + N - 1, length(columns))
@@ -205,7 +226,11 @@ function _add_element!(
             output[row] = zero(U)
             row <= n_balances && (current_balance[row] = zero(U))
         end
+        for bus in buses, branch in bus.branches
+            branches_ode[get_ode_ouput_range(branch)] .= zero(U)
+        end
         mdl_element!(output, x, element, inputs, cache, h, t)
+        _differentiate_balances!(current_balance, inputs, cache, x, U, U, buses)
         for (row_ix, row) in enumerate(rows)
             balance = row <= n_balances ? current_balance[row] : output[row]
             for (k, ix) in enumerate(chunk)

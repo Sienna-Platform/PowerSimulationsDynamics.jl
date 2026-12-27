@@ -308,12 +308,36 @@ function _get_damping(
     ]
 end
 
+"""
+Throw an error for a bus where only currents that are states meet, such as dynamic branches
+without charging and an inverter filter. No equation there gives the voltage as a function of
+the states, so the Jacobian has no reduced form.
+"""
+function _check_voltage_equations(jacobian::Matrix{Float64}, inputs::SimulationInputs)
+    has_dyn_lines(inputs) || return
+    algebraic = .!get_DAE_vector(inputs)
+    n_buses = get_bus_count(inputs)
+    for (number, ix) in get_lookup(inputs)
+        algebraic[ix] || continue
+        # Admittances below this are the rounding of the single precision Ybus.
+        if maximum(abs, view(jacobian, [ix, ix + n_buses], algebraic)) < 1e-5
+            throw(
+                IS.ConflictingInputsError(
+                    "Bus $number connects only dynamic branches without line charging and devices with current states, so its voltage has no algebraic equation. Give one of the branches a shunt susceptance, or keep one static.",
+                ),
+            )
+        end
+    end
+    return
+end
+
 function _small_signal_analysis(
     jacobian::Matrix{Float64},
     x_eval::Vector{Float64},
     inputs::SimulationInputs,
     multimachine::Bool,
 )
+    _check_voltage_equations(jacobian, inputs)
     n = size(jacobian, 1)
     system = _reduce_linear_system(
         jacobian,
