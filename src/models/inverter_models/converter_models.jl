@@ -112,7 +112,9 @@ function mdl_converter_ode!(
     V_R = inner_vars[Vr_filter_var]
     V_I = inner_vars[Vi_filter_var]
     V_t = sqrt(V_R^2 + V_I^2)
-    θ = atan(V_I, V_R)
+    # The current follows a lag of the voltage. See `voltage_lag.jl`.
+    Vr_lag, Vi_lag = _get_lagged_voltage(dynamic_device, device_states)
+    θ = atan(Vi_lag, Vr_lag)
     Ip_cmd = inner_vars[Id_ic_var]
     Iq_cmd = inner_vars[Iq_ic_var]
 
@@ -163,7 +165,7 @@ function mdl_converter_ode!(
         Rp_up,
     )
     #Get Low Voltage Active Current Management Gain
-    G_lv = get_LV_current_gain(V_t, Lv_pnt0, Lv_pnt1)
+    G_lv = get_LV_current_gain(hypot(Vr_lag, Vi_lag), Lv_pnt0, Lv_pnt1)
 
     # Reactive Power Part
     #Update Iq ramp limits

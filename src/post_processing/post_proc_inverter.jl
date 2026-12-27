@@ -289,7 +289,9 @@ function _output_current(
 
     #Compute additional terms
     V_t = sqrt.(V_R .^ 2 + V_I .^ 2)
-    G_lv = get_LV_current_gain.(V_t, Lv_pnt0, Lv_pnt1)
+    _, Vr_lag = post_proc_state_series(res, (name, :Vr_lag), dt, unique_timestamps)
+    _, Vi_lag = post_proc_state_series(res, (name, :Vi_lag), dt, unique_timestamps)
+    G_lv = get_LV_current_gain.(hypot.(Vr_lag, Vi_lag), Lv_pnt0, Lv_pnt1)
     Iq_extra = max.(K_hv * (V_t .- Vo_lim), 0.0)
 
     #Compute current
@@ -303,7 +305,7 @@ function _output_current(
     end
     Id_cnv = G_lv .* Ip_sat
     Iq_cnv = -Iq - Iq_extra
-    θ = atan.(V_I, V_R)
+    θ = atan.(Vi_lag, Vr_lag)
     Ir_cnv = Id_cnv .* cos.(θ) - Iq_cnv .* sin.(θ)
     Ii_cnv = Id_cnv .* sin.(θ) + Iq_cnv .* cos.(θ)
 

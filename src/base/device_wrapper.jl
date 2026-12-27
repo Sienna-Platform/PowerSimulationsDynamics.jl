@@ -7,17 +7,6 @@ get_inner_vars_count(::PSY.CSVGN1) = 0
 get_inner_vars_count(::PSY.AggregateDistributedGenerationA) = 0
 get_inner_vars_count(::PSY.ActiveConstantPowerLoad) = 0
 
-# These states come directly after those of the data.
-_get_lag_states(::PSY.DynamicInjection) = ()
-
-"""
-States of the device in the simulation: those of its data, and that of the lag of its fuel signal.
-"""
-_get_states(device::PSY.DynamicInjection) =
-    append!(copy(PSY.get_states(device)), _get_lag_states(device))
-
-_get_lag_index(wrapper) = PSY.get_n_states(get_device(wrapper)) + 1
-
 index(::Type{<:PSY.TurbineGovernorDynamics}) = 1
 index(::Type{<:PSY.PowerSystemStabilizerDynamics}) = 2
 index(::Type{<:PSY.SynchronousMachineDynamics}) = 3
@@ -111,6 +100,7 @@ struct DynamicWrapper{T <: PSY.DynamicInjection}
     P_ref::Base.RefValue{Float64}
     Q_ref::Base.RefValue{Float64}
     input_offsets::InputOffsets
+    voltage_lag_time::Float64
     inner_vars_index::Vector{Int}
     ix_range::Vector{Int}
     ode_range::Vector{Int}
@@ -155,6 +145,7 @@ struct DynamicWrapper{T <: PSY.DynamicInjection}
             P_ref,
             Q_ref,
             InputOffsets(),
+            _read_lag_time(device),
             Vector{Int}(inner_vars_index),
             Vector{Int}(ix_range),
             Vector{Int}(ode_range),
@@ -400,6 +391,7 @@ get_input_offsets(wrapper::DynamicWrapper) = wrapper.input_offsets
 
 get_system_base_power(wrapper::DynamicWrapper) = wrapper.system_base_power
 get_system_base_frequency(wrapper::DynamicWrapper) = wrapper.system_base_frequency
+get_voltage_lag_time(wrapper::DynamicWrapper) = wrapper.voltage_lag_time
 
 get_P_ref(wrapper::DynamicWrapper) = wrapper.P_ref[] + wrapper.input_offsets.P_ref
 get_Q_ref(wrapper::DynamicWrapper) = wrapper.Q_ref[] + wrapper.input_offsets.Q_ref

@@ -43,7 +43,7 @@ _lag_parameters(::PSY.DEGOV1) = (x_g1 = "T1", x_g3 = "T5")
 _lag_parameters(::PSY.LCLFilter) = (vr_filter = "cf", vi_filter = "cf")
 
 _stop_without_solution(integrator) = error(
-    "The network has no solution after the perturbation at time $(integrator.t), so the simulation stops. Constant power loads near a fault are a common cause: see `transform_load_to_constant_impedance`.",
+    "The network has no solution after the perturbation at time $(integrator.t), so the simulation stops. Constant power loads near a fault are a common cause: see `transform_load_to_constant_impedance`.$(_name_devices_without_lag(integrator.p))",
 )
 
 function _stop_without_index_2_solution(integrator, ix, J_algebraic)

@@ -152,6 +152,7 @@ function device_mass_matrix_entries!(
         global_index,
         f0,
     )
+    _mass_matrix_voltage_lag_entries!(mass_matrix, dynamic_device)
     return
 end
 
@@ -186,6 +187,14 @@ function device!(
 
     #Update current inner_vars
     _update_inner_vars!(device_states, output_ode, sys_ω, inner_vars, dynamic_device)
+    _mdl_voltage_lag_ode!(
+        device_states,
+        output_ode,
+        voltage_r,
+        voltage_i,
+        sys_ω,
+        dynamic_device,
+    )
 
     #Obtain ODES for DC side
     mdl_DCside_ode!(device_states, output_ode, sys_ω, inner_vars, dynamic_device, h, t)
@@ -536,7 +545,8 @@ function _update_inner_vars!(
     V_R = inner_vars[Vr_inv_var]
     V_I = inner_vars[Vi_inv_var]
     V_t = sqrt(V_R^2 + V_I^2)
-    θ = atan(V_I, V_R)
+    Vr_lag, Vi_lag = _get_lagged_voltage(dynamic_device, device_states)
+    θ = atan(Vi_lag, Vr_lag)
 
     #Get Converter parameters
     converter = PSY.get_converter(dynamic_device)
@@ -564,7 +574,7 @@ function _update_inner_vars!(
         LVPL = get_LVPL_gain(Vmeas, Zerox, Brkpt, Lvpl1)
         Ip_sat = Ip <= LVPL ? Ip : LVPL
     end
-    G_lv = get_LV_current_gain(V_t, Lv_pnt0, Lv_pnt1)
+    G_lv = get_LV_current_gain(hypot(Vr_lag, Vi_lag), Lv_pnt0, Lv_pnt1)
     Iq_extra = max(K_hv * (V_t - Vo_lim), 0.0)
     Id_cnv = G_lv * Ip_sat
     Iq_cnv = -Iq - Iq_extra
@@ -1093,6 +1103,7 @@ function device_mass_matrix_entries!(
 )
     global_index = get_global_index(dynamic_device)
     mass_matrix_dera_entries!(mass_matrix, dynamic_device, global_index)
+    _mass_matrix_voltage_lag_entries!(mass_matrix, dynamic_device)
     return
 end
 
@@ -1137,6 +1148,14 @@ function device!(
         return
     end
 
+    _mdl_voltage_lag_ode!(
+        device_states,
+        output_ode,
+        voltage_r,
+        voltage_i,
+        global_vars[GLOBAL_VAR_SYS_FREQ_INDEX],
+        dynamic_device,
+    )
     Freq_Flag = PSY.get_Freq_Flag(get_device(dynamic_device))
     _mdl_ode_AggregateDistributedGenerationA!(
         device_states,
@@ -1266,7 +1285,7 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     output_ode[7] = dIp_dt
 
     #Calculate output current
-    θ = atan(voltage_i, voltage_r)
+    θ = _get_lagged_angle(dynamic_device, device_states)
     Iq_neg = -Iq
     I_r = real(complex(Ip_limited, Iq_neg) * exp(im * θ))
     I_i = imag(complex(Ip_limited, Iq_neg) * exp(im * θ))
@@ -1425,7 +1444,7 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     output_ode[10] = dIp_dt
 
     #Calculate output current
-    θ = atan(voltage_i, voltage_r)
+    θ = _get_lagged_angle(dynamic_device, device_states)
     Iq_neg = -Iq
     I_r = real(complex(Ip_limited, Iq_neg) * exp(im * θ))
     I_i = imag(complex(Ip_limited, Iq_neg) * exp(im * θ))

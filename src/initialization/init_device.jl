@@ -40,6 +40,7 @@ function initialize_dynamic_device!(
 
     #Initialize Machine and Shaft: V and I
     initialize_filter!(device_states, static, op, dynamic_device, initial_inner_vars)
+    _initialize_voltage_lag!(device_states, dynamic_device, static, op)
     #Initialize freq estimator
     initialize_frequency_estimator!(
         device_states,
@@ -522,6 +523,7 @@ function initialize_dynamic_device!(
     else
         @error "Unsupported value of Freq_Flag"
     end
+    _initialize_voltage_lag!(device_states, dynamic_wrapper, static, op)
 
     Vref =
         _start_V_ref(dynamic_device, static, op, get_system_base_power(dynamic_wrapper))
