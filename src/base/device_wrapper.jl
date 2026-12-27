@@ -249,7 +249,7 @@ end
 function DynamicWrapper(
     device::PSY.Source,
     dynamic_device::D,
-    ::OperatingPoint,
+    op::OperatingPoint,
     bus_ix::Int,
     ix_range,
     ode_range,
@@ -272,7 +272,7 @@ function DynamicWrapper(
         PSY.Source,
         BUS_MAP[PSY.get_bustype(PSY.get_bus(device))],
         Base.Ref(1.0),
-        Base.Ref(0.0),
+        Base.Ref(_start_V_ref(dynamic_device, device, op, sys_base_power)),
         Base.Ref(0.0),
         Base.Ref(0.0),
         Base.Ref(0.0),
@@ -401,6 +401,8 @@ _frequency_ref_pu(
 # the operating point.
 _start_V_ref(dynamic_device::PSY.DynamicInjection, device, op, Sbase) =
     PSY.get_V_ref(dynamic_device)
+
+_start_V_ref(::PSY.PeriodicVariableSource, device, op, Sbase) = 0.0
 
 function _start_V_ref(svc::PSY.CSVGN1, device, op, Sbase)
     # TODO: V_abs is the voltage magnitude on the high side of generator step-up transformer, if present.

@@ -811,7 +811,22 @@ end
     sys = build_equation_case()
     replace_reference_machine!(sys)
     add_svc!(sys, "svc"; base_power = base_power)
-    test_power_flow_voltages(run_equation_case(sys), sys)
+    sim = run_equation_case(sys)
+    test_power_flow_voltages(sim, sys)
+
+    # A start from the same states without initialization has the same voltage reference
+    restarted = Simulation(
+        ResidualModel,
+        sys,
+        mktempdir(),
+        (0.0, 1.0);
+        initialize_simulation = false,
+        initial_conditions = sim.x0_init,
+    )
+    @test restarted.status == PSID.BUILT
+    get_reference(sim) =
+        PSID.get_V_ref(PSID.get_dynamic_wrapper(PSID.get_simulation_inputs(sim), "svc"))
+    @test get_reference(restarted) ≈ get_reference(sim)
 end
 
 const LINE_12 = "BUS 1-BUS 2-i_1"
