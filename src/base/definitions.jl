@@ -284,13 +284,8 @@ const FREQUENCY_RETURN_VOLTAGE = 0.33
 # Time (s) above the second voltage before the controls measure again
 const FREQUENCY_RETURN_DELAY = 0.05
 
-# Time constant (s) of a measured frequency without one in the data of its control
+# Time constant (s) of a measured frequency of a model without `T_freq`
 const FREQUENCY_MEASUREMENT_TIME = 0.02
-
-# Time constant (s) of the lag of the voltage that sets the current of a DERA and a REGCA, and the
-# entry in their `ext` that replaces it
-const VOLTAGE_LAG_TIME = 1e-3
-const VOLTAGE_LAG_KEY = "voltage_filter_time_constant"
 
 # Time constant (s) of the lag of the fuel signal that the acceleration limiter of GGOV1 starts from
 const ACCELERATION_LIMIT_TIME = 1e-3

@@ -15,42 +15,16 @@ _has_voltage_lag(::Union{PSY.AggregateDistributedGenerationA, RegcaInverter}) = 
 
 _read_lag_time(::PSY.DynamicInjection) = 0.0
 _read_lag_time(dera::PSY.AggregateDistributedGenerationA) =
-    _read_lag_time(PSY.get_ext(dera), dera)
+    _check_lag_time(PSY.get_T_vlag(dera), dera)
 _read_lag_time(inverter::RegcaInverter) =
-    _read_lag_time(PSY.get_ext(PSY.get_converter(inverter)), inverter)
+    _check_lag_time(PSY.get_T_vlag(PSY.get_converter(inverter)), inverter)
 
-function _read_lag_time(ext::Dict{String, Any}, device)
-    value = get(ext, VOLTAGE_LAG_KEY, VOLTAGE_LAG_TIME)
-    T = _to_time_constant(value)
+# PowerSystems does not check the range for a part of an inverter.
+function _check_lag_time(T, device)
     isfinite(T) && T >= 0.0 && return T
     error(
-        "Device $(PSY.get_name(device)): `$VOLTAGE_LAG_KEY` in the `ext` is $(repr(value)). It must be a time in seconds, zero or more.",
+        "Device $(PSY.get_name(device)): `T_vlag` = $T. It must be a time in seconds, zero or more.",
     )
-end
-
-_to_time_constant(value::Real) = Float64(value)
-_to_time_constant(::Bool) = NaN
-_to_time_constant(::Any) = NaN
-
-_has_lag_time(part) = haskey(PSY.get_ext(part), VOLTAGE_LAG_KEY)
-
-function _check_inverter_data(
-    ::PSY.RenewableEnergyConverterTypeA,
-    device::PSY.DynamicInverter,
-)
-    _has_lag_time(device) &&
-        @warn "Device $(PSY.get_name(device)): `$VOLTAGE_LAG_KEY` has no effect in the `ext` of the DynamicInverter. Set it in the `ext` of its RenewableEnergyConverterTypeA."
-    return
-end
-
-# The voltage of the filter capacitor sets the angle of this form.
-function _check_inverter_data(
-    converter::PSY.RenewableEnergyVoltageConverterTypeA,
-    device::PSY.DynamicInverter,
-)
-    (_has_lag_time(converter) || _has_lag_time(device)) &&
-        @warn "Device $(PSY.get_name(device)): `$VOLTAGE_LAG_KEY` has no effect on a RenewableEnergyVoltageConverterTypeA."
-    return
 end
 
 # At an algebraic voltage and with a time constant of zero, the current of the device jumps with the
@@ -64,7 +38,7 @@ function _name_devices_without_lag(inputs::SimulationInputs)
         !get_DAE_vector(inputs)[get_bus_ix(wrapper)]
     ]
     isempty(names) && return ""
-    return " The current of $(join(names, ", ")) follows the voltage without a delay. This can also be a cause: try `$VOLTAGE_LAG_KEY` above zero."
+    return " The current of $(join(names, ", ")) follows the voltage without a delay. This can also be a cause: try `T_vlag` above zero."
 end
 
 _get_lag_index(wrapper::DynamicWrapper) = PSY.get_n_states(get_device(wrapper)) + 1
@@ -88,8 +62,8 @@ function _mass_matrix_voltage_lag_entries!(mass_matrix, wrapper::DynamicWrapper)
 end
 
 """
-Set the equations of the lag of the voltage, if the device has it. `T` is the entry
-`voltage_filter_time_constant` in the `ext` of the device, 1 ms without it, and
+Set the equations of the lag of the voltage, if the device has it. `T` is the field `T_vlag` of the
+DERA or of the `RenewableEnergyConverterTypeA`, 1 ms by default, and
 `s = Ω_b (ω_sys - 1)` is the slip of the network frame:
 
   - `RenewableEnergyConverterTypeA`: `T dVr_lag/dt = V_r - Vr_lag + T s Vi_lag` and

@@ -192,11 +192,12 @@ _check_reference_change(::PSY.DynamicInjection, pert, warned) = nothing
 _check_reference_change(inverter::PSY.DynamicInverter, pert, warned) =
     _check_reference_change(PSY.get_inner_control(inverter), pert, warned)
 _check_reference_change(::PSY.InnerControl, pert, warned) = nothing
-function _check_reference_change(::PSY.RECurrentControlB, pert, warned)
+function _check_reference_change(control::PSY.RECurrentControlB, pert, warned)
+    iszero(PSY.get_Ke(control)) || return
     name = PSY.get_name(pert.device)
     pert.signal == :P_ref && pert.ref_value < 0.0 && name ∉ warned || return
     push!(warned, name)
-    @warn "Device $name: the ControlReferenceChange at $(pert.time) s sets `P_ref` = $(pert.ref_value), and RECurrentControlB cannot take active power from the network. The lower limit of its active current is zero."
+    @warn "Device $name: the ControlReferenceChange at $(pert.time) s sets `P_ref` = $(pert.ref_value), and RECurrentControlB cannot take active power from the network. The lower limit of its active current is zero with `Ke = 0`."
     return
 end
 

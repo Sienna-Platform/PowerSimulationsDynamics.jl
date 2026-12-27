@@ -157,8 +157,8 @@ function current_limit_logic(
     I_max = PSY.get_I_max(inner_control)
     Iq_max = I_max
     Iq_min = -Iq_max
-    Ip_min = 0.0
     Ip_max = _remaining_current(I_max, Iq_cmd)
+    Ip_min = 0.0 - PSY.get_Ke(inner_control) * Ip_max
     return Ip_min, Ip_max, Iq_min, Iq_max
 end
 
@@ -171,7 +171,7 @@ function current_limit_logic(
 ) where {X <: ACCEPTED_REAL_TYPES}
     I_max = PSY.get_I_max(inner_control)
     Ip_max = I_max
-    Ip_min = 0.0
+    Ip_min = 0.0 - PSY.get_Ke(inner_control) * Ip_max
     Iq_max = _remaining_current(I_max, clamp(Ip_cmd, Ip_min, Ip_max))
     Iq_min = -Iq_max
     return Ip_min, Ip_max, Iq_min, Iq_max
