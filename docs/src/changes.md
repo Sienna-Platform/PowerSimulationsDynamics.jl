@@ -130,7 +130,7 @@ sim = Simulation(
 ```
 
 `all_lines_dynamic` and `all_branches_dynamic` still work.
-`all_branches_dynamic` gives an error if a branch is not a line.
+`all_branches_dynamic` gives an error if a branch has no dynamic model.
 See [Dynamic Branches](@ref).
 
 ### Impedance of a Branch
@@ -357,6 +357,7 @@ These corrections change the results of the model, or its start:
 
 ## New
 
+  - [Dynamic Branches](@ref): two-winding transformers, and buses without capacitance.
   - [`BusFault`](@ref): a three-phase fault with a clearing time, without a new admittance matrix.
   - [State Events](@ref): a perturbation that starts when a voltage, a current, a power or a state crosses a limit.
   - [`get_state_index`](@ref): the index of a state in the vector of all the states.

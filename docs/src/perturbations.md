@@ -31,6 +31,7 @@ When a [`BusFault`](@ref) clears, the simulation also solves the network from th
 Perturbations at the same time act together, in the order of the vector.
 A perturbation must be later than the start of the simulation.
 One after the end does not act, and gives a warning.
+Some perturbations cannot act at a bus without capacitance: see [Buses without Capacitance](@ref).
 
 Each new start adds an error with `IDA`, also if the perturbation is small.
 In a test with one machine, 40 perturbations in 10 seconds at a tolerance of `1e-6` increased the error of the rotor angle from 1.1e-4 to 1.1e-3 rad.

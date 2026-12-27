@@ -90,7 +90,7 @@ zoom = [
 
 # ### Step 6: Create the simulation with a dynamic line
 #
-# The keyword `dynamic_branches` takes the names of the lines to model with differential
+# The keyword `dynamic_branches` takes the names of the branches to model with differential
 # equations. The system does not change, so we use the same system and the same perturbation:
 
 sim_dyn = Simulation(

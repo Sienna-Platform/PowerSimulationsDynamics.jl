@@ -70,24 +70,115 @@ The shunt location of the transformer divides ``g + jb`` between the two ends.
 
 ## Dynamic Branches
 
-The keyword `dynamic_branches` of [`Simulation`](@ref) takes the names of the lines to model with differential equations, and `all_lines_dynamic = true` selects all lines.
-The simulation takes these lines out of the admittance matrix.
-The `System` does not change.
+A dynamic branch models the current of a branch with differential equations.
+The keyword `dynamic_branches` of [`Simulation`](@ref) takes the names of these branches:
 
-Dynamic network branches contribute directly to (1) by modifying the vector of complex currents.
-Their parameters are also the series resistance ``r`` and reactance ``x``, and a shunt
-capacitance at both ends ``(c_n, c_m)`` for a line ``\ell``. In addition, they define 3
-new additional differential equations per line (6 in total for real and imaginary part):
+```julia
+sim = Simulation(
+    ResidualModel,
+    sys,
+    pwd(),
+    (0.0, 20.0);
+    dynamic_branches = ["BUS 1-BUS 2-i_1"],
+)
+```
+
+`all_lines_dynamic = true` selects all lines, and `all_branches_dynamic = true` selects all AC
+branches.
+Lines and two-winding transformers have a dynamic model; the other branch types give an error.
+The system does not change, so the same system can be used with and without dynamic branches.
+A dynamic branch leaves the admittance matrix ``\boldsymbol{Y}`` and modifies the vector of
+complex currents in (1).
+
+### Series Current
+
+For a branch ``\ell`` with a series resistance ``r`` and reactance ``x``, the real and imaginary
+parts of the current are the states `Il_R` and `Il_I`:
 
 ```math
 \begin{align}
-    \frac{l}{\Omega_b} \frac{d\boldsymbol{i}_{\ell}}{dt} &= (\boldsymbol{v}_n - \boldsymbol{v}_m) - (r+jl) \boldsymbol{i}_{\ell} \\
-     \frac{c_n}{\Omega_b} \frac{d\boldsymbol{v}_n}{dt} &=  \boldsymbol{i}_n^{\text{cap}} - jc_n\boldsymbol{v}_n   \\
-      \frac{c_m}{\Omega_b} \frac{d\boldsymbol{v}_m}{dt} &= \boldsymbol{i}_m^{\text{cap}} - jc_m\boldsymbol{v}_m
+    \frac{x}{\Omega_b} \frac{d\boldsymbol{i}_{\ell}}{dt} &= \left(\frac{\boldsymbol{v}_n}{a} - \boldsymbol{v}_m\right) - (r+jx) \boldsymbol{i}_{\ell}
+\end{align}
+```
+
+where ``a = 1`` for a line.
+The branch takes the current ``\boldsymbol{i}_{\ell} / a^*`` from bus ``n`` and injects
+``\boldsymbol{i}_{\ell}`` into bus ``m``.
+
+### Capacitive Shunts
+
+The capacitive shunts of the dynamic branches add up at each bus.
+For a bus ``n`` with a total shunt ``c_n`` larger than zero, the voltage is a differential state:
+
+```math
+\begin{align}
+     \frac{c_n}{\Omega_b} \frac{d\boldsymbol{v}_n}{dt} &=  \boldsymbol{i}_n^{\text{cap}} - jc_n\boldsymbol{v}_n
+\end{align}
+```
+
+where ``\boldsymbol{i}_n^{\text{cap}}`` is the sum of all other currents into the bus.
+For a bus without such a shunt, the voltage is an algebraic variable: see [Buses without Capacitance](@ref).
+
+### Magnetizing Shunts
+
+An inductive shunt ``b_n < 0`` of a transformer adds a current with the states `Im_from_R` and
+`Im_from_I` (`Im_to_R` and `Im_to_I` at bus ``m``):
+
+```math
+\begin{align}
+     \frac{1}{\Omega_b} \frac{d\boldsymbol{i}_{\mu}}{dt} &= -b_n \boldsymbol{v}_n - j\boldsymbol{i}_{\mu}
 \end{align}
 ```
 
 Since all the values are in per unit, the reactance is equal to the inductance.
+
+### Buses without Capacitance
+
+The terminal bus between a step-up transformer and a machine or an inverter has no line charging, so its voltage is not a state.
+The simulation gives the voltage of each bus in one of these ways:
+
+| Bus                                                                         | Equation                                            |
+|:--------------------------------------------------------------------------- |:--------------------------------------------------- |
+| It has a capacitive shunt of a dynamic branch                               | The voltage is a differential state, as above       |
+| It has a conductance, a static branch or a device with an algebraic current | The current balance (1), which contains the voltage |
+| All currents are states with a known derivative, and it has no conductance  | The derivative of the current balance               |
+
+In the third kind of bus, no term of ``\sum \boldsymbol{i} = 0`` contains the voltage, so the balance cannot give it.
+The derivative of the balance does, because the voltage sets the rate of each inductive current:
+
+```math
+\begin{align}
+     0 &= \frac{1}{\Omega_b} \sum \frac{d\boldsymbol{i}}{dt} + k \sum \boldsymbol{i}, \qquad k = 1
+\end{align}
+```
+
+The voltage stays an algebraic variable, and the transformer and its terminal bus stay in the network and in the results.
+Two buses of this kind can be neighbors.
+
+The method is the index reduction of F. Majeau, J. D. Lara, E. Corona and B.-M. Hodge, [DAE Index Reduction for Electromagnetic Transient Models](https://arxiv.org/abs/2604.06582), applied here at the network bus.
+
+**Extra eigenvalues.** The term with ``k`` removes any imbalance of the currents, such as a rounding error of the start, with the time constant ``1 / (k \Omega_b)``, 2.7 ms at 60 Hz.
+It adds two real eigenvalues at ``-k \Omega_b``, -377 1/s at 60 Hz, for each of these buses.
+They belong to the method and not to the power system, so ignore them in a small signal analysis.
+
+**Devices.** The derivative of the current is available for:
+
+  - dynamic branches, with their tap, phase shift and magnetizing shunt
+  - generators with a `SauerPaiMachine`, a `MarconatoMachine` or an `AndersonFouadMachine`
+  - inverters with an `LCLFilter` that is differential and has a grid side inductance
+
+An induction machine has the capacitor `B_shunt` at its terminals, and that current is algebraic, so its bus keeps the current balance.
+An `ActiveConstantPowerLoad` has no derivative in the model yet.
+
+**Perturbations.** An inductive current cannot stop at once, so these perturbations give an error with the number of the bus:
+
+  - at a bus of the third kind: a [`GeneratorTrip`](@ref), a [`BranchTrip`](@ref), a [`BranchImpedanceChange`](@ref), a [`LoadChange`](@ref), a [`BusFault`](@ref), and a [`NetworkSwitch`](@ref) whose static network has entries at the bus. Entries below 5e-7 of the total admittance of the dynamic branches at the bus are rounding errors, and the simulation sets them to zero
+  - at a bus of the second kind: any perturbation that removes its last conductance or static device, such as a [`LoadTrip`](@ref). A device whose current does not depend on the magnitude of the voltage, such as an `ActiveConstantPowerLoad`, a `RenewableEnergyConverterTypeA` with a large source impedance or a constant current load, does not count. This error comes at the time of the perturbation
+
+A fault at the other side of the transformer has no such limit.
+
+A callback of your own has no such check.
+It must not add a load at a bus of the third kind: the run finishes without a message, but the current of the load appears with the time constant of 2.7 ms, and not at once.
 
 A detail discussion about the effects of different line models in the modeling of inverters
 is presented in [Grid Forming Inverter Small Signal Stability: Examining Role of Line and Voltage Dynamics](https://ieeexplore.ieee.org/document/9255030)

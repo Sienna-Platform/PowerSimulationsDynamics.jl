@@ -38,11 +38,12 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 `src/base/`, the simulation:
 
 - `definitions.jl`, `ports.jl`, `global_variables.jl`: constants, inner variables, status enum, and the states that each component reads.
-- `operating_point.jl`: `OperatingPoint`, the solved power flow with voltages by bus and powers by unit.
+- `operating_point.jl`: `OperatingPoint`, the solved power flow with voltages by bus and powers by unit, and the checks of the dynamic models before a build.
 - `device_wrapper.jl`, `branch_wrapper.jl`: wrappers of PSY components with their indexes in the state vector.
 - `simulation_inputs.jl`: `SimulationInputs`, with the wrappers, the Ybus, the mass matrix and the index ranges.
 - `simulation_model.jl`, `system_model.jl`: the formulations, and `SystemModel`, the function that the solver calls, with its inputs and its cache.
 - `frequency_reference.jl`: `ReferenceBus` and `ConstantFrequency`, which give the speed of the network frame.
+- `algebraic_bus.jl`: buses without capacitance that connect dynamic branches.
 - `voltage_lag.jl`: extra states for the lag of the voltage of a bus.
 - `switched_blocks.jl`: blocks that change their equations at a limit. Only events change their side.
 - `perturbations.jl`, `network_perturbations.jl`, `load_perturbations.jl`: perturbation types and their effect on the inputs. The network file also has the entries of the Ybus.
@@ -106,6 +107,7 @@ A zero on the diagonal of `M` makes an equation algebraic: the network without d
 - **Frame speed.** `ω_sys` is only for the change of frame. A control reads a physical speed, such as that of its machine or PLL.
 - **Start values must converge.** A failed start gives `BUILD_FAILED` with the cause in the log. Do not hide it with a default value or a looser tolerance.
 - **Errors name the device.** Data that a user can give needs an `IS.ConflictingInputsError` or an `error` with the name of the device, the value and the remedy. `IS.@assert_op` is only for internal conditions.
+- **Order of components.** A `System` stores its components in a `Dict`. Use `_sort_by_name` where the order gives indexes.
 - **Type piracy.** The wrappers and `src/utils/psy_utils.jl` add methods to PSY functions. Do not add one for a type that PSID does not own.
 
 ## Recipe: add a device model

@@ -98,6 +98,9 @@ The state ``x`` is then algebraic too, with the equation ``0 = \dot{x} - \dot{u}
 If ``g_y`` is still singular, the analysis throws an error that names the variables that the equations do not determine.
 [`linearize`](@ref) uses the same reduction.
 
+Each bus whose voltage comes from the derivative of the current balance adds two real eigenvalues at ``-\Omega_b``, -377 1/s at 60 Hz.
+They belong to the method and not to the power system: see [Buses without Capacitance](@ref).
+
 ## Damping, participation factors and mode shapes
 
 [`small_signal_analysis`](@ref) returns the results of the reduced system:
