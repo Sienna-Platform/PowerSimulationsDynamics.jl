@@ -34,6 +34,7 @@ These devices count:
 
 No other device counts.
 Without a device that counts, in the system or in the island, the result is `NaN`.
+[`get_islands`](@ref) gives the islands and the times when they changed.
 An inverter with a droop or an oscillator has a speed but no inertia in its data, and a grid-following inverter has neither.
 An induction motor has an inertia, but its speed is not that of a voltage.
 An infinite source has no finite inertia, so the result is the frequency of the units and not that of the source.
@@ -86,6 +87,8 @@ The control of a grid-forming inverter holds the voltage of its capacitor behind
 Grid-following inverters, renewable plants, motors and loads have no part in the formula.
 They have no voltage with a speed of its own: their currents follow the voltage of the bus, and a PLL measures the frequency but does not set it.
 Their buses get the frequency from the rest of the network.
+While an island has only such units, the frequency of its buses is the derivative of the voltage angle.
+It needs all the steps of the solver, so it is `NaN` after a run with `saveat`, with a warning.
 
 For any other model, the functions for a bus give a warning, because they do not know if it holds a voltage.
 To give a new model a weight, add a method of `PowerSimulationsDynamics._internal_impedance` with the impedance between its internal voltage and its bus, and a method of `PowerSimulationsDynamics.compute_frequency` with the speed of this voltage.
@@ -137,7 +140,7 @@ The speed of an `ActiveVirtualOscillator` changes within about 1 ms, so the rate
   - A rate of change uses only points on one side of an event, so a jump gives no peak.
   - A fault or a load is a shunt and does not change the weights.
   - While the voltage of the bus is below 0.3 per unit, the frequency and its rate of change are `NaN`. The angle of such a small voltage does not define a frequency. The limit is a choice of this package.
-  - A bus without a path of branches to a known speed gives `NaN`.
+  - A bus without a path of branches to a source or a motor gives `NaN`.
 
 ## Reference
 

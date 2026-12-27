@@ -51,6 +51,7 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 - `event_solve.jl`, `failure_diagnosis.jl`: the algebraic equations after an event, and the causes of a run that fails.
 - `device_evaluation.jl`, `output_functions.jl`: one device on its own with its inputs and outputs, and the outputs as functions of the state vector.
 - `branch_state.jl`: which static branches are in service during a run, for the events and for the results.
+- `islands.jl`: the parts of the network without a connection between them, and the parts without a source.
 - `synchronism.jl`: loss of synchronism and `critical_clearing_time`.
 - `simulation.jl`, `simulation_initialization.jl`, `initial_condition_refinement.jl`: build, start values and `execute!`.
 - `trust_region.jl`: the nonlinear solver of the refinement and of the events. The start of each device is a closed form.

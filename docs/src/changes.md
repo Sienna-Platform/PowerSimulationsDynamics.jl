@@ -293,6 +293,17 @@ In 0.16 the order could change between sessions, so do not use a saved vector of
   - A [`ControlReferenceChange`](@ref) that has no effect at the start of the simulation gives a warning with the references that act there. 0.16 gave no message. An example is `P_ref` of a unit with `DEGOV`, if its stabilizer does not read `P_ref`.
   - A [`PerturbState`](@ref) of an algebraic state is an error.
 
+### Split Networks
+
+0.16 did not support islands, and it gave no message about them.
+
+  - Each part of a split network that has a source runs as a system of its own. The connection of two islands gives a warning.
+  - An island without a source gets zero voltage, and the run goes on with a warning. In 0.16 the equations of its loads were not defined at zero voltage. When it connects again, its loads come back.
+  - An island with only grid-following inverters gives a warning, because nothing holds its frequency.
+  - An island that has loads and no available unit at the start stops the build. The error names its buses.
+
+See [Islands](@ref).
+
 ### Modes and Stability
 
   - The participation factors of one eigenvalue sum to one. In 0.16 those of one state did, so the state with the largest factor can change.
@@ -374,6 +385,7 @@ These corrections change the results of the model, or its start:
   - [`summary_mode_shape`](@ref) for the shape of a mode.
   - [Large Systems](@ref): the option `sparse_jacobian`, and KLU for `IDA`.
   - The second simulation of a session starts faster, because systems of all sizes share the compiled Jacobian of a model.
+  - [`get_islands`](@ref): the islands of the network, and the times when they changed.
   - [Frequency Results](@ref): the frequency of a bus and of the center of inertia, and their rates of change.
   - [`CenterOfInertia`](@ref) as the frequency reference.
   - The option `power_flow` of [`Simulation`](@ref): start from your own power flow.
