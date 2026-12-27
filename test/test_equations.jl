@@ -42,23 +42,11 @@ include(joinpath(TEST_FILES_DIR, "utils/system_base.jl"))
     @test x0[1] ≈ x0[2] atol = 1e-6
 end
 
-@testset "ReferenceBus warns about the trip of its unit" begin
-    sys = build_equation_case()
-    text = "The network frame has the speed of generator-101-1"
-    unit_trip(name, time) = GeneratorTrip(time, event_device(sys, name))
-    low_voltage(name) =
-        StateEvent(ControlOutput("BUS 3", :Vm), t -> unit_trip(name, t); below = 0.5)
-    count_warnings(frequency_reference, event) = count(
-        text,
-        event_log(event_simulation(MassMatrixModel, sys, [event]; frequency_reference)),
-    )
-    reference, other = "generator-101-1", "generator-102-1"
-    @test count_warnings(ReferenceBus(), unit_trip(reference, 0.5)) == 1
-    @test count_warnings(ReferenceBus(), low_voltage(reference)) == 1
-    @test count_warnings(ReferenceBus(), unit_trip(other, 0.5)) == 0
-    @test count_warnings(ConstantFrequency(), unit_trip(reference, 0.5)) == 0
-end
+nonzero_eigenvalues(sim) =
+    filter(λ -> abs(λ) > 1e-3, small_signal_analysis(sim).eigenvalues)
 
+# A transformer adds magnetizing currents and a complex ratio to the lines. Single precision holds
+# all its entries in the Ybus exactly: cos(alpha) = 1599 / 1601 and sin(alpha) = 80 / 1601.
 function replace_line_with_transformer!(sys)
     line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
     remove_component!(sys, line)
@@ -85,6 +73,58 @@ function replace_line_with_transformer!(sys)
     )
     add_component!(sys, transformer)
     return
+end
+
+@testset "Three reference frames for the same network, $model, $name" for (model, solver) in
+                                                                          (
+        (ResidualModel, IDA()),
+        (MassMatrixModel, Rodas5P()),
+    ),
+    (name, unit) in (
+        ("machine", equation_generator(machine_marconato())),
+        ("inverter", equation_inverter),
+    )
+
+    sys = set_exact_lines!(build_equation_case(unit))
+    replace_line_with_transformer!(sys)
+    machine = get_component(DynamicGenerator, sys, "generator-101-1")
+    frames = (ReferenceBus(), ConstantFrequency(), CenterOfInertia())
+    sims = map(frames) do frequency_reference
+        Simulation(
+            model,
+            sys,
+            mktempdir(),
+            (0.0, 5.0),
+            ControlReferenceChange(0.1, machine, :P_ref, 1.4);
+            all_branches_dynamic = true,
+            frequency_reference = frequency_reference,
+        )
+    end
+
+    # The frames differ only in eigenvalues at zero
+    λ_turning, λ_others... = nonzero_eigenvalues.(sims)
+    for λ in λ_others
+        @test length(λ_turning) == length(λ)
+        @test maximum(abs, λ_turning - λ) < 1e-4
+    end
+
+    runs = map(sims) do sim
+        x0 = copy(sim.x0_init)
+        @test execute!(sim, solver; abstol = 1e-9, reltol = 1e-9, saveat = 0.01) ==
+              PSID.SIMULATION_FINALIZED
+        @test sim.x0_init == x0
+        read_results(sim)
+    end
+    speed(run) = get_state_series(run, ("generator-101-1", :ω))
+    @test maximum(abs, speed(runs[2])[2] .- 1.0) > 0.01
+    @test frame_difference(runs, speed) < 1e-6
+    for bus in 101:103
+        @test frame_difference(runs, run -> get_voltage_magnitude_series(run, bus)) < 1e-6
+    end
+    for unit in ("generator-101-1", "generator-102-1")
+        @test frame_difference(runs, run -> get_activepower_series(run, unit)) < 1e-6
+        @test frame_difference(runs, run -> get_reactivepower_series(run, unit)) < 1e-6
+    end
 end
 
 equation_csvgn1(source) = CSVGN1(;
@@ -639,6 +679,7 @@ function allocated_by_branch(states, ode, V::Vector{Float64}, I::Vector{Float64}
         current(2),
         current(3),
         current(4),
+        1.01,
         branch,
     )
 end
@@ -747,11 +788,10 @@ end
 end
 
 # Active power of DER_A with Freq_flag = 1, from Figure 2 of its public specification (WECC, June
-# 2019). States: measured voltage and power order, integrator, ramp, power order, Ip, measured
-# frequency
+# 2019). States: measured voltage and power order, integrator, ramp, power order, Ip
 function dera_diagram!(du, x, (d, P_ref, ω, V), t)
-    Vm, Pm, integral, ramp, P_ord, Ip, Fm = x
-    ω_error = 1.0 - Fm
+    Vm, Pm, integral, ramp, P_ord, Ip = x
+    ω_error = 1.0 - ω(t)
     ω_error = sign(ω_error) * max(abs(ω_error) - d.fdbd_pnts[2], 0.0)
     droop = min(d.D_dn * ω_error, 0.0) + max(d.D_up * ω_error, 0.0)
     e = P_ref(t) - Pm + droop
@@ -765,7 +805,6 @@ function dera_diagram!(du, x, (d, P_ref, ω, V), t)
     du[4] = clamp((y - ramp) / 1e-4, d.dP_lim.min, d.dP_lim.max)
     du[5] = (ramp - P_ord) / max(d.Tpord, 1e-4)
     du[6] = (P_ord / Vm - Ip) / d.Tg
-    du[7] = (ω(t) - Fm) / d.Trf
     return
 end
 
@@ -800,12 +839,12 @@ end
     results, times = read_results(sim), 0.0:0.01:4.0
     solution = get_solution(results)
     index = PSID.make_global_state_map(sim.inputs)
-    ω(t) = solution(t; idxs = index["generator-101-1"][:ω])
+    ω(t) = filter_output(solution, sim.inputs, "unit", unit.Trf, t)
     V(t) = hypot(solution(t; idxs = 2), solution(t; idxs = 5))
     P_ref(t) = t < 0.1 ? P0 : P0 + P_step
-    names = [:Vmeas, :Pmeas, :Power_PI, :dPord, :Pord, :Ip, :Fmeas]
+    names = [:Vmeas, :Pmeas, :Power_PI, :dPord, :Pord, :Ip]
     ix = [index["unit"][state] for state in names]
-    x0 = [V(0.0), P0, P0, P0, P0, P0 / V(0.0), 1.0]
+    x0 = [V(0.0), P0, P0, P0, P0, P0 / V(0.0)]
     @test sim.x0_init[ix] ≈ x0 atol = 1e-6
     no_limits!(x, p, t) = nothing
     p = (unit, P_ref, ω, V)
@@ -817,7 +856,7 @@ end
     @test abs(P[end] - P0) > 0.05
 end
 
-# System, and the name of the device that takes the speed of the frame as its measured frequency
+# System, and the name of the device that measures the frequency of its bus, if any
 const MEASURED_FREQUENCY_CASES = (
     ("DERA", build_equation_dera_case(1), "unit"),
     ("DERA without frequency control", build_equation_dera_case(0), nothing),
@@ -846,14 +885,13 @@ const MEASURED_FREQUENCY_CASES = (
 
 @testset "The devices that measure a frequency, $name" for (name, sys, unit) in
                                                            MEASURED_FREQUENCY_CASES
-    text = "measured frequency: $unit"
-    for (frame, has_warning) in
-        ((ConstantFrequency(), !isnothing(unit)), (ReferenceBus(), false))
-        logs, _ = Test.collect_test_logs() do
-            PSID.SimulationInputs(MassMatrixModel, sys, frame)
-        end
-        @test any(log -> occursin("measured frequency", log.message), logs) == has_warning
-        @test any(log -> occursin(text, log.message), logs) == has_warning
+    injectors(frame) =
+        PSID.SimulationInputs(MassMatrixModel, sys, frame).dynamic_injectors
+    for frame in (ConstantFrequency(), ReferenceBus())
+        logs, wrappers = Test.collect_test_logs(() -> injectors(frame))
+        measuring = filter(w -> :θ_freq in PSY.get_states(w), wrappers)
+        @test get_name.(measuring) == (isnothing(unit) ? [] : [unit])
+        @test !any(log -> occursin("constant frequency", log.message), logs)
     end
 end
 
@@ -1952,14 +1990,12 @@ end
         filter(!isnothing, get_dynamic_injector.(get_components(StaticInjection, sys)))
     test_data_of_user(sys)
 
-    # A control that measures the speed of the frame needs one that follows the network.
-    is_measured = any(PSID._measures_frame_speed, devices)
-    frames = is_measured ? (ReferenceBus(),) : (ReferenceBus(), ConstantFrequency())
+    frames = (ReferenceBus(), ConstantFrequency(), CenterOfInertia())
     sims = map(frame -> run_load_step(sys, frame), frames)
     test_series_of_model(first(sims))
     runs = read_results.(sims)
     # A frame that turns at constant speed would hide the difference
-    speed = last(get_frequency_series(last(runs), "generator-101-1"))
+    speed = last(get_frequency_series(runs[2], "generator-101-1"))
     @test maximum(abs, speed .- 1.0) > 1e-3
     for bus in 101:103
         @test frame_difference(runs, run -> get_voltage_magnitude_series(run, bus)) < 1e-6

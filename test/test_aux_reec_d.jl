@@ -174,9 +174,11 @@ end
     p = with_plant(options)
     # With two integrators that come to their limits, as in the cases above
     limit = p.Q_Flag ? 5e-5 : 1e-5
+    # Below 0.3 pu, PSID holds the frequency that it measures.
+    drop = p.plant.active.Freq_Flag ? :sag : :fault
     signal =
         p.PF_Flag ? () : (p.plant.reactive.Ref_Flag ? (:V_ref,) : (:Q_ref,))
-    for kind in (:P_ref, signal..., :angle_jump, :fault)
+    for kind in (:P_ref, signal..., :angle_jump, drop)
         sys = reec_case(p; P)
         s, u = reec_start(sys, p; P)
         test_regc_reference(name, sys, p, kind, s, u; limit)
@@ -598,6 +600,11 @@ end
         text = "$REGC: the ControlReferenceChange at 0.1 s sets :$unused, which has no effect at the start of the simulation. The references that act at the start: $used."
         @test occursin(text, log)
     end
+end
+
+@testset "REEC_D has no weight in the frequency of the buses" begin
+    unit = get_component(PSY.DynamicInverter, reec_case(reec_parameters()), REGC)
+    @test isnothing(@test_logs PSID._check_impedance(PSID._internal_impedance(unit), unit))
 end
 
 @testset "REEC_D is type stable: $name" for (name, flags) in

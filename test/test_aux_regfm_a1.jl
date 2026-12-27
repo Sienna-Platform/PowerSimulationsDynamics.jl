@@ -626,6 +626,24 @@ end
     end
 end
 
+@testset "REGFM_A1 sets the frequency of its bus, $name" for (name, build) in (
+    ("next to a source", infinite_bus_case),
+    ("in an island", () -> island_case(add_gfm!)),
+)
+    sys = build()
+    step = ControlReferenceChange(0.1, gfm_unit(sys), :P_ref, 0.7)
+    sim = gfm_simulation(sys, step; tspan = (0.0, 1.0))
+    @test execute!(sim, Rodas5P(); abstol = 1e-10, reltol = 1e-10) ==
+          PSID.SIMULATION_FINALIZED
+    res = read_results(sim)
+    ts, h = collect(0.2:0.01:0.99), 1e-5
+    θ(t) = last(get_voltage_angle_series(res, 102; dt = t))
+    ω_angle = 1.0 .+ (θ(ts .+ h) .- θ(ts .- h)) ./ (2h * GFM_W0)
+    ω = last(get_frequency_series(res, 102; dt = ts))
+    @test maximum(abs, ω_angle .- 1.0) > 1e-4
+    @test maximum(abs, ω .- ω_angle) < 0.1 * maximum(abs, ω_angle .- 1.0)
+end
+
 @testset "REGFM_A1 output series after a trip and with an InputSignal" begin
     sys = infinite_bus_case()
     series = gfm_series(run_gfm(sys, GeneratorTrip(0.1, gfm_unit(sys)); tspan = (0.0, 0.5)))

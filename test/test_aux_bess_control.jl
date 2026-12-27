@@ -693,3 +693,9 @@ end
     @test maximum(abs, series[1] .- first(series[1])) > 1e-2
     @test maximum(abs, series[1] .- series[2]) < 1e-6
 end
+
+@testset "The battery control has no weight in the frequency of the buses" begin
+    battery = only(get_components(DynamicInverter, two_machine_case(bess_parameters())))
+    impedance = PSID._internal_impedance(battery)
+    @test isnothing(@test_logs PSID._check_impedance(impedance, battery))
+end

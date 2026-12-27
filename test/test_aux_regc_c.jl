@@ -323,6 +323,12 @@ end
     @test_logs min_level = Logging.Warn inputs(equal)
 end
 
+@testset "REGC_C with a plant control that follows the grid has no weight in the bus frequency" begin
+    sys = regc_case(regc_parameters())
+    unit = get_component(PSY.DynamicInverter, sys, REGC)
+    @test isnothing(@test_logs PSID._check_impedance(PSID._internal_impedance(unit), unit))
+end
+
 @testset "REGC_C is type stable" begin
     for Rate_Flag in (true, false), PQ_Flag in (true, false)
         p = regc_parameters(; Rate_Flag, PQ_Flag, Iqr_lims = (min = -2.0, max = 2.0))

@@ -685,7 +685,7 @@ function PSID.mdl_outer_ode!(
     S = V * conj(I)
 
     active_ode, active_states = view(ode, active_ix), view(states, active_ix)
-    ω_plant = ω_sys
+    ω_plant = PSID._get_plant_frequency(dynamic_device, device_states, inner_vars, ω_sys)
     P_ref = _plant_active_reference!(
         active_ode,
         active_states,
@@ -981,7 +981,7 @@ PSID._start_Q_ref(control::ReactiveRenewableControllerAD, _, _, _, _) =
     PSY.get_Q_ref(control)
 
 # Without a droop, the frequency has no effect.
-PSID._measures_frame_speed(control::ActiveRenewableControllerAD) =
+PSID._measures_frequency(control::ActiveRenewableControllerAD) =
     _uses_plant(control) &&
     !(iszero(PSY.get_D_dn(control)) && iszero(PSY.get_D_up(control)))
 
@@ -991,3 +991,8 @@ function PSID._dead_bands(control::ReactiveRenewableControllerAD)
     _uses_plant(control) || return (;)
     return (V_ref = PSY.get_dbd_pnts(control), Q_ref = PSY.get_dbd_pnts(control))
 end
+
+################################## Frequency of the buses ##################################
+
+# The current of the inverter follows the voltage.
+PSID._internal_impedance(::ActiveRenewableControllerAD, ::Any, ::Any) = nothing

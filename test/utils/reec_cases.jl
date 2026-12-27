@@ -161,15 +161,19 @@ plant_voltage(r, V, I) =
 
 # Plant control REPC_A: the references of the electrical control, and the rates of its states, which
 # are the measured power, the integrator, the output, the same three for the reactive power or the
-# voltage. The source holds the frequency at its nominal value.
+# voltage, and the angle of the frequency measurement
 function reec_plant(c, V, I, p, u)
     a, r = p.plant
-    P_f, x_P, P_ext, y_f, x_Q, z_Q = c
+    P_f, x_P, P_ext, y_f, x_Q, z_Q, θ_f = c
     S = V * conj(I)
     active_rates = reactive_rates = (0.0, 0.0, 0.0)
+    dθ_f = 0.0
     P_ref, Q_ref = u.P, p.Q_Flag && !p.V_Flag ? u.V : u.Q
     if a.Plant_Flag && a.Freq_Flag
-        y, dx = plant_pi(regc_bound(u.P - P_f, a.fe_lim...), x_P, a.K_pg, a.K_ig, a.P_lim)
+        dθ_f = angle(V * cis(-θ_f)) / 0.02
+        Δω = plant_dead_band(-dθ_f / REGC_W0, a.fdbd_pnts)
+        error = u.P + (Δω < 0.0 ? a.D_dn : a.D_up) * Δω - P_f
+        y, dx = plant_pi(regc_bound(error, a.fe_lim...), x_P, a.K_pg, a.K_ig, a.P_lim)
         active_rates = ((real(S) - P_f) / a.T_p, dx, (y - P_ext) / a.T_g)
         P_ref = P_ext
     end
@@ -182,7 +186,7 @@ function reec_plant(c, V, I, p, u)
         reactive_rates = ((measured - y_f) / r.T_fltr, dx, dz)
         Q_ref = z_Q + r.T_ft * dz
     end
-    return P_ref, Q_ref, (active_rates..., reactive_rates...)
+    return P_ref, Q_ref, (active_rates..., reactive_rates..., dθ_f)
 end
 
 reec_control(c, V, I, p, u) = reec_signals(c, V, I, p, u)[1:4]
@@ -192,7 +196,7 @@ function reec_signals(c, V, I, p, u)
     is_blocked = out > 0.0 || is_on(t_blk)
     S = V * conj(I)
     Vm = max(Vf, 0.01)
-    P_ref, Q_ref, plant_rates = reec_plant(view(c, 17:22), V, I, p, u)
+    P_ref, Q_ref, plant_rates = reec_plant(view(c, 17:23), V, I, p, u)
     dP_rl = regc_bound((P_ref - P_rl) / 1e-3, p.dP_lim...)
     P_in = p.dP_lim.max < 99.0 ? P_rl : P_ref
     Ip = P_ord / Vm
@@ -315,7 +319,7 @@ function reec_start(sys, p; P = 0.7, V = 1.02)
     r = p.plant.reactive
     V_plant = r.Plant_Flag ? plant_voltage(r, V, I) : signal
     y = r.Plant_Flag && r.Ref_Flag ? V_plant : u.Q
-    plant = [P, P, P, y, signal, signal]
+    plant = [P, P, P, y, signal, signal, s[7]]
     u = (; u..., Q = r.Plant_Flag ? u.Q : Q, V = V_plant, V_ref0, QP = Q / P)
     return [
         s[1:11];

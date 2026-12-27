@@ -440,7 +440,7 @@ function PSID.initialize_dynamic_device!(
     Vm, θ = PSID.get_voltage(op, PSY.get_bus(static))
     # Voltage and current in the frame of the PLL, which has the angle of the voltage
     I0 = complex(P0, -Q0) / Vm
-    E0 = Vm + complex(get_Re(device), get_XL(device)) * I0
+    E0 = Vm + PSID._internal_impedance(device) * I0
     Id0, Iq0 = reim(I0)
 
     Id_max, Iq_max = _current_limits(device, Id0, Iq0)
@@ -526,6 +526,13 @@ function PSID.compute_output_current(
     end
     return ts, first.(current), last.(current)
 end
+
+PSID._internal_impedance(device::REGFM_B1) = complex(get_Re(device), get_XL(device))
+# At the active current limit, `ω_m` is not the speed of the internal voltage.
+PSID._inertias(device::REGFM_B1) = ((nothing, PSY.get_H(device)),)
+# The integrator of the PLL has this speed in the long run, and it does not jump at an event.
+PSID._get_frame_speed(wrapper::PSID.DynamicWrapper{REGFM_B1}, ::Nothing) =
+    (PSID.get_global_index(wrapper)[:x_PLL], 1.0)
 
 # Speed of the internal voltage. It is the virtual speed `ω_m` while the angle is free, and the
 # speed of the PLL plus that of the limit while the active current limit holds the angle.

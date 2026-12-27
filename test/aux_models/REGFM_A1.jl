@@ -409,6 +409,9 @@ function PSID.compute_output_current(
     return ts, ratio .* first.(unit_current), ratio .* last.(unit_current)
 end
 
+# The internal voltage behind the coupling impedance turns at the frequency of the droop.
+PSID._internal_impedance(device::REGFM_A1) = _coupling_impedance(device)
+
 function PSID.compute_frequency(
     res::SimulationResults,
     device::REGFM_A1,

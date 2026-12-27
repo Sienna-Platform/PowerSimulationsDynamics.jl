@@ -197,6 +197,35 @@ end
     end
 end
 
+@testset "Transformer with the machine at the reference bus of a system without a source" begin
+    # The frame turns at the speed of the machine at bus 101, which changes with the fault.
+    build(machine) = build_three_bus_case(fixed_generator(machine))
+    fault = BusFault(0.02, 0.06, 102; r = 0.05)
+    sys = build(machine_sauerpai())
+    generator = get_component(ThermalStandard, sys, UNIT_NAME)
+    PSY.set_reactive_power_setpoint!(generator, 0.1 * u"SU")
+    add_step_up_transformer!(sys, 104; STEP_UP...)
+    a = run_bus_case(MassMatrixModel, Rodas5P(), sys, fault)
+
+    current =
+        complex(initial_state(a, ("step-up", :Il_R)), initial_state(a, ("step-up", :Il_I)))
+    power = initial_voltage(a, 102) * conj(current)
+    base_ratio = PSY.get_base_power(generator) / PSY.get_base_power(sys)
+    merged_sys = build(machine_sauerpai_with((values(STEP_UP) .* base_ratio)...))
+    generator = get_component(ThermalStandard, merged_sys, UNIT_NAME)
+    PSY.set_bustype!(PSY.get_bus(generator), ACBusTypes.PQ)
+    PSY.set_active_power_setpoint!(generator, real(power) * u"SU")
+    PSY.set_reactive_power_setpoint!(generator, imag(power) * u"SU")
+    b = run_bus_case(MassMatrixModel, Rodas5P(), merged_sys, fault; start = a)
+
+    names = [(UNIT_NAME, s) for s in (:eq_p, :ed_p, :ψd_pp, :ψq_pp, :δ, :ω)]
+    ts = 0.0:1e-4:0.15
+    @test maximum(abs(state_at(a, n, t) - state_at(b, n, t)) for n in names, t in ts) < 1e-6
+    @test maximum(abs(voltage_at(a, 102, t) - voltage_at(b, 102, t)) for t in ts) < 1e-6
+    speed(t) = state_at(a, ("generator-101-1", :ω), t)
+    @test maximum(abs(speed(t) - 1.0) for t in ts) > 1e-3
+end
+
 largest_motion(sim) =
     maximum(u -> maximum(abs, u - sim.x0_init), read_results(sim).solution.u)
 

@@ -519,3 +519,8 @@ end
 
 PSID._dead_bands(reactive::ReactiveOuterBESSController) =
     get_FL_Q(reactive) == 2 ? (V_ref = (-get_db_q(reactive), get_db_q(reactive)),) : (;)
+
+################################## Frequency of the buses ##################################
+
+# The current of the battery follows the voltage.
+PSID._internal_impedance(::ActiveOuterBESSController, ::Any, ::Any) = nothing

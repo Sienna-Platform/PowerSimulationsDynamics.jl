@@ -1809,6 +1809,50 @@ const SAME_MATRIX_CASES = [
     end
 end
 
+@testset "The frequency after a change that follows a NetworkSwitch" begin
+    ts = collect(0.02:0.04:0.5)
+    frequency(sys, changes) =
+        last(get_frequency_series(run_branch_case(sys, changes), 102; dt = ts))
+    test_same_frequency(sys, changes, expected) =
+        @test frequency(sys, changes) ≈ frequency(sys, expected) atol = 1e-7
+
+    sys = build_single_transformer()
+    new_tap(time; data...) = switch_without(
+        sys,
+        time,
+        "test-branch";
+        change! = replace_data(
+            TwoWindingTransformer,
+            TEST_TRANSFORMER;
+            tap = 1.3,
+            data...,
+        ),
+    )
+    test_same_frequency(
+        sys,
+        [
+            new_tap(0.1),
+            BranchImpedanceChange(0.2, TwoWindingTransformer, "test-branch", 2.0),
+        ],
+        [new_tap(0.1), new_tap(0.2; r = 0.04, x = 0.3)],
+    )
+
+    # A branch without reactance, which gets one in the last case
+    sys = build_branch_case()
+    add_test_branch!(sys, Line; r = 0.2, x = 0.0)
+    trip = BranchTrip(0.2, Line, "test-branch")
+    for is_matrix in (true, false)
+        test_same_frequency(sys, [switch_without(sys, 0.1; is_matrix), trip], [trip])
+    end
+    change! = replace_data(Line, (;))
+    switch = switch_without(sys, 0.1, "test-branch"; change!)
+    test_same_frequency(
+        sys,
+        [switch, trip],
+        [switch, switch_without(sys, 0.2, "test-branch")],
+    )
+end
+
 @testset "The current as an output of a branch that a NetworkSwitch connects" begin
     sys = build_parallel_line(open_line!)
     change!(other) = PSY.set_available!(get_test_branch(other), true)
@@ -1869,6 +1913,7 @@ end
             r -> get_activepower_branch_flow(r, "test-branch", :from; dt = ts),
             r -> get_activepower_branch_flow(r, LINE_12, :from; dt = ts),
             r -> get_frequency_series(r, "generator-102-1"; dt = ts),
+            r -> get_frequency_series(r, 101; dt = ts),
         )
             @test last(get_series(res)) ≈ last(get_series(reference)) atol = 1e-5
         end

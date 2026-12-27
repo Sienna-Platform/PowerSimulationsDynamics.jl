@@ -61,12 +61,13 @@ PSID._works_with(::ActivePlantFlagAB, ::ReactivePlantFlagAB) = true
 PSID._works_with(::ActivePlantFlagAB, ::PSY.ReactivePowerControl) = false
 PSID._works_with(::PSY.ActivePowerControl, ::ReactivePlantFlagAB) = false
 
-PSID._measures_frame_speed(value::ActivePlantFlagAB) =
-    value.Plant_Flag && PSID._measures_frame_speed(value.control)
+PSID._measures_frequency(value::ActivePlantFlagAB) =
+    value.Plant_Flag && PSID._measures_frequency(value.control)
 PSID._dead_bands(value::Union{ActivePlantFlagAB, ReactivePlantFlagAB}) =
     value.Plant_Flag ? PSID._dead_bands(value.control) : (;)
 PSID._start_Q_ref(value::ReactivePlantFlagAB, inverter, device, op, ω_ref) =
     PSID._start_Q_ref(value.control, inverter, device, op, ω_ref)
+PSID._internal_impedance(::ActivePlantFlagAB, ::Any, ::Any) = nothing
 
 PSID.mdl_outer_ode!(
     device_states::AbstractArray{<:PSID.ACCEPTED_REAL_TYPES},

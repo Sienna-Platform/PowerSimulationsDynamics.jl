@@ -452,6 +452,7 @@ end
     PQFlag || P < 0 || @test series.I[k] ≈ 1.0 atol = 1e-7
     # The internal voltage turns with the network, not with the virtual speed.
     @test last(get_frequency_series(res, GFM))[k] ≈ 1.0 atol = 1e-8
+    @test last(get_frequency_series(res, 102))[k] ≈ 1.0 atol = 1e-8
     test_b1_back_at_start(res)
 end
 
@@ -744,12 +745,17 @@ end
     Δω = last(one.ω) - 1.0
     @test ΔP_2 > 0.05
     @test last(two.ω) ≈ last(one.ω) atol = 1e-8
+    @test last(last(get_frequency_series(res, 103))) ≈ last(one.ω) atol = 1e-8
     @test Δω / ΔP_1 ≈ -0.02 atol = 1e-6
     @test Δω / ΔP_2 ≈ -0.02 atol = 1e-6
     for (unit, mq) in ((one, 0.05), (two, 0.1))
         slope = (last(unit.V) - first(unit.V)) / (last(unit.Q) - first(unit.Q))
         @test slope ≈ -mq atol = 1e-6
     end
+
+    # Without a limit, the center of inertia has the virtual speeds, with 200 MVA and 100 MVA.
+    @test last(get_coi_frequency_series(res)) ≈ (2 * one.ω + two.ω) / 3 atol =
+        1e-10
 end
 
 # At its limit, the virtual speed of the reference unit is not that of the network.
@@ -767,7 +773,7 @@ end
         wFlag,
         kf = get_name(generator) == GFM_1 ? 0.52 : 0.9,
     )
-    references = (ReferenceBus(), ConstantFrequency())
+    references = (ReferenceBus(), ConstantFrequency(), CenterOfInertia())
     frames = map(references) do frequency_reference
         b1_island_step(island_case(add_unit!), 1.9; frequency_reference)
     end
@@ -781,10 +787,39 @@ end
 
         @test maximum(abs, a[s] .- b[s]) < 1e-6
     end
-    for name in (GFM_1, GFM)
+    # The frame has the speed of the integrators of the PLLs, which is that of the network at rest.
+    x_1, x_2 = map(name -> gfm_state(last(frames), :x_PLL, name), (GFM_1, GFM))
+    ω_sys = last(get_state_series(last(frames), ("CenterOfInertia", :ω)))
+    @test ω_sys ≈ 1.0 .+ (2 * x_1 + x_2) / 3 atol = 1e-10
+    @test last(ω_sys) ≈ last(ω) atol = 1e-7
+    # The center of inertia has the speeds of the internal voltages, with 200 MVA and 100 MVA.
+    for res in frames
+        ω_1, ω_2 = map(name -> last(get_frequency_series(res, name)), (GFM_1, GFM))
+        ω_coi = last(get_coi_frequency_series(res))
+        @test ω_coi ≈ (2 * ω_1 + ω_2) / 3 atol = 1e-10
+        @test last(ω_coi) ≈ last(last(get_frequency_series(res, 103))) atol = 1e-7
+    end
+    for name in (GFM_1, GFM, 103)
         a, others... = map(res -> last(get_frequency_series(res, name)), frames)
         @test all(b -> maximum(abs, a .- b) < 1e-6, others)
     end
+end
+
+@testset "The sparse Jacobian of two REGFM_B1 with the center of inertia, $model" for (
+    model,
+    _,
+) in GFM_SOLVERS
+    sim = Simulation(
+        model,
+        island_case(add_b1!),
+        mktempdir(),
+        (0.0, 1.0);
+        console_level = Logging.Error,
+        sparse_jacobian = true,
+        frequency_reference = CenterOfInertia(),
+    )
+    @test length(PSID.get_inertia_center(sim.inputs).speeds) == 2
+    test_jacobians(sim)
 end
 
 @testset "A fault takes two REGFM_B1 to their current limit" begin
@@ -876,7 +911,10 @@ end
     limited(t) = clamp.(state(:δ_IT, t), state(:δ_ITmin, t), state(:δ_ITmax, t))
     ω_unit = slope(t -> state(:δ_PLL, t) .+ limited(t))
     @test maximum(abs, last(get_frequency_series(res, GFM; dt = ts)) .- ω_unit) < 1e-5
-    @test maximum(abs, ω_unit .- 1.0) > 1e-4
+    ω_angle = slope(t -> last(get_voltage_angle_series(res, 102; dt = t)))
+    ω = last(get_frequency_series(res, 102; dt = ts))
+    @test maximum(abs, ω_angle .- 1.0) > 1e-4
+    @test maximum(abs, (ω .- ω_angle)[ts .> from]) < 0.1 * maximum(abs, ω_angle .- 1.0)
 end
 
 @testset "REGFM_B1 output series after a trip and with an InputSignal" begin

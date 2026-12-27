@@ -23,6 +23,13 @@ const SAVED_CASES = (
     ("one machine", build_event_omib, [SAVED_FAULT], PSID.Perturbation[], (;)),
     ("three buses", build_event_threebus, [SAVED_FAULT], PSID.Perturbation[], (;)),
     (
+        "center of inertia",
+        build_equation_case,
+        [SAVED_FAULT],
+        PSID.Perturbation[],
+        (frequency_reference = CenterOfInertia(),),
+    ),
+    (
         "dynamic lines",
         build_three_bus_case,
         [SAVED_FAULT],
@@ -99,14 +106,16 @@ run_saved!(sim, solver) =
 end
 
 # A fault at the time of the start comes from a condition that is true there.
-@testset "Start in a fault, $solver_name" for (
-    solver_name,
-    model,
-    solver,
-    sparse_jacobian,
-) in SAVED_SOLVERS
+@testset "Start in a fault, $solver_name, $(nameof(typeof(frequency_reference)))" for (
+        solver_name,
+        model,
+        solver,
+        sparse_jacobian,
+    ) in SAVED_SOLVERS,
+    frequency_reference in (ReferenceBus(), CenterOfInertia())
+
     sys = build_equation_case()
-    options = (; sparse_jacobian)
+    options = (; sparse_jacobian, frequency_reference)
     fault(start, duration) = BusFault(start, start + duration, 103; r = 0.05)
     full =
         saved_simulation(model, sys, [fault(0.02, 0.1)], (0.0, 0.3); options...)
@@ -222,7 +231,7 @@ end
         options,
     ) in SAVED_CASES[[
         2,
-        4,
+        5,
     ]],
     (solver_name, model, solver, sparse_jacobian) in SAVED_SOLVERS
 
@@ -563,15 +572,27 @@ end
     ) in (
         (
             "reference unit goes out",
-            (ReferenceBus(), ReferenceBus()),
+            (CenterOfInertia(), CenterOfInertia()),
             (true, false),
             "generator-101-1",
         ),
         (
             "reference unit comes in",
-            (ReferenceBus(), ReferenceBus()),
+            (CenterOfInertia(), CenterOfInertia()),
             (false, true),
             "generator-101-1",
+        ),
+        (
+            "center to reference bus",
+            (CenterOfInertia(), ReferenceBus()),
+            (true, true),
+            "the center of inertia",
+        ),
+        (
+            "constant frequency to center",
+            (ConstantFrequency(), CenterOfInertia()),
+            (true, true),
+            "the center of inertia",
         ),
         # These two frames have the same states.
         (

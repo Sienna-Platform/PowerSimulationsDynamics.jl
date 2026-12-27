@@ -189,7 +189,7 @@ end
             regc_case(p; with_flag(droop, flag)...),
             REGC,
         )
-        @test PSID._measures_frame_speed(unit) == flag
+        @test PSID._measures_frequency(unit) == flag
         @test length(PSID._dead_bands(unit)) == 3 * count
     end
 end

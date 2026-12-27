@@ -48,11 +48,10 @@ function build_equation_case(
     return sys
 end
 
-# Largest difference between the first run and the others in quantities that do not depend on the frame.
-# It is zero for one run, which a control that measures the speed of the frame has.
+# Largest difference between the first run and the others in quantities that do not depend on the frame
 function frame_difference(runs, series)
     values = map(run -> series(run)[2], runs)
-    return maximum(value -> maximum(abs, value - values[1]), values[2:end]; init = 0.0)
+    return maximum(value -> maximum(abs, value - values[1]), values[2:end])
 end
 
 # One more unit at `bus`, with the dynamic model `unit(generator)`
@@ -114,4 +113,13 @@ function outer_control_droop_TypeAB(droop = 20.0)
     PSY.set_D_up!(outer.active_power_control, droop)
     PSY.set_fdbd_pnts!(outer.active_power_control, (0.0, 0.0))
     return outer
+end
+
+# Output of the filter from the saved states and the voltage of bus 102
+function filter_output(solution, inputs, name, T, t; side = :left)
+    x = solution(t; continuity = side)
+    ix = PSID.get_lookup(inputs)[102]
+    V = complex(x[ix], x[ix + PSID.get_bus_count(inputs)])
+    ψ = x[PSID.make_global_state_map(inputs)[name][:θ_freq]]
+    return 1.0 + angle(V * cis(-ψ)) / (T * 2π * 60.0)
 end
