@@ -8,12 +8,17 @@ import SparseArrays
 
 # All the models outside the package, so that the test of their Jacobian knows each of them
 foreach(include, readdir(joinpath(TEST_FILES_DIR, "aux_models"); join = true))
+include(joinpath(TEST_FILES_DIR, "utils/bess_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/event_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/fault_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams_ac.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/jacobian_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/reec_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/reecb_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/regfm_a1_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/regfm_b1_cases.jl"))
 
 const JACOBIAN_SOLVERS =
     ((ResidualModel, IDA(; linear_solver = :KLU)), (MassMatrixModel, Rodas5P()))
@@ -122,6 +127,34 @@ function add_outside_types!(sim)
     return
 end
 
+# These models have no method for the entries, so they show the default of a new model.
+@testset "The sparse Jacobian of a model outside the package, $name, $model" for (
+        name,
+        build,
+    ) in (
+        ("REGFM_A1", () -> build_unit_case(gfm_for)),
+        ("REGFM_B1", () -> build_unit_case(b1_for)),
+    ),
+    (model, solver) in JACOBIAN_SOLVERS
+
+    fault = BusFault(0.02, 1.0, 2; r = 0.01)
+    sim = fault_simulation(model, build(), fault)
+    @test sim.status == PSID.BUILT
+    add_outside_types!(sim)
+    test_jacobians(sim)
+    @test execute!(sim, solver; abstol = 1e-6, reltol = 1e-6) == PSID.SIMULATION_FINALIZED
+    test_jacobians(sim)
+end
+
+# Both models have the same Jacobian, so one is enough here.
+@testset "The sparse Jacobian of a battery, $(first(mode)), $model" for mode in BESS_MODES,
+    (model, _) in first(JACOBIAN_SOLVERS, 1)
+
+    sim = bess_simulation(bess_case(bess_parameters(; mode[2]...)); model)
+    add_outside_types!(sim)
+    test_jacobians(sim)
+end
+
 @testset "The sparse Jacobian of an exciter outside the package, $model" for (model, _) in
                                                                              JACOBIAN_SOLVERS
     sys = build_controls_case(; machine = ac_machine(), avr = ac_esst3a(; Ki = 0.5))
@@ -191,6 +224,73 @@ const SWITCH_CASES = (
     for sides in all_sides
         PSID._with_sides((_...) -> sides, () -> test_jacobians(sparse), sparse.inputs)
     end
+end
+
+const REEC_RATES = (; Rrpwr = 2.0, Iqr_lims = (min = -5.0, max = 5.0))
+const REEC_LOGIC = (;
+    Vdip_lim = (min = 0.9, max = 1.1),
+    T_hld = 0.05,
+    T_hld2 = 0.05,
+    V_blk_lim = (min = 0.7, max = 1.2),
+    T_blk = 0.05,
+)
+
+# Sides of a block with the logic of REEC_D. The other blocks keep theirs.
+give_logic(logic, _, ::RECurrentControlD) = logic
+give_logic(_, block...) = PSID._get_sides(block...)
+
+# The logic of REEC_D changes the equations and not the entries. Both models have the
+# same Jacobian, so one is enough here.
+@testset "The sparse Jacobian of a converter for weak grids, $name, $model" for (
+        name,
+        sys,
+    ) in (
+        "REGC_C" => regc_case(regc_parameters(; REEC_RATES...)),
+        "REEC_B without its plant control" => reecb_case(
+            reecb_parameters(; REEC_RATES..., Q_Flag = true, V_Flag = true),
+        ),
+        "REEC_D, Q over V" => reec_case(reec_parameters(; REEC_LOGIC...)),
+        "REEC_D, all controls" => reec_case(
+            reec_parameters(;
+                REEC_RATES...,
+                REEC_LOGIC...,
+                PF_Flag = true,
+                V_Flag = true,
+                Q_Flag = true,
+                dP_lim = (min = -1.0, max = 1.0),
+            ),
+        ),
+        "REEC_D, plant control" => reec_case(
+            reec_parameters(;
+                REEC_LOGIC...,
+                V_Flag = true,
+                Q_Flag = true,
+                plant = plant_parameters(;
+                    active = (; Freq_Flag = true),
+                    reactive = (; Ref_Flag = true, K_c = 0.05),
+                ),
+            ),
+        ),
+    ),
+    (model, solver) in first(JACOBIAN_SOLVERS, 1)
+
+    source = only(get_components(Source, sys))
+    dip = [
+        SourceBusVoltageChange(t, source, :V_ref, V) for (t, V) in ((0.1, 0.4), (0.2, 1.0))
+    ]
+    sim = regc_simulation(sys, dip; model, tspan = (0.0, 0.6))
+    @test sim.status == PSID.BUILT
+    add_outside_types!(sim)
+    test_jacobians(sim)
+    for logic in (VoltageLogic(; is_dip = true), VoltageLogic(; is_blocked = true))
+        PSID._with_sides(
+            (block...) -> give_logic(logic, block...),
+            () -> test_jacobians(sim),
+            sim.inputs,
+        )
+    end
+    @test execute!(sim, solver; abstol = 1e-6, reltol = 1e-6) == PSID.SIMULATION_FINALIZED
+    test_jacobians(sim)
 end
 
 @testset "The Jacobian tests have all the models outside the package" begin

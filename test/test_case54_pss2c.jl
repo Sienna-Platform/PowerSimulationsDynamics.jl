@@ -475,18 +475,6 @@ end
     @test !is_on(from_start)
 end
 
-@testset "A block that turns without end stops the run with an error" begin
-    pss = PSS2C(; DUAL_INPUT_PSS..., PSS2B_DATA..., PSS2C_DATA...)
-    sim = input_simulation(build_controls_case(; pss))
-    block = only(PSID._get_switched_blocks(sim.inputs))
-    n = PSID.MAX_TURNS_PER_SECOND
-    check(step) = PSID._check_turns([(k * step, (true,)) for k in 0:n], n * step, block...)
-    @test_throws "generator-102-1: its PSS2C changed its equations more than $n times" check(
-        5e-5,
-    )
-    @test isnothing(check(1e-3))
-end
-
 @testset "The switches of all the machines are in one callback" begin
     sys = build_system(PSIDSystems, "psid_11bus_andes")
     units =

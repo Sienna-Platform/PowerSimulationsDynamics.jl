@@ -14,6 +14,7 @@ include(joinpath(TEST_FILES_DIR, "utils/governor_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams_ac.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/jacobian_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/event_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/regfm_b1_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/system_base.jl"))
 
 @testset "Constant frequency without a source, $model, $name" for model in
@@ -1137,6 +1138,19 @@ for m in (AC_MODELS..., ESST3A_MODEL)
         m.name => () -> frame_generator(; machine = ac_machine(), avr = m.build()),
     )
 end
+
+# With the reference unit, the frame turns at the virtual speed
+push!(
+    FRAME_CASES,
+    "REGFM_B1" => () -> build_equation_case(b1_for),
+    "REGFM_B1 with the PLL in the droop" =>
+        () -> build_equation_case(generator -> b1_for(generator; wFlag = true)),
+    # The unit at the reference bus carries 1.0 pu before the load step.
+    "REGFM_B1 at the reference bus" =>
+        () -> build_equation_case(;
+            reference = generator -> b1_for(generator; ImaxSS = 3.0, ImaxF = 4.5),
+        ),
+)
 
 # Machines without saturation with exciters that read the field current
 for (machine, avr) in (
