@@ -19,7 +19,7 @@ jobs:
         with:
           version: ${{ matrix.julia-version }}
       # The name is the one of main-tests.yml, so a new pull request can start with the cache of main.
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
         with:
           cache-name: julia-tests
       - uses: julia-actions/julia-buildpkg@latest

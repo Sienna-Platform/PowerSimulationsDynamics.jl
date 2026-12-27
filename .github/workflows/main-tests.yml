@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - main
+      - psy6
 
 jobs:
   test:
@@ -22,7 +23,7 @@ jobs:
         with:
           version: ${{ matrix.julia-version }}
       # The caches of nightly are invalid each day.
-      - uses: julia-actions/cache@v2
+      - uses: julia-actions/cache@v3
         if: matrix.julia-version == '1'
         with:
           cache-name: julia-tests
