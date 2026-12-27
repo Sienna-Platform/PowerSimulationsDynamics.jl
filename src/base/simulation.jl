@@ -797,7 +797,7 @@ function _execute!(sim::Simulation, solver; kwargs...)
         _get_synchronism_callback(sim, get(kwargs, :angle_limit, Inf), loss),
     )
 
-    _hold_start_sides!(get_simulation_inputs(sim), sim.x0_init)
+    _hold_start_sides!(get_simulation_inputs(sim), sim.x0_init, first(get_tspan(sim)))
     start = @timed SciMLBase.init(
         sim.problem,
         solver;

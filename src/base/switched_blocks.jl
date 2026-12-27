@@ -2,19 +2,27 @@
 # current limiter, and the output of a PSS2C. A side tells if a quantity is above its limit. During
 # a run, only the events change the sides, so a trial step of a solver cannot do it.
 
-_has_sides(::PSY.DynamicComponent) = false
+_has_sides(::Union{PSY.DynamicInjection, PSY.DynamicComponent}) = false
 _has_sides(::PSY.EX4VSA) = true
 # A negative PSSON disables the switch
 _has_sides(pss::PSY.PSS2C) = last(PSY.get_PSS_Hysteresis_param(pss)) >= 0.0
 
-_get_switched_components(::PSY.DynamicInjection) = ()
-_get_switched_components(generator::PSY.DynamicGenerator) = filter(
-    _has_sides,
-    (
-        PSY.get_excitation_system_dynamics(generator),
-        PSY.get_power_system_stabilizer_dynamics(generator),
-    ),
+# Parts of a device that can have sides. A device can also have sides of its own.
+_get_parts(device::PSY.DynamicInjection) = (device,)
+_get_parts(generator::PSY.DynamicGenerator) = (
+    PSY.get_excitation_system_dynamics(generator),
+    PSY.get_power_system_stabilizer_dynamics(generator),
+    generator,
 )
+_get_parts(inverter::PSY.DynamicInverter) = (
+    PSY.get_active_power_control(inverter),
+    PSY.get_reactive_power_control(inverter),
+    PSY.get_inner_control(inverter),
+    inverter,
+)
+
+_get_switched_components(device::PSY.DynamicInjection) =
+    filter(_has_sides, _get_parts(device))
 
 _get_switched_blocks(inputs::SimulationInputs) = [
     (wrapper, component) for wrapper in get_dynamic_injectors(inputs) for
@@ -93,6 +101,30 @@ end
 
 _get_idle_sides(wrapper::DynamicWrapper, pss::PSY.PSS2C) = _get_sides(wrapper, pss)
 
+################################### Steps of an event #####################################
+
+# Methods for a block that needs them. The defaults do nothing.
+
+# A block with a timer also gets the time `t`
+_find_sides(component, measured, sides, t) = _find_sides(component, measured, sides)
+
+# Times when these sides end without a crossing. The solver stops there, from the turn to these
+# sides, so the sides at the start of a run have none.
+_get_end_times(component, sides) = ()
+
+# Sides that have a margin. A block can keep a value after them, such as a held output.
+_get_flags(component, sides) = sides
+
+# Keep a value of the state `x` before the network changes
+_keep_value!(wrapper, component, inputs, x) = nothing
+
+# True if the block takes these sides only after the last solution of the network
+_turns_last(component, sides) = false
+
+# Set the states in `x` of a block that turned last. The outputs that act on the network must not
+# change, because it has no new solution.
+_set_states!(wrapper, component, inputs, x) = nothing
+
 ####################################### All blocks ########################################
 
 _get_changes_key(component) = "sides of $(nameof(typeof(component)))"
@@ -115,18 +147,19 @@ function _get_end_sides(wrapper::DynamicWrapper, component)
 end
 
 """
-Blocks whose sides are not those of the state `x`, with the correct sides.
+Blocks whose sides are not those of the state `x` at the time `t`, with the correct sides.
 """
 function _find_wrong_sides(
     inputs::SimulationInputs,
     x,
+    t,
     blocks = _get_switched_blocks(inputs),
 )
     # The states of a tripped machine are zero, and they are not a measurement.
     connected = filter(((wrapper, _),) -> get_connection_status(wrapper) == 1.0, blocks)
     correct = map(connected) do (wrapper, component)
         measured = _measure(wrapper, component, inputs, x)
-        sides = _find_sides(component, measured, _get_sides(wrapper, component))
+        sides = _find_sides(component, measured, _get_sides(wrapper, component), t)
         return (wrapper, component, sides)
     end
     return filter(
@@ -135,8 +168,17 @@ function _find_wrong_sides(
     )
 end
 
-function _turn!(integrator, wrapper::DynamicWrapper, component, sides)
+function _keep_values!(integrator)
+    for (wrapper, component) in _get_switched_blocks(integrator.p)
+        get_connection_status(wrapper) == 1.0 || continue
+        _keep_value!(wrapper, component, integrator.p, integrator.u)
+    end
+    return
+end
+
+function _turn!(integrator, sim::Simulation, wrapper::DynamicWrapper, component, sides)
     _hold_sides!(wrapper, component, sides)
+    foreach(time -> _add_stop!(integrator, time, sim), _get_end_times(component, sides))
     changes = _get_side_changes(wrapper, component)
     push!(changes, (integrator.t, sides))
     _check_turns(changes, integrator.t, wrapper, component)
@@ -144,7 +186,7 @@ function _turn!(integrator, wrapper::DynamicWrapper, component, sides)
 end
 
 # More turns of one block in one second of the simulation can be a run without an end, and the option
-# `maxiters` of the solvers does not count them.
+# `maxiters` of the solvers does not count them. A usual sample time of 1 ms stays far below.
 const MAX_TURNS_PER_SECOND = 10_000
 
 function _check_turns(changes, t, wrapper::DynamicWrapper, component)
@@ -156,24 +198,41 @@ function _check_turns(changes, t, wrapper::DynamicWrapper, component)
 end
 
 """
-Give each block the sides of the present state. The result is true if one of them changed.
+Give each block the sides of the present state, except those that turn last. The result is true if
+one of them changed.
 """
-function _correct_sides!(integrator)
-    wrong = _find_wrong_sides(integrator.p, integrator.u)
-    foreach(block -> _turn!(integrator, block...), wrong)
+function _correct_sides!(integrator, sim::Simulation)
+    wrong = filter(
+        ((_, component, sides),) -> !_turns_last(component, sides),
+        _find_wrong_sides(integrator.p, integrator.u, integrator.t),
+    )
+    foreach(block -> _turn!(integrator, sim, block...), wrong)
     return !isempty(wrong)
 end
 
 """
-Hold the sides of a run that starts at the state `x0`. A block that already has sides keeps them, and
-the start of the run corrects them with an event.
+Give the blocks that turn last their sides and their states, after the last solution of the network.
+The network has no new solution after it, so the current of these devices must not change.
 """
-function _hold_start_sides!(inputs::SimulationInputs, x0)
+function _correct_last_sides!(integrator, sim::Simulation)
+    wrong = _find_wrong_sides(integrator.p, integrator.u, integrator.t)
+    for (wrapper, component, sides) in wrong
+        _turn!(integrator, sim, wrapper, component, sides)
+        _set_states!(wrapper, component, integrator.p, integrator.u)
+    end
+    return
+end
+
+"""
+Hold the sides of a run that starts at the state `x0` and the time `t0`. A block that already has
+sides keeps them, and the start of the run corrects them with an event.
+"""
+function _hold_start_sides!(inputs::SimulationInputs, x0, t0)
     for (wrapper, component) in _get_switched_blocks(inputs)
         sides = _get_sides(wrapper, component)
         if isnothing(sides)
-            sides =
-                _find_sides(component, _measure(wrapper, component, inputs, x0), nothing)
+            measured = _measure(wrapper, component, inputs, x0)
+            sides = _find_sides(component, measured, nothing, t0)
             _hold_sides!(wrapper, component, sides)
         end
         get_ext(wrapper)[_get_changes_key(component)] = [(-Inf, sides)]
@@ -207,7 +266,7 @@ _with_idle_sides(f, inputs::SimulationInputs) = _with_sides(_get_idle_sides, f, 
 _with_sides_at(get_sides, f, inputs::SimulationInputs, x) =
     _with_sides(f, inputs) do wrapper, component
         measured = _measure(wrapper, component, inputs, x)
-        return _find_sides(component, measured, get_sides(wrapper, component))
+        return _find_sides(component, measured, get_sides(wrapper, component), 0.0)
     end
 
 """
@@ -225,9 +284,10 @@ _with_end_sides(f, inputs::SimulationInputs, x) =
 # Write the distances of a block to its sides. The solver sees a change of sign.
 function _write_margins!(out, wrapper::DynamicWrapper, component, inputs, x)
     sides = _get_sides(wrapper, component)
+    flags = _get_flags(component, sides)
     # The solver does not see a crossing that starts at zero, so a zero keeps its side. A
     # tripped machine keeps its sides too.
-    out .= ifelse.(sides, floatmin(), -floatmin())
+    out .= ifelse.(flags, floatmin(), -floatmin())
     get_connection_status(wrapper) < 1.0 && return
     measured = _measure(wrapper, component, inputs, x)
     margins = _get_margins(component, measured, sides)
@@ -245,7 +305,7 @@ function _get_side_callback(
     model::SystemModel,
     jacobian::JacobianFunctionWrapper,
 )
-    lengths = [length(_get_idle_sides(block...)) for block in blocks]
+    lengths = [length(_get_flags(block[2], _get_idle_sides(block...))) for block in blocks]
     ends = cumsum(lengths)
     ranges = map((n, last) -> (last - n + 1):last, lengths, ends)
     function condition!(out, x, t, integrator)

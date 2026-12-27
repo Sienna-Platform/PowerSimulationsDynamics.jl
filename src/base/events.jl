@@ -133,6 +133,7 @@ Apply `affects` and all the events of this time, and then restart the solver. A 
 the condition of a state event true, so it repeats until nothing more acts.
 """
 function _apply_event!(integrator, affects::Vector, sim::Simulation, model, jacobian)
+    _keep_values!(integrator)
     # A timer that ends now needs a condition that is still true.
     _check_conditions!(integrator, sim)
     foreach(affect -> affect(integrator), affects)
@@ -140,7 +141,7 @@ function _apply_event!(integrator, affects::Vector, sim::Simulation, model, jaco
     # solver, which can take an output back over the limit that it just crossed.
     # The switched blocks turn first, so the actions see their new sides.
     has_changes =
-        _correct_sides!(integrator) ||
+        _correct_sides!(integrator, sim) ||
         !isempty(affects) ||
         _is_due(sim.event_queue, integrator.t)
     queue = sim.event_queue
@@ -155,8 +156,9 @@ function _apply_event!(integrator, affects::Vector, sim::Simulation, model, jaco
         _solve_algebraic_states!(integrator, model, jacobian, voltages_before_fault)
         _check_conditions!(integrator, sim)
         has_changes =
-            _correct_sides!(integrator) || _is_due(sim.event_queue, integrator.t)
+            _correct_sides!(integrator, sim) || _is_due(sim.event_queue, integrator.t)
     end
+    _correct_last_sides!(integrator, sim)
     _merge_stops!(integrator)
     _restart_solver!(integrator, model)
     return
@@ -178,11 +180,11 @@ function _get_event_callback(
     condition(u, t, integrator) =
         _is_due(queue, t) ||
         any(active -> _is_condition_wrong(active, u, t), queue.state_events) ||
-        !isempty(_find_wrong_sides(integrator.p, u, blocks))
+        !isempty(_find_wrong_sides(integrator.p, u, t, blocks))
     function start!(callback, u, t, integrator)
         _check_conditions!(integrator, sim)
         has_events =
-            _is_due(queue, t) || !isempty(_find_wrong_sides(integrator.p, u, blocks))
+            _is_due(queue, t) || !isempty(_find_wrong_sides(integrator.p, u, t, blocks))
         SciMLBase.derivative_discontinuity!(integrator, has_events)
         has_events && affect!(integrator)
         # The start is not a step, so IDA saves the state after the events only with this mark.

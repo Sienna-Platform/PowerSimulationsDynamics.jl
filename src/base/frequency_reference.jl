@@ -24,6 +24,7 @@ _is_infinite_source(::StaticWrapper{PSY.Source}) = true
 _is_infinite_source(::DynamicWrapper{PSY.PeriodicVariableSource}) = true
 
 # Index of the speed of a machine or of a grid-forming inverter, or `nothing` without such a state.
+# A model can return 0 to ask for a frame at constant speed.
 _get_frequency_state(wrapper::DynamicWrapper) =
     get(get_global_index(wrapper), :ω, get(get_global_index(wrapper), :ω_oc, nothing))
 
@@ -101,5 +102,15 @@ function get_frequency_reference!(
     end
     # Base powers are in MVA. The name decides between units of equal size.
     sort!(candidates; by = x -> (-PSY.get_base_power(x), PSY.get_name(x)))
-    return _get_frequency_state(first(candidates))
+    reference = first(candidates)
+    state = _get_frequency_state(reference)
+    if iszero(state)
+        @info "$(PSY.get_name(reference)) at the reference bus has no frequency state. The frequency reference model will change to ConstantFrequency"
+        return get_frequency_reference!(
+            ConstantFrequency,
+            dynamic_injection_data,
+            static_injection_data,
+        )
+    end
+    return state
 end
