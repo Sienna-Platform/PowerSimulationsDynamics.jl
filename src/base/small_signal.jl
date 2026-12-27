@@ -120,16 +120,18 @@ function _get_eigenvalues(reduced_jacobian::AbstractArray{Float64}, multimachine
     return eigen_vals, R_eigen_vect
 end
 
+# Damping of the mode in which each state takes part the most. A conjugate pair is one mode, and
+# its two eigenvalues have equal factors.
 function _get_damping(
     eigen_vals::Vector{Complex{Float64}},
-    jac_index::Dict{String, Dict{Symbol, Int}},
+    participation_factors::Dict{String, Dict{Symbol, Array{Float64}}},
 )
+    n_eigen_vals = [isreal(eigen_val) ? 1 : 2 for eigen_val in eigen_vals]
     damping_results = Dict{String, Dict{Symbol, Float64}}()
-    for (device_name, device_index) in jac_index
+    for (device_name, device_factors) in participation_factors
         damping_results[device_name] = Dict{Symbol, Float64}()
-        for (state, ix) in device_index
-            isnothing(ix) && continue
-            eigen_val = eigen_vals[ix]
+        for (state, factors) in device_factors
+            eigen_val = eigen_vals[argmax(n_eigen_vals .* factors)]
             damping_results[device_name][state] =
                 -1 * real(eigen_val) / sqrt(real(eigen_val)^2 + imag(eigen_val)^2)
         end
@@ -166,9 +168,9 @@ function _small_signal_analysis(
     jac_index = _make_reduced_jacobian_index(global_index, diff_states)
     reduced_jacobian = _reduce_jacobian(jacobian, diff_states, mass_matrix, global_index)
     eigen_vals, R_eigen_vect = _get_eigenvalues(reduced_jacobian, multimachine)
-    damping = _get_damping(eigen_vals, jac_index)
     stable = _determine_stability(eigen_vals)
     participation_factors = _get_participation_factors(R_eigen_vect, jac_index)
+    damping = _get_damping(eigen_vals, participation_factors)
     return SmallSignalOutput(
         reduced_jacobian,
         eigen_vals,
@@ -187,7 +189,9 @@ function _small_signal_analysis(
     x_eval::Vector{Float64},
     multimachine = true,
 ) where {T <: SimulationModel}
-    jacwrapper = get_jacobian(T, inputs, x_eval, 0)
+    jacwrapper = _with_output_switches(inputs, x_eval) do
+        return get_jacobian(T, inputs, x_eval, 0)
+    end
     return _small_signal_analysis(jacwrapper.Jv, jacwrapper.x, inputs, multimachine)
 end
 
@@ -212,7 +216,7 @@ end
 
 function small_signal_analysis(::Type{T}, system::PSY.System) where {T <: SimulationModel}
     simulation_system = deepcopy(system)
-    inputs = SimulationInputs(T, simulation_system, ReferenceBus)
+    inputs = SimulationInputs(T, simulation_system, ReferenceBus())
     x0_init = get_flat_start(inputs)
     set_operating_point!(x0_init, inputs, system)
     return _small_signal_analysis(T, inputs, x0_init)

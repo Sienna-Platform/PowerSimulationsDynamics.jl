@@ -6,7 +6,7 @@ function mass_matrix_tg_entries!(
     mass_matrix,
     tg::TG,
     global_index::Base.ImmutableDict{Symbol, Int64},
-) where {TG <: PSY.TurbineGov}
+) where {TG <: PSY.TurbineGovernorDynamics}
     @debug "Using default mass matrix entries $TG"
 end
 
@@ -79,11 +79,17 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGFixed, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Update inner vars
     P_ref = get_P_ref(device)
-    inner_vars[τm_var] = P_ref * PSY.get_efficiency(PSY.get_prime_mover(device))
+    inner_vars[τm_var] =
+        P_ref * PSY.get_efficiency(PSY.get_turbine_governor_dynamics(device))
 
     return
 end
@@ -96,7 +102,12 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGSimple, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Update inner vars
     P_ref = get_P_ref(device)
@@ -111,7 +122,7 @@ function mdl_tg_ode!(
     external_ix = get_input_port_ix(device, PSY.TGSimple)
     ω = @view device_states[external_ix]
 
-    tg = PSY.get_prime_mover(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
     d_t = PSY.get_d_t(tg)
     Tm = PSY.get_Tm(tg)
 
@@ -132,7 +143,12 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGTypeI, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     ω_ref = get_ω_ref(device)
@@ -152,7 +168,7 @@ function mdl_tg_ode!(
     ω = @view device_states[external_ix]
 
     #Get Parameters
-    tg = PSY.get_prime_mover(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     Ts = PSY.get_Ts(tg)
     Tc = PSY.get_Tc(tg)
@@ -188,7 +204,12 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.TGTypeII, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     ω_ref = get_ω_ref(device)
@@ -206,7 +227,7 @@ function mdl_tg_ode!(
     ω = @view device_states[external_ix]
 
     #Get Parameters
-    tg = PSY.get_prime_mover(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     T1 = PSY.get_T1(tg)
     T2 = PSY.get_T2(tg)
@@ -232,10 +253,15 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.SteamTurbineGov1, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain TG
-    tg = PSY.get_prime_mover(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
     #Obtain references
     P_ref = get_P_ref(device)
 
@@ -252,7 +278,7 @@ function mdl_tg_ode!(
     ω = @view device_states[external_ix]
 
     #Get Parameters
-    tg = PSY.get_prime_mover(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     T1 = PSY.get_T1(tg)
     T2 = PSY.get_T2(tg)
@@ -286,7 +312,12 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.GasTG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     P_ref = get_P_ref(device)
@@ -305,7 +336,7 @@ function mdl_tg_ode!(
     ω = @view device_states[external_ix]
 
     #Get Parameters
-    tg = PSY.get_prime_mover(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     T1 = PSY.get_T1(tg)
     T2 = PSY.get_T2(tg)
@@ -345,7 +376,12 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.HydroTurbineGov, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     P_ref = get_P_ref(device)
@@ -367,9 +403,9 @@ function mdl_tg_ode!(
     Δω = ω - ω_ref
 
     #Get Parameters
-    tg = PSY.get_prime_mover(device)
-    R = PSY.get_R(tg)
-    r = PSY.get_r(tg)
+    tg = PSY.get_turbine_governor_dynamics(device)
+    R = PSY.get_R_BIG(tg)
+    r = PSY.get_R_SMALL(tg)
     Tr = PSY.get_Tr(tg)
     Tf = PSY.get_Tf(tg)
     Tg = PSY.get_Tg(tg)
@@ -415,7 +451,12 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.DEGOV, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     P_ref = get_P_ref(device)
@@ -436,7 +477,7 @@ function mdl_tg_ode!(
     ω = @view device_states[external_ix]
 
     #Get Parameters
-    tg = PSY.get_prime_mover(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
     T1 = PSY.get_T1(tg)
     T2 = PSY.get_T2(tg)
     T3 = PSY.get_T3(tg)
@@ -464,7 +505,7 @@ function mdl_tg_ode!(
     output_ode[local_ix[5]] = dx_a3
 
     #Update mechanical torque
-    inner_vars[τm_var] = P_m / ω[1] #Fails when trying to assign a Dual to a cache of type Float? 
+    inner_vars[τm_var] = P_m / ω[1]
 
     return
 end
@@ -477,7 +518,12 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.DEGOV1, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     P_ref = get_P_ref(device)
@@ -494,7 +540,7 @@ function mdl_tg_ode!(
     x_g5 = internal_states[5] # Actuator 3
 
     #Get Parameters
-    tg = PSY.get_prime_mover(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
     droop_flag = PSY.get_droop_flag(tg)
     if droop_flag == 0
         feedback = x_g5
@@ -551,7 +597,7 @@ function mdl_tg_ode!(
     end
 
     #Update mechanical torque
-    inner_vars[τm_var] = P_m / ω[1] #Fails when trying to assign a Dual to a cache of type Float? 
+    inner_vars[τm_var] = P_m / ω[1]
 
     return
 end
@@ -564,10 +610,16 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.WPIDHY, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     P_ref = get_P_ref(device)
+    ω_ref = get_ω_ref(device)
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(device, PSY.WPIDHY)
@@ -590,7 +642,7 @@ function mdl_tg_ode!(
     τ_e = inner_vars[τe_var]
 
     #Get Parameters
-    tg = PSY.get_prime_mover(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
     T_reg = PSY.get_T_reg(tg)
     reg = PSY.get_reg(tg)
     Kp = PSY.get_Kp(tg)
@@ -614,7 +666,7 @@ function mdl_tg_ode!(
     x_in = τ_e - P_ref
     #Compute block derivatives
     _, dxg1_dt = low_pass_mass_matrix(x_in, x_g1, reg, T_reg)
-    pid_input = x_g1 - (ω[1] - ω_sys)
+    pid_input = x_g1 - (ω[1] - ω_ref)
     pi_out, dxg2_dt = pi_block(pid_input, x_g2, Kp_prime, Ki_prime)
     pd_out, dxg4_dt = high_pass(pid_input, x_g4, Kd_prime, Ta)
     pid_out = pi_out + pd_out
@@ -635,7 +687,7 @@ function mdl_tg_ode!(
     Power_sat = clamp(ll_out, P_min, P_max)
 
     #Compute output torque
-    P_m = Power_sat - (D * (ω[1] - ω_sys))
+    P_m = Power_sat - (D * (ω[1] - ω_ref))
 
     #Compute 1 State TG ODE:
     output_ode[local_ix[1]] = dxg1_dt
@@ -660,10 +712,16 @@ function mdl_tg_ode!(
     device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.PIDGOV, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #Obtain references
     P_ref = get_P_ref(device)
+    ω_ref = get_ω_ref(device)
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(device, PSY.PIDGOV)
@@ -686,7 +744,7 @@ function mdl_tg_ode!(
     τ_e = inner_vars[τe_var]
 
     #Get Parameters
-    tg = PSY.get_prime_mover(device)
+    tg = PSY.get_turbine_governor_dynamics(device)
     feedback_flag = PSY.get_feedback_flag(tg)
     Rperm = PSY.get_Rperm(tg)
     T_reg = PSY.get_T_reg(tg)
@@ -712,7 +770,7 @@ function mdl_tg_ode!(
 
     #Compute block derivatives
     _, dxg1_dt = low_pass_mass_matrix(x_in, x_g1, Rperm, T_reg)
-    pid_input = x_g1 - (ω[1] - ω_sys)
+    pid_input = x_g1 - (ω[1] - ω_ref)
     pi_out, dxg2_dt = pi_block(pid_input, x_g2, Kp, Ki)
     _, dxg3_dt = low_pass_mass_matrix(pi_out, x_g3, 1.0, Ta)
     pd_out, dxg4_dt = high_pass_mass_matrix(pid_input, x_g4, Kd, Ta)
@@ -732,7 +790,7 @@ function mdl_tg_ode!(
     ll_out, dxg7_dt = lead_lag(power_at_gate, x_g7, 1.0, -Tz, Tz / 2.0)
 
     #Compute output torque
-    P_m = ll_out - D_turb * (ω[1] - ω_sys)
+    P_m = ll_out - D_turb * (ω[1] - ω_ref)
 
     #Compute 1 State TG ODE:
     output_ode[local_ix[1]] = dxg1_dt

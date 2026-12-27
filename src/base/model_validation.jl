@@ -15,7 +15,7 @@ function is_valid(
         PSY.BaseMachine,
         <:PSY.Shaft,
         PSY.AVRFixed,
-        <:PSY.TurbineGov,
+        <:PSY.TurbineGovernorDynamics,
         PSY.PSSFixed,
     },
 )
@@ -24,7 +24,12 @@ end
 
 function is_valid(
     device::PSY.DynamicGenerator{PSY.BaseMachine, S, A, TG, P},
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     error("Device $(PSY.get_name(device)) uses a BaseMachine model with an AVR $A")
     return
 end
@@ -32,13 +37,14 @@ end
 function is_valid(
     device::PSY.DynamicInverter{
         PSY.AverageConverter,
-        PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+        PSY.ActivePowerPI,
+        PSY.ReactivePowerPI,
         PSY.VoltageModeControl,
         DC,
         P,
         F,
     },
-) where {DC <: PSY.DCSource, P <: PSY.FrequencyEstimator, F <: PSY.Filter}
+) where {DC <: PSY.DCSource, P <: PSY.ReferenceFrameRotation, F <: PSY.Filter}
     error(
         "Device $(PSY.get_name(device)) uses a ActivePowerPI and ReactivePowerPI model with a VoltageModeControl",
     )

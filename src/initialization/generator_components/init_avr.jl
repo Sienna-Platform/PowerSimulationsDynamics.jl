@@ -3,11 +3,16 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.AVRFixed, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #In AVRFixed, V_ref is used as Vf
     Vf = inner_vars[Vf_var]
     #Update Control Refs
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     set_V_ref(dynamic_device, Vf)
     PSY.set_Vf!(avr, Vf)
     PSY.set_V_ref!(avr, Vf)
@@ -19,7 +24,12 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.AVRSimple, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #In AVRFixed, V_ref is used as Vf
     Vf0 = inner_vars[Vf_var]
     #Obtain measured terminal voltage
@@ -30,7 +40,7 @@ function initialize_avr!(
     avr_states = @view device_states[avr_ix]
     avr_states[1] = Vf0 #δ
     #Set V_ref
-    PSY.set_V_ref!(PSY.get_avr(dynamic_device), Vm)
+    PSY.set_V_ref!(PSY.get_excitation_system_dynamics(dynamic_device), Vm)
     #Update Control Refs
     set_V_ref(dynamic_device, Vm)
     return
@@ -41,14 +51,19 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.AVRTypeI, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain Vf0 solved from Machine
     Vf0 = inner_vars[Vf_var]
     #Obtain measured terminal voltage
     Vm = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ka = PSY.get_Ka(avr)
     Ke = PSY.get_Ke(avr)
     Kf = PSY.get_Kf(avr)
@@ -94,14 +109,19 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.AVRTypeII, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain Vf0 solved from Machine
     Vf0 = inner_vars[Vf_var]
     #Obtain measured terminal voltage
     Vm = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     K0 = PSY.get_K0(avr)
     T1 = PSY.get_T1(avr)
     T2 = PSY.get_T2(avr)
@@ -161,7 +181,12 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESAC1A, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain Vf0 solved from Machine
     Vf0 = inner_vars[Vf_var]
     #Obtain I_fd obtained from Machine:
@@ -170,7 +195,7 @@ function initialize_avr!(
     Vm0 = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Tr = PSY.get_Tr(avr)
     Tb = PSY.get_Tb(avr)
     Tc = PSY.get_Tc(avr)
@@ -210,6 +235,9 @@ function initialize_avr!(
     V_r20 = V_FE0
     if (V_r20 > Vr_max) || (V_r20 < Vr_min)
         @error("Regulator Voltage V_R = $(V_r20) outside the limits")
+    end
+    if Tb <= eps() && Tc > eps()
+        error("AVR of $(PSY.get_name(dynamic_device)) has Tc = $Tc with Tb = $Tb")
     end
     Tc_Tb_ratio = Tb <= eps() ? 0.0 : Tc / Tb
     V_r30 = -(Kf / Tf) * V_FE0
@@ -266,14 +294,19 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.SEXS, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain Vf0 solved from Machine
     Vf0 = inner_vars[Vf_var]
     #Obtain measured terminal voltage
     Vm = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ta_Tb = PSY.get_Ta_Tb(avr)
     K = PSY.get_K(avr)
     V_min, V_max = PSY.get_V_lim(avr)
@@ -318,7 +351,12 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.SCRX, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain Vf0 solved from Machine
     Vf0 = inner_vars[Vf_var]
     #Obtain Ifd limiter
@@ -327,7 +365,7 @@ function initialize_avr!(
     Vm = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ta_Tb = PSY.get_Ta_Tb(avr)
     Tb = PSY.get_Tb(avr)
     Ta = Tb * Ta_Tb
@@ -400,7 +438,12 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.EXST1, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain Vf0 solved from Machine
     Vf0 = inner_vars[Vf_var]
     #Obtain measured terminal voltage
@@ -409,7 +452,7 @@ function initialize_avr!(
     Ifd = inner_vars[Xad_Ifd_var] # machine's field current in exciter base (for the available generator models)
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ka = PSY.get_Ka(avr)
     Kf = PSY.get_Kf(avr)
     Tf = PSY.get_Tf(avr)
@@ -448,7 +491,12 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.EXAC1, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain Vf0 solved from Machine
     Vf0 = inner_vars[Vf_var]
     #Obtain measured terminal voltage
@@ -457,7 +505,7 @@ function initialize_avr!(
     Ifd0 = inner_vars[Xad_Ifd_var]
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Tb = PSY.get_Tb(avr)
     Tc = PSY.get_Tc(avr)
     Ka = PSY.get_Ka(avr)
@@ -491,6 +539,9 @@ function initialize_avr!(
         @error("Regulator Voltage V_R = $(Vr2) outside the limits")
     end
     Vr3 = -(Kf / Tf) * VFE
+    if Tb <= eps() && Tc > eps()
+        @warn "The EXAC1 of $(PSY.get_name(dynamic_device)) has Tc = $Tc with Tb = $Tb. The simulation ignores a lead without its lag."
+    end
     Tc_Tb_ratio = Tb <= eps() ? 0.0 : Tc / Tb
     Vr1 = (1 - Tc_Tb_ratio) * (VFE / Ka)
     Vm = Vt0
@@ -518,7 +569,12 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESST1A, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain Vf0 solved from Machine
     Vf0 = inner_vars[Vf_var]
     #Obtain measured terminal voltage
@@ -527,7 +583,7 @@ function initialize_avr!(
     Ifd = inner_vars[Xad_Ifd_var] # machine's field current in exciter base (for the available generator models)
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Tc = PSY.get_Tc(avr)
     Tb = PSY.get_Tb(avr)
     Tc1 = PSY.get_Tc1(avr)
@@ -551,7 +607,9 @@ function initialize_avr!(
     Itemp = K_lr * (Ifd - I_lr)
     Iresult = Itemp > 0 ? Itemp : 0
 
-    Va = Vf0 + Iresult
+    # With PSS_flags = 2, the signal of the stabilizer adds to the regulator output
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
+    Va = Vf0 + Iresult - (_adds_to_V_ref(avr) ? 0.0 : _start_signal(pss))
 
     #Update V_ref
     Vref0 = Vt + Va / Ka
@@ -577,7 +635,12 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ST6B, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain Vf0 solved from Machine
     Vf0 = inner_vars[Vf_var]
     #Obtain measured terminal voltage
@@ -586,7 +649,7 @@ function initialize_avr!(
     Ifd0 = inner_vars[Xad_Ifd_var]
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Tr = PSY.get_Tr(avr)
     K_pa = PSY.get_K_pa(avr) #k_pa>0
     K_ia = PSY.get_K_ia(avr)
@@ -637,7 +700,7 @@ function initialize_avr!(
     PSY.set_V_ref!(avr, Vref0)
     set_V_ref(dynamic_device, Vref0)
     @warn(
-        "I_LR parameter was updated from $(I_lr) to $(Ifd0) of $(PSY.get_name(dynamic_device)) to have zero current field error."
+        "I_LR parameter was updated from $(I_lr) to $(Ifd0 * 10.0) of $(PSY.get_name(dynamic_device)) to have zero current field error."
     )
     PSY.set_I_lr!(avr, Ifd0 * 10.0)
 
@@ -658,7 +721,12 @@ function initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ST8C, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Obtain Vf0 solved from Machine
     Vf0 = inner_vars[Vf_var]
     #Obtain Ifd limiter
@@ -667,10 +735,13 @@ function initialize_avr!(
     Vt0 = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
 
     #Get parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     SW1_Flag = PSY.get_SW1_Flag(avr)
     if SW1_Flag == 1
         error("Source from generator terminal voltage not supported.")
+    end
+    if SW1_Flag < 1
+        @warn "The ST8C of $(PSY.get_name(dynamic_device)) has SW1_Flag = $SW1_Flag, the source from the terminal voltage. The simulation does not support this source and uses the constant source K_p."
     end
     K_pr = PSY.get_K_pr(avr)
     K_ir = PSY.get_K_ir(avr)

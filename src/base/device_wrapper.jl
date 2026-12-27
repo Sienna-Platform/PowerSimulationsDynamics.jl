@@ -7,15 +7,15 @@ get_inner_vars_count(::PSY.CSVGN1) = 0
 get_inner_vars_count(::PSY.AggregateDistributedGenerationA) = 0
 get_inner_vars_count(::PSY.ActiveConstantPowerLoad) = 0
 
-index(::Type{<:PSY.TurbineGov}) = 1
-index(::Type{<:PSY.PSS}) = 2
-index(::Type{<:PSY.Machine}) = 3
+index(::Type{<:PSY.TurbineGovernorDynamics}) = 1
+index(::Type{<:PSY.PowerSystemStabilizerDynamics}) = 2
+index(::Type{<:PSY.SynchronousMachineDynamics}) = 3
 index(::Type{<:PSY.Shaft}) = 4
-index(::Type{<:PSY.AVR}) = 5
+index(::Type{<:PSY.ExcitationSystemDynamics}) = 5
 
 index(::Type{<:PSY.DCSource}) = 1
-index(::Type{<:PSY.FrequencyEstimator}) = 2
-index(::Type{<:PSY.OuterControl}) = 3
+index(::Type{<:PSY.ReferenceFrameRotation}) = 2
+index(::Type{<:OuterControl}) = 3
 index(::Type{<:PSY.InnerControl}) = 4
 index(::Type{<:PSY.Converter}) = 5
 index(::Type{<:PSY.Filter}) = 6
@@ -23,8 +23,13 @@ index(::Type{<:PSY.Filter}) = 6
 get_delays(::PSY.DynamicInjection) = nothing
 get_delays(
     dynamic_injector::PSY.DynamicGenerator{M, S, A, PSY.DEGOV, P},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, P <: PSY.PSS} =
-    Float64[PSY.get_Td(PSY.get_prime_mover(dynamic_injector))]
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+} =
+    Float64[PSY.get_Td(PSY.get_turbine_governor_dynamics(dynamic_injector))]
 
 """
 Wraps [`PowerSystems.DynamicInjection`](@extref) devices from [`PowerSystems.jl`](https://sienna-platform.github.io/PowerSystems.jl/stable/) to handle changes in controls and connection
@@ -95,16 +100,26 @@ struct DynamicWrapper{T <: PSY.DynamicInjection}
     end
 end
 
+get_outer_control(d::PSY.DynamicInverter) =
+    OuterControl(PSY.get_active_power_control(d), PSY.get_reactive_power_control(d))
+
+_get_modeled_components(d::PSY.DynamicGenerator) = PSY.get_dynamic_components(d)
+_get_modeled_components(d::PSY.DynamicInverter) = (
+    PSY.get_converter(d),
+    get_outer_control(d),
+    PSY.get_inner_control(d),
+    PSY.get_dc_source(d),
+    PSY.get_reference_frame_rotation(d),
+    PSY.get_filter(d),
+)
+
 function state_port_mappings(
     dynamic_device::T,
     device_states,
 ) where {T <: Union{PSY.DynamicGenerator, PSY.DynamicInverter}}
     component_state_mapping = Dict{Int, Vector{Int}}()
     input_port_mapping = Dict{Int, Vector{Int}}()
-    for c in PSY.get_dynamic_components(dynamic_device)
-        if c isa PSY.OutputCurrentLimiter
-            continue
-        end
+    for c in _get_modeled_components(dynamic_device)
         ix = index(typeof(c))
         component_state_mapping[ix] = _index_local_states(c, device_states)
         input_port_mapping[ix] = _index_port_mapping!(c, device_states)
@@ -121,6 +136,7 @@ end
 function DynamicWrapper(
     device::T,
     dynamic_device::D,
+    op::OperatingPoint,
     bus_ix::Int,
     ix_range,
     ode_range,
@@ -133,12 +149,7 @@ function DynamicWrapper(
     component_state_mapping, input_port_mapping =
         state_port_mappings(dynamic_device, device_states)
 
-    # Consider the special case when the static device is StandardLoad
-    if isa(device, PSY.StandardLoad)
-        reactive_power = get_total_q(device)
-    else
-        reactive_power = PSY.get_reactive_power(device)
-    end
+    _, reactive_power = get_model_power(op, device)
 
     return DynamicWrapper(
         dynamic_device,
@@ -148,7 +159,7 @@ function DynamicWrapper(
         BUS_MAP[PSY.get_bustype(PSY.get_bus(device))],
         Base.Ref(1.0),
         Base.Ref(PSY.get_V_ref(dynamic_device)),
-        Base.Ref(PSY.get_ω_ref(dynamic_device)),
+        Base.Ref(_frequency_ref_pu(dynamic_device, sys_base_freq)),
         Base.Ref(PSY.get_P_ref(dynamic_device)),
         Base.Ref(reactive_power),
         inner_var_range,
@@ -175,6 +186,7 @@ end
 function DynamicWrapper(
     device::PSY.ThermalStandard,
     dynamic_device::PSY.AggregateDistributedGenerationA,
+    op::OperatingPoint,
     bus_ix::Int,
     ix_range,
     ode_range,
@@ -196,9 +208,9 @@ function DynamicWrapper(
         BUS_MAP[PSY.get_bustype(PSY.get_bus(device))],
         Base.Ref(1.0),
         Base.Ref(PSY.get_V_ref(dynamic_device)),
-        Base.Ref(PSY.get_ω_ref(dynamic_device)),
+        Base.Ref(_frequency_ref_pu(dynamic_device, sys_base_freq)),
         Base.Ref(PSY.get_P_ref(dynamic_device)),
-        Base.Ref(PSY.get_reactive_power(device)),
+        Base.Ref(last(get_model_power(op, device))),
         inner_var_range,
         ix_range,
         ode_range,
@@ -223,6 +235,7 @@ end
 function DynamicWrapper(
     device::PSY.Source,
     dynamic_device::D,
+    ::OperatingPoint,
     bus_ix::Int,
     ix_range,
     ode_range,
@@ -231,8 +244,12 @@ function DynamicWrapper(
     sys_base_freq,
 ) where {D <: PSY.DynamicInjection}
     device_states = PSY.get_states(dynamic_device)
-    IS.@assert_op PSY.get_X_th(dynamic_device) == PSY.get_X_th(device)
-    IS.@assert_op PSY.get_R_th(dynamic_device) == PSY.get_R_th(device)
+    static_base = PSY.get_base_power(device)
+    dynamic_base = PSY.get_base_power(dynamic_device)
+    IS.@assert_op PSY.get_X_th(dynamic_device) / dynamic_base ≈
+                  PSY.get_X_th(device, u"CU") / static_base
+    IS.@assert_op PSY.get_R_th(dynamic_device) / dynamic_base ≈
+                  PSY.get_R_th(device, u"CU") / static_base
 
     return DynamicWrapper(
         dynamic_device,
@@ -311,40 +328,47 @@ PSY.get_states(wrapper::DynamicWrapper) = PSY.get_states(wrapper.device)
 PSY.get_n_states(wrapper::DynamicWrapper) = PSY.get_n_states(wrapper.device)
 PSY.get_base_power(wrapper::DynamicWrapper) = PSY.get_base_power(wrapper.device)
 
-PSY.get_machine(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicGenerator} =
-    wrapper.device.machine
-PSY.get_shaft(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicGenerator} =
-    wrapper.device.shaft
-PSY.get_avr(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicGenerator} =
-    wrapper.device.avr
-PSY.get_prime_mover(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicGenerator} =
-    wrapper.device.prime_mover
-PSY.get_pss(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicGenerator} =
-    wrapper.device.pss
+PSY.get_synchronous_machine_dynamics(wrapper::DynamicWrapper{<:PSY.DynamicGenerator}) =
+    PSY.get_synchronous_machine_dynamics(wrapper.device)
+PSY.get_shaft(wrapper::DynamicWrapper{<:PSY.DynamicGenerator}) =
+    PSY.get_shaft(wrapper.device)
+PSY.get_excitation_system_dynamics(wrapper::DynamicWrapper{<:PSY.DynamicGenerator}) =
+    PSY.get_excitation_system_dynamics(wrapper.device)
+PSY.get_turbine_governor_dynamics(wrapper::DynamicWrapper{<:PSY.DynamicGenerator}) =
+    PSY.get_turbine_governor_dynamics(wrapper.device)
+PSY.get_power_system_stabilizer_dynamics(wrapper::DynamicWrapper{<:PSY.DynamicGenerator}) =
+    PSY.get_power_system_stabilizer_dynamics(wrapper.device)
 
-PSY.get_converter(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter} =
-    wrapper.device.converter
-PSY.get_outer_control(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter} =
-    wrapper.device.outer_control
-PSY.get_inner_control(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter} =
-    wrapper.device.inner_control
-PSY.get_dc_source(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter} =
-    wrapper.device.dc_source
-PSY.get_freq_estimator(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter} =
-    wrapper.device.freq_estimator
-PSY.get_filter(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter} =
-    wrapper.device.filter
-PSY.get_limiter(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter} =
-    PSY.get_limiter(wrapper.device)
+PSY.get_converter(wrapper::DynamicWrapper{<:PSY.DynamicInverter}) =
+    PSY.get_converter(wrapper.device)
+get_outer_control(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter} =
+    get_outer_control(wrapper.device)
+PSY.get_inner_control(wrapper::DynamicWrapper{<:PSY.DynamicInverter}) =
+    PSY.get_inner_control(wrapper.device)
+PSY.get_dc_source(wrapper::DynamicWrapper{<:PSY.DynamicInverter}) =
+    PSY.get_dc_source(wrapper.device)
+PSY.get_reference_frame_rotation(wrapper::DynamicWrapper{<:PSY.DynamicInverter}) =
+    PSY.get_reference_frame_rotation(wrapper.device)
+PSY.get_filter(wrapper::DynamicWrapper{<:PSY.DynamicInverter}) =
+    PSY.get_filter(wrapper.device)
+PSY.get_current_limitation(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter} =
+    PSY.get_current_limitation(wrapper.device)
 
 # PSY overloads of specific Dynamic Injectors
 
 PSY.get_V_ref(wrapper::PSY.SingleCageInductionMachine) = 1.0
 PSY.get_V_ref(wrapper::PSY.SimplifiedSingleCageInductionMachine) = 1.0
-PSY.get_P_ref(wrapper::PSY.SingleCageInductionMachine) = PSY.get_τ_ref(wrapper)
-PSY.get_P_ref(wrapper::PSY.SimplifiedSingleCageInductionMachine) = PSY.get_τ_ref(wrapper)
-PSY.get_ω_ref(wrapper::PSY.SingleCageInductionMachine) = 1.0
-PSY.get_ω_ref(wrapper::PSY.SimplifiedSingleCageInductionMachine) = 1.0
+PSY.get_P_ref(wrapper::PSY.SingleCageInductionMachine) = PSY.get_torque_ref(wrapper)
+PSY.get_P_ref(wrapper::PSY.SimplifiedSingleCageInductionMachine) =
+    PSY.get_torque_ref(wrapper)
+
+# PowerSystems stores the frequency reference in Hz; the models use per unit.
+_frequency_ref_pu(d::PSY.DynamicInjection, base_frequency::Float64) =
+    PSY.get_frequency_ref(d) / base_frequency
+_frequency_ref_pu(
+    ::Union{PSY.SingleCageInductionMachine, PSY.SimplifiedSingleCageInductionMachine},
+    ::Float64,
+) = 1.0
 
 function get_local_state_ix(
     wrapper::DynamicWrapper,
@@ -370,6 +394,7 @@ end
 
 struct StaticWrapper{T <: PSY.StaticInjection, V}
     device::T
+    system_base_power::Float64
     connection_status::Base.RefValue{Float64}
     V_ref::Base.RefValue{Float64}
     θ_ref::Base.RefValue{Float64}
@@ -379,29 +404,22 @@ struct StaticWrapper{T <: PSY.StaticInjection, V}
     ext::Dict{String, Any}
 end
 
-function DynamicWrapper(device::T, bus_ix::Int) where {T <: PSY.Device}
+function StaticWrapper(
+    device::T,
+    op::OperatingPoint,
+    bus_ix::Int,
+    sys_base_power::Float64,
+) where {T <: PSY.Source}
     bus = PSY.get_bus(device)
-    StaticWrapper{T, BUS_MAP[PSY.get_bustype(bus)]}(
-        device,
-        Base.Ref(1.0),
-        Base.Ref(PSY.get_magnitude(bus)),
-        Base.Ref(PSY.get_angle(bus)),
-        Base.Ref(PSY.get_active_power(device)),
-        Base.Ref(PSY.get_reactive_power(device)),
-        bus_ix,
-        Dict{String, Any}(),
-    )
-end
-
-function StaticWrapper(device::T, bus_ix::Int) where {T <: PSY.Source}
-    bus = PSY.get_bus(device)
+    active_power, reactive_power = get_power(op, device)
     return StaticWrapper{T, BUS_MAP[PSY.get_bustype(bus)]}(
         device,
+        sys_base_power,
         Base.Ref(1.0),
-        Base.Ref(PSY.get_internal_voltage(device)),
+        Base.Ref(PSY.get_internal_voltage(device, u"CU")),
         Base.Ref(PSY.get_internal_angle(device)),
-        Base.Ref(PSY.get_active_power(device)),
-        Base.Ref(PSY.get_reactive_power(device)),
+        Base.Ref(active_power),
+        Base.Ref(reactive_power),
         bus_ix,
         Dict{String, Any}(),
     )
@@ -412,6 +430,7 @@ get_bus_category(::StaticWrapper{<:PSY.StaticInjection, U}) where {U} = U
 
 # TODO: something smart to forward fields
 get_device(wrapper::StaticWrapper) = wrapper.device
+get_system_base_power(wrapper::StaticWrapper) = wrapper.system_base_power
 get_bus_ix(wrapper::StaticWrapper) = wrapper.bus_ix
 get_ext(wrapper::StaticWrapper) = wrapper.ext
 
@@ -426,8 +445,6 @@ set_V_ref(wrapper::StaticWrapper, val::Float64) = wrapper.V_ref[] = val
 set_θ_ref(wrapper::StaticWrapper, val::Float64) = wrapper.θ_ref[] = val
 
 PSY.get_bus(wrapper::StaticWrapper) = PSY.get_bus(wrapper.device)
-PSY.get_active_power(wrapper::StaticWrapper) = PSY.get_active_power(wrapper.device)
-PSY.get_reactive_power(wrapper::StaticWrapper) = PSY.get_reactive_power(wrapper.device)
 PSY.get_name(wrapper::StaticWrapper) = PSY.get_name(wrapper.device)
 PSY.get_ext(wrapper::StaticWrapper) = PSY.get_ext(wrapper.device)
 
@@ -453,7 +470,7 @@ mutable struct StaticLoadWrapper
     bus_ix::Int
 end
 
-function _zip_load_terms(::PSY.ElectricLoad, _sys)
+function _zip_load_terms(::PSY.ElectricLoad)
     return (
         P_power = 0.0,
         P_current = 0.0,
@@ -464,50 +481,40 @@ function _zip_load_terms(::PSY.ElectricLoad, _sys)
     )
 end
 
-function _zip_load_terms(ld::PSY.PowerLoad, sys)
+function _zip_load_terms(
+    ld::Union{
+        PSY.PowerLoad,
+        PSY.InterruptiblePowerLoad,
+        PSY.ShiftablePowerLoad,
+        PSY.MotorLoad,
+    },
+)
     return (
-        P_power = PSY.with_units_base(sys, PSY.UnitSystem.SYSTEM_BASE) do
-            PSY.get_active_power(ld)
-        end,
+        P_power = PSY.get_active_power(ld, u"SU"),
         P_current = 0.0,
         P_impedance = 0.0,
-        Q_power = PSY.with_units_base(sys, PSY.UnitSystem.SYSTEM_BASE) do
-            PSY.get_reactive_power(ld)
-        end,
+        Q_power = PSY.get_reactive_power(ld, u"SU"),
         Q_current = 0.0,
         Q_impedance = 0.0,
     )
 end
 
-function _zip_load_terms(ld::PSY.StandardLoad, sys)
+function _zip_load_terms(ld::Union{PSY.StandardLoad, PSY.InterruptibleStandardLoad})
     return (
-        P_power = PSY.with_units_base(sys, PSY.UnitSystem.SYSTEM_BASE) do
-            PSY.get_constant_active_power(ld)
-        end,
-        P_current = PSY.with_units_base(sys, PSY.UnitSystem.SYSTEM_BASE) do
-            PSY.get_current_active_power(ld)
-        end,
-        P_impedance = PSY.with_units_base(sys, PSY.UnitSystem.SYSTEM_BASE) do
-            PSY.get_impedance_active_power(ld)
-        end,
-        Q_power = PSY.with_units_base(sys, PSY.UnitSystem.SYSTEM_BASE) do
-            PSY.get_constant_reactive_power(ld)
-        end,
-        Q_current = PSY.with_units_base(sys, PSY.UnitSystem.SYSTEM_BASE) do
-            PSY.get_current_reactive_power(ld)
-        end,
-        Q_impedance = PSY.with_units_base(sys, PSY.UnitSystem.SYSTEM_BASE) do
-            PSY.get_impedance_reactive_power(ld)
-        end,
+        P_power = PSY.get_constant_active_power(ld, u"SU"),
+        P_current = PSY.get_current_active_power(ld, u"SU"),
+        P_impedance = PSY.get_impedance_active_power(ld, u"SU"),
+        Q_power = PSY.get_constant_reactive_power(ld, u"SU"),
+        Q_current = PSY.get_current_reactive_power(ld, u"SU"),
+        Q_impedance = PSY.get_impedance_reactive_power(ld, u"SU"),
     )
 end
 
 function StaticLoadWrapper(
     bus::PSY.Bus,
     loads::Vector{PSY.ElectricLoad},
+    op::OperatingPoint,
     bus_ix::Int,
-    sys_base_power::Float64,
-    sys::PSY.System,
 )
     P_power = 0.0
     P_current = 0.0
@@ -518,7 +525,7 @@ function StaticLoadWrapper(
 
     # Add ZIP Loads
     for ld in loads
-        terms = _zip_load_terms(ld, sys)
+        terms = _zip_load_terms(ld)
         P_power += terms.P_power
         P_current += terms.P_current
         P_impedance += terms.P_impedance
@@ -533,21 +540,21 @@ function StaticLoadWrapper(
     dict_names = Dict{String, Int}()
     if !isempty(exp_loads)
         for (ix, ld) in enumerate(exp_loads)
-            base_power_conversion = PSY.get_base_power(ld) / sys_base_power
             dict_names[PSY.get_name(ld)] = ix
             exp_params[ix] = ExpLoadParams(
-                PSY.get_active_power(ld) * base_power_conversion,
-                PSY.get_α(ld),
-                PSY.get_reactive_power(ld) * base_power_conversion,
-                PSY.get_β(ld),
+                PSY.get_active_power(ld, u"SU"),
+                PSY.get_alpha(ld),
+                PSY.get_reactive_power(ld, u"SU"),
+                PSY.get_beta(ld),
             )
         end
     end
 
+    _, voltage_angle = get_voltage(op, bus)
     return StaticLoadWrapper(
         bus,
-        PSY.get_magnitude(bus),
-        PSY.get_angle(bus),
+        get_load_V_ref(op, bus),
+        voltage_angle,
         P_power,
         P_current,
         P_impedance,

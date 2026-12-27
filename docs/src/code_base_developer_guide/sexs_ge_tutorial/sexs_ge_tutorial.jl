@@ -23,6 +23,8 @@ import PowerSimulationsDynamics as PSID
 import PowerSystems as PSY
 import Sundials
 import NLsolve
+import PowerFlowFileParser
+import PowerSystemCaseBuilder
 
 # The struct PowerSystems would normally generate. We include it so the whole model is
 # visible to the methods below. (In production it lives in PowerSystems.jl.)
@@ -55,7 +57,12 @@ function PSID.mdl_avr_ode!(
     dynamic_device::PSID.DynamicWrapper{PSY.DynamicGenerator{M, S, SEXSGE, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     # Reference and local state indices
     V0_ref = PSID.get_V_ref(dynamic_device)
     local_ix = PSID.get_local_state_ix(dynamic_device, SEXSGE)
@@ -71,7 +78,7 @@ function PSID.mdl_avr_ode!(
     Vs = inner_vars[PSID.V_pss_var]                                            # PSS output
 
     # Parameters
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ta_Tb = get_Ta_Tb(avr)
     Tb = get_Tb(avr)
     Ta = Tb * Ta_Tb
@@ -118,12 +125,17 @@ function PSID.initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::PSID.DynamicWrapper{PSY.DynamicGenerator{M, S, SEXSGE, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     # Field voltage solved by the machine, and measured terminal voltage
     Vf0 = inner_vars[PSID.Vf_var]
     Vm = sqrt(inner_vars[PSID.VR_gen_var]^2 + inner_vars[PSID.VI_gen_var]^2)
 
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ta_Tb = get_Ta_Tb(avr)
     Tb = get_Tb(avr)
     Ta = Tb * Ta_Tb
@@ -176,10 +188,12 @@ end
 const REPO = normpath(joinpath(@__DIR__, "..", "..", "..", ".."))
 const SEXS_DIR = joinpath(REPO, "test", "benchmarks", "psse", "SEXS")
 
-sys = PSY.System(
-    joinpath(SEXS_DIR, "ThreeBusMulti.raw"),
-    joinpath(SEXS_DIR, "ThreeBus_SEXS.dyr"),
+document = PowerFlowFileParser.write_power_flow_case(
+    joinpath(mktempdir(), "case"),
+    joinpath(SEXS_DIR, "ThreeBusMulti.raw");
+    dyr = PowerFlowFileParser.parse_dyr(joinpath(SEXS_DIR, "ThreeBus_SEXS.dyr")),
 )
+sys = PowerSystemCaseBuilder.system_from_document(document; base_power = 100.0)
 for l in PSY.get_components(PSY.StandardLoad, sys)
     PSID.transform_load_to_constant_impedance(l)
 end
@@ -190,7 +204,7 @@ static = first(
     PSY.get_dynamic_injector(s) isa PSY.DynamicGenerator
 )
 old_dyn = PSY.get_dynamic_injector(static)
-old_avr = PSY.get_avr(old_dyn)
+old_avr = PSY.get_excitation_system_dynamics(old_dyn)
 
 # Build SEXS_GE, copying the shared SEXS parameters and adding the GE-specific ones
 new_avr = SEXSGE(;
@@ -209,12 +223,12 @@ new_avr = SEXSGE(;
 # Rebuild the dynamic generator with everything identical EXCEPT the exciter
 new_dyn = PSY.DynamicGenerator(;
     name = PSY.get_name(old_dyn),
-    ω_ref = PSY.get_ω_ref(old_dyn),
-    machine = PSY.get_machine(old_dyn),
+    frequency_ref = PSY.get_frequency_ref(old_dyn),
+    synchronous_machine_dynamics = PSY.get_synchronous_machine_dynamics(old_dyn),
     shaft = PSY.get_shaft(old_dyn),
-    avr = new_avr,
-    prime_mover = PSY.get_prime_mover(old_dyn),
-    pss = PSY.get_pss(old_dyn),
+    excitation_system_dynamics = new_avr,
+    turbine_governor_dynamics = PSY.get_turbine_governor_dynamics(old_dyn),
+    power_system_stabilizer_dynamics = PSY.get_power_system_stabilizer_dynamics(old_dyn),
     base_power = PSY.get_base_power(old_dyn),
 )
 

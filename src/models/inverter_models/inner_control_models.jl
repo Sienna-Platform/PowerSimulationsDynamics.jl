@@ -27,25 +27,57 @@ end
 
 ### Inner Controllers ###
 
+# As in PSS/E, a V_ref0 of zero in the data means the voltage at the start of the simulation.
+_start_voltage(dynamic_device::DynamicWrapper, inner_control::PSY.RECurrentControlB) =
+    get(get_ext(dynamic_device), "V_ref0", PSY.get_V_ref0(inner_control))::Float64
+
+# Reactive current that the error of the terminal voltage adds
+function _get_reactive_injection(inner_control::PSY.RECurrentControlB, V_ref0, Vt_filt)
+    dbd1, dbd2 = PSY.get_dbd_pnts(inner_control)
+    I_ql1, I_qh1 = PSY.get_Iqinj_lim(inner_control)
+    V_err = deadband_function(V_ref0 - Vt_filt, dbd1, dbd2)
+    return clamp(PSY.get_K_qv(inner_control) * V_err, I_ql1, I_qh1)
+end
+
+function _set_start_voltage!(
+    dynamic_device::DynamicWrapper,
+    inner_control::PSY.RECurrentControlB,
+    V_t::Float64,
+)
+    iszero(PSY.get_V_ref0(inner_control)) && (get_ext(dynamic_device)["V_ref0"] = V_t)
+    return
+end
+
+"""
+Set the values of `device` that the data leaves to the start, from the initial conditions `x0`.
+"""
+_set_start_values!(::DynamicWrapper, x0) = nothing
+_set_start_values!(device::DynamicWrapper{<:PSY.DynamicInverter}, x0) =
+    _set_start_values!(device, PSY.get_inner_control(device), x0)
+_set_start_values!(::DynamicWrapper, ::PSY.InnerControl, x0) = nothing
+_set_start_values!(device::DynamicWrapper, control::PSY.RECurrentControlB, x0) =
+    _set_start_voltage!(device, control, x0[get_global_index(device)[:Vt_filt]])
+
 #Q_Flag = 0
 function _mdl_ode_RE_inner_controller_B!(
     inner_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    ::Val{0},
+    ::Val{false},
     inner_control::PSY.RECurrentControlB,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.RECurrentControlB, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.RECurrentControlB, DC, P, F, L},
     },
     inner_vars::AbstractVector,
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Obtain inner variables for component
     V_t = sqrt(inner_vars[Vr_filter_var]^2 + inner_vars[Vi_filter_var]^2)
@@ -54,10 +86,7 @@ function _mdl_ode_RE_inner_controller_B!(
 
     #Get Current Controller parameters
     PQ_Flag = PSY.get_PQ_Flag(inner_control)
-    dbd1, dbd2 = PSY.get_dbd_pnts(inner_control)
-    K_qv = PSY.get_K_qv(inner_control)
-    I_ql1, I_qh1 = PSY.get_Iqinj_lim(inner_control)
-    V_ref0 = PSY.get_V_ref0(inner_control)
+    V_ref0 = _start_voltage(dynamic_device, inner_control)
     T_rv = PSY.get_T_rv(inner_control)
     T_iq = PSY.get_T_iq(inner_control)
 
@@ -66,8 +95,7 @@ function _mdl_ode_RE_inner_controller_B!(
     I_icv = inner_controller_states[2]
 
     #Compute additional states
-    V_err = deadband_function(V_ref0 - Vt_filt, dbd1, dbd2)
-    Iq_inj = clamp(K_qv * V_err, I_ql1, I_qh1)
+    Iq_inj = _get_reactive_injection(inner_control, V_ref0, Vt_filt)
     Iq_cmd = I_icv + Iq_inj
     Ip_min, Ip_max, Iq_min, Iq_max =
         current_limit_logic(inner_control, Val(PQ_Flag), Vt_filt, Ip_oc, Iq_cmd)
@@ -88,21 +116,22 @@ end
 function _mdl_ode_RE_inner_controller_B!(
     inner_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    ::Val{1},
+    ::Val{true},
     inner_control::PSY.RECurrentControlB,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.RECurrentControlB, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.RECurrentControlB, DC, P, F, L},
     },
     inner_vars::AbstractVector,
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Obtain inner variables for component
     V_t = sqrt(inner_vars[Vr_filter_var]^2 + inner_vars[Vi_filter_var]^2)
@@ -113,10 +142,7 @@ function _mdl_ode_RE_inner_controller_B!(
     PQ_Flag = PSY.get_PQ_Flag(inner_control)
     K_vp = PSY.get_K_vp(inner_control)
     K_vi = PSY.get_K_vi(inner_control)
-    V_ref0 = PSY.get_V_ref0(inner_control)
-    dbd1, dbd2 = PSY.get_dbd_pnts(inner_control)
-    K_qv = PSY.get_K_qv(inner_control)
-    I_ql1, I_qh1 = PSY.get_Iqinj_lim(inner_control)
+    V_ref0 = _start_voltage(dynamic_device, inner_control)
     T_rv = PSY.get_T_rv(inner_control)
 
     #Read local states
@@ -124,8 +150,7 @@ function _mdl_ode_RE_inner_controller_B!(
     ξ_icv = inner_controller_states[2]
 
     #Compute additional states
-    V_err = deadband_function(V_ref0 - Vt_filt, dbd1, dbd2)
-    Iq_inj = clamp(K_qv * V_err, I_ql1, I_qh1)
+    Iq_inj = _get_reactive_injection(inner_control, V_ref0, Vt_filt)
 
     #Compute block derivatives
     _, dVtfilt_dt = low_pass_mass_matrix(V_t, Vt_filt, 1.0, T_rv)
@@ -157,7 +182,8 @@ function mdl_inner_ode!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            O,
+            AP,
+            RP,
             PSY.VoltageModeControl,
             DC,
             P,
@@ -169,11 +195,12 @@ function mdl_inner_ode!(
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
@@ -206,7 +233,7 @@ function mdl_inner_ode!(
     kic = PSY.get_kic(inner_control)
     kffv = PSY.get_kffv(inner_control)
     lf = PSY.get_lf(filter)
-    ωad = PSY.get_ωad(inner_control)
+    ωad = 2 * π * PSY.get_active_damping_filter_frequency(inner_control)
     kad = PSY.get_kad(inner_control)
 
     #Obtain indices for component w/r to device
@@ -244,7 +271,7 @@ function mdl_inner_ode!(
     Iq_cnv_ref = Iq_pi + cf * ω_oc * V_dq_filter[d] + kffi * I_dq_filter[q]
 
     #Get limiter and apply output current limiting
-    limiter = PSY.get_limiter(dynamic_device)
+    limiter = PSY.get_current_limitation(dynamic_device)
     Id_cnv_ref2, Iq_cnv_ref2 = limit_output_current(limiter, Id_cnv_ref, Iq_cnv_ref)
 
     ## SRF Current Control ##
@@ -281,7 +308,8 @@ function mdl_inner_ode!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            O,
+            AP,
+            RP,
             PSY.VoltageModeControl,
             DC,
             P,
@@ -293,9 +321,10 @@ function mdl_inner_ode!(
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
     L <: Union{PSY.HybridOutputCurrentLimiter, PSY.SaturationOutputCurrentLimiter},
 }
@@ -330,7 +359,7 @@ function mdl_inner_ode!(
     kic = PSY.get_kic(inner_control)
     kffv = PSY.get_kffv(inner_control)
     lf = PSY.get_lf(filter)
-    ωad = PSY.get_ωad(inner_control)
+    ωad = 2 * π * PSY.get_active_damping_filter_frequency(inner_control)
     kad = PSY.get_kad(inner_control)
 
     #Obtain indices for component w/r to device
@@ -369,7 +398,7 @@ function mdl_inner_ode!(
         Prop_q + (kiv * Integral_q) + cf * ω_oc * V_dq_filter[d] + kffi * I_dq_filter[q]
 
     #Get limiter and apply output current limiting
-    limiter = PSY.get_limiter(dynamic_device)
+    limiter = PSY.get_current_limitation(dynamic_device)
     Id_cnv_ref2, Iq_cnv_ref2, Del_Vv_d, Del_Vv_q =
         limit_output_current(limiter, Id_cnv_ref, Iq_cnv_ref, ω_oc)
 
@@ -413,17 +442,18 @@ function mdl_inner_ode!(
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.CurrentModeControl, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.CurrentModeControl, DC, P, F, L},
     },
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
@@ -487,17 +517,18 @@ function mdl_inner_ode!(
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{C, O, PSY.RECurrentControlB, DC, P, F, L},
+        PSY.DynamicInverter{C, AP, RP, PSY.RECurrentControlB, DC, P, F, L},
     },
     h,
     t,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Get Current Controller parameters
     inner_control = PSY.get_inner_control(dynamic_device)

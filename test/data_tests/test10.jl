@@ -5,7 +5,7 @@ const PSY = PowerSystems
 include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 ############### Data Network ########################
 threebus_file_dir = joinpath(dirname(@__FILE__), "ThreeBusInverter.raw")
-threebus_sys = System(threebus_file_dir; runchecks = false)
+threebus_sys = load_case(threebus_file_dir)
 add_source_to_ref(threebus_sys)
 
 ############### Data devices ########################
@@ -13,24 +13,24 @@ add_source_to_ref(threebus_sys)
 function dyn_gen_second_order(generator)
     return PSY.DynamicGenerator(;
         name = get_name(generator),
-        ω_ref = 1.0, # ω_ref,
-        machine = machine_oneDoneQ(), #machine
+        frequency_ref = 60.0, #Hz
+        synchronous_machine_dynamics = machine_oneDoneQ(), #machine
         shaft = shaft_no_damping(), #shaft
-        avr = avr_type1(), #avr
-        prime_mover = tg_none(), #tg
-        pss = pss_none(), #pss
+        excitation_system_dynamics = avr_type1(), #avr
+        turbine_governor_dynamics = tg_none(), #tg
+        power_system_stabilizer_dynamics = pss_none(), #pss
     )
 end
 
 function inv_case78(static_device)
     return DynamicInverter(;
         name = get_name(static_device),
-        ω_ref = 1.0, # ω_ref,
+        frequency_ref = 60.0, #Hz
         converter = converter_high_power(), #converter
-        outer_control = outer_control(), #outer control
+        outer_control()..., #outer control
         inner_control = inner_control(), #inner control voltage source
         dc_source = dc_source_lv(), #dc source
-        freq_estimator = pll(), #pll
+        reference_frame_rotation = pll(), #pll
         filter = filt(), #filter
     )
 end
@@ -46,7 +46,7 @@ for g in get_components(Generator, threebus_sys)
 end
 
 #Create Ybus_Fault
-sys2 = System(threebus_file_dir; runchecks = false)
+sys2 = load_case(threebus_file_dir)
 add_source_to_ref(sys2)
 fault_branches = get_components(ACBranch, sys2)
 for br in fault_branches

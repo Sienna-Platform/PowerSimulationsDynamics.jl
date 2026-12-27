@@ -116,6 +116,8 @@ const SIMULATION_ACCEPTED_KWARGS = [
     :file_level,
     :console_level,
     :frequency_reference,
+    :use_constant_power_loads_in_pf,
+    :dynamic_branches,
     :all_lines_dynamic,
     :all_branches_dynamic,
     :disable_timer_outputs,
@@ -135,6 +137,8 @@ const BOUNDS_TOLERANCE = 1e-6
 const SIMULATION_LOG_FILENAME = "power-simulations-dynamics.log"
 
 const ACCEPTED_CONTROL_REFS = [:V_ref, :ω_ref, :P_ref, :Q_ref]
+
+const ZIPLoads = Union{PSY.StandardLoad, PSY.InterruptibleStandardLoad}
 
 const ACCEPTED_LOADCHANGE_REFS = [
     :P_ref,

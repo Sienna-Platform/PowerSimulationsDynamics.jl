@@ -5,14 +5,18 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.BaseMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -20,7 +24,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     #Assumption of Classical Machine: Xq = Xd_p
     Xd_p = PSY.get_Xd_p(machine)
@@ -74,14 +78,18 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.OneDOneQMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -89,7 +97,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -156,15 +164,19 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.SauerPaiMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -172,7 +184,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -264,15 +276,19 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.MarconatoMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -280,7 +296,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -368,17 +384,21 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
         PSY.DynamicGenerator{PSY.SimpleMarconatoMachine, S, A, TG, P},
     },
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -386,7 +406,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -468,17 +488,21 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
         PSY.DynamicGenerator{PSY.AndersonFouadMachine, S, A, TG, P},
     },
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -486,7 +510,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Machine Data
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -522,7 +546,7 @@ function initialize_mach_shaft!(
         out[3] = Q0 - (V_dq[2] * i_d - V_dq[1] * i_q) #Output Reactive Power
         out[4] = R * i_q - ω0 * ψd + V_dq[2]                                    #15.9 ψq
         out[5] = R * i_d + ω0 * ψq + V_dq[1]                                    #15.9 ψd
-        out[6] = -eq_p + (Xd - Xd_p) * i_d + Vf0           #15.19 eq_p
+        out[6] = -eq_p - (Xd - Xd_p) * i_d + Vf0           #15.19 eq_p
         out[7] = -ed_p + (Xq - Xq_p) * i_q                 #15.19 ed_p
         out[8] = -eq_pp + eq_p - (Xd_p - Xd_pp) * i_d      #15.19 eq_pp
         out[9] = -ed_pp + ed_p + (Xq_p - Xq_pp) * i_q      #15.19 ed_pp
@@ -571,15 +595,19 @@ Refer to Power System Modelling and Scripting by F. Milano for the equations
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.SimpleAFMachine, S, A, TG, P}},
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -587,7 +615,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -622,7 +650,7 @@ function initialize_mach_shaft!(
         out[1] = τm - Pe #Mechanical Torque
         out[2] = P0 - (V_dq[1] * i_d + V_dq[2] * i_q) #Output Power
         out[3] = Q0 - (V_dq[2] * i_d - V_dq[1] * i_q) #Output Reactive Power
-        out[4] = -eq_p + (Xd - Xd_p) * i_d + Vf0           #15.19 eq_p
+        out[4] = -eq_p - (Xd - Xd_p) * i_d + Vf0           #15.19 eq_p
         out[5] = -ed_p + (Xq - Xq_p) * i_q                 #15.19 ed_p
         out[6] = -eq_pp + eq_p - (Xd_p - Xd_pp) * i_d      #15.19 eq_pp
         out[7] = -ed_pp + ed_p + (Xq_p - Xq_pp) * i_q      #15.19 ed_pp
@@ -661,21 +689,20 @@ end
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
     inner_vars::AbstractVector,
 ) where {
     M <: Union{PSY.RoundRotorQuadratic, PSY.RoundRotorExponential},
     S <: PSY.Shaft,
-    A <: PSY.AVR,
-    TG <: PSY.TurbineGov,
-    P <: PSY.PSS,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
 }
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -683,7 +710,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Td0_p = PSY.get_Td0_p(machine)
     Td0_pp = PSY.get_Td0_pp(machine)
@@ -715,7 +742,7 @@ function initialize_mach_shaft!(
     _a = ψ_pp0_abs * (Se0 * γ_qd + 1.0)
     _b = (Xq_pp - Xq) * abs(I)
     θ_It = ψ_pp0_ang - angle(I)
-    δ0 = ψ_pp0_ang + atan((_b * cos(θ_It)) / (_b * sin(θ_It) - _a))
+    δ0 = ψ_pp0_ang + atan(-_b * cos(θ_It), _a - _b * sin(θ_It))
     #Fluxes
     ψ_pp0_dq = ri_dq(δ0 + pi / 2) * [real(ψ_pp0); imag(ψ_pp0)]
     ψd_pp0 = ψ_pp0_dq[1]
@@ -813,18 +840,22 @@ end
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
         PSY.DynamicGenerator{PSY.SalientPoleQuadratic, S, A, TG, P},
     },
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -832,7 +863,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Td0_p = PSY.get_Td0_p(machine)
     Td0_pp = PSY.get_Td0_pp(machine)
@@ -935,18 +966,22 @@ end
 function initialize_mach_shaft!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
         PSY.DynamicGenerator{PSY.SalientPoleExponential, S, A, TG, P},
     },
     inner_vars::AbstractVector,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
 
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -954,7 +989,7 @@ function initialize_mach_shaft!(
     I = conj(S0 / V)
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Td0_p = PSY.get_Td0_p(machine)
     Td0_pp = PSY.get_Td0_pp(machine)
@@ -980,7 +1015,7 @@ function initialize_mach_shaft!(
     _a = ψ_pp0_abs * (Se0 * γ_qd + 1.0)
     _b = (Xq_pp - Xq) * abs(I)
     θ_It = ψ_pp0_ang - angle(I)
-    δ0 = ψ_pp0_ang + atan((_b * cos(θ_It)) / (_b * sin(θ_It) - _a))
+    δ0 = ψ_pp0_ang + atan(-_b * cos(θ_It), _a - _b * sin(θ_It))
     #Fluxes
     ψ_pp0_dq = ri_dq(δ0 + pi / 2) * [real(ψ_pp0); imag(ψ_pp0)]
     ψd_pp0 = ψ_pp0_dq[1]
@@ -1078,8 +1113,7 @@ static::PSY.StaticInjection,
 ) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
     #PowerFlow Data
 
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
+    P0, Q0 = get_start_power(static, dynamic_device)
     Vm = PSY.get_magnitude(PSY.get_bus(static))
     θ = PSY.get_angle(PSY.get_bus(static))
     S0 = P0 + Q0 * 1im

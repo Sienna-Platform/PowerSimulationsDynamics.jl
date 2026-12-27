@@ -35,7 +35,7 @@ function compute_output_current(
     sys = get_system(res)
 
     #Get machine
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     Sbase = PSY.get_base_power(sys)
     basepower = PSY.get_base_power(dynamic_device)
     base_power_ratio = basepower / Sbase
@@ -80,7 +80,7 @@ function compute_output_current(
     end
 
     # Get states
-    θ = atan.(V_I ./ V_R)
+    θ = atan.(V_I, V_R)
     ts, Ip = post_proc_state_series(res, (name, :Ip), dt, unique_timestamps)
     ts, Iq = post_proc_state_series(res, (name, :Iq), dt, unique_timestamps)
     _, Mult = post_proc_state_series(res, (name, :Mult), dt, unique_timestamps)
@@ -163,7 +163,7 @@ function compute_field_current(
     sys = get_system(res)
 
     #Get machine
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     return _field_current(
         machine,
         PSY.get_name(dynamic_device),
@@ -188,7 +188,7 @@ function compute_field_voltage(
 ) where {G <: PSY.DynamicGenerator}
 
     #Get AVR
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     return _field_voltage(avr, PSY.get_name(dynamic_device), res, dt, unique_timestamps)
 end
 
@@ -205,7 +205,7 @@ function compute_pss_output(
 ) where {G <: PSY.DynamicGenerator}
 
     #Get PSS
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     return _pss_output(pss, PSY.get_name(dynamic_device), res, dt, unique_timestamps)
 end
 
@@ -222,7 +222,7 @@ function compute_mechanical_torque(
 ) where {G <: PSY.DynamicGenerator}
 
     #Get TG
-    tg = PSY.get_prime_mover(dynamic_device)
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
     return _mechanical_torque(tg, PSY.get_name(dynamic_device), res, dt, unique_timestamps)
 end
 
@@ -493,6 +493,10 @@ function _machine_current(
     return ts, I_R, I_I
 end
 
+# Sign of the state ψq_pp in the equations of the model
+_get_q_flux_sign(::PSY.SalientPoleQuadratic) = 1.0
+_get_q_flux_sign(::PSY.SalientPoleExponential) = -1.0
+
 """
 Function to obtain the output current time series of a GENSAL/GENSAE model out of the DAE Solution. It is dispatched via the machine type.
 """
@@ -510,6 +514,7 @@ function _machine_current(
     _, eq_p = post_proc_state_series(res, (name, :eq_p), dt, unique_timestamps)
     _, ψ_kd = post_proc_state_series(res, (name, :ψ_kd), dt, unique_timestamps)
     _, ψq_pp = post_proc_state_series(res, (name, :ψq_pp), dt, unique_timestamps)
+    ψq_pp *= _get_q_flux_sign(machine)
 
     #Get parameters
     R = PSY.get_R(machine)
@@ -551,7 +556,7 @@ function _field_current(
     res::SimulationResults,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
-) where {M <: PSY.Machine}
+) where {M <: PSY.SynchronousMachineDynamics}
     @warn("Field current is not supported in the machine type $(M). Returning zeros.")
     ts, _ = post_proc_state_series(res, (name, :δ), dt, unique_timestamps)
     I_fd = zeros(length(ts))
@@ -575,7 +580,7 @@ function _field_current(
     _, eq_p = post_proc_state_series(res, (name, :eq_p), dt, unique_timestamps)
     _, ed_p = post_proc_state_series(res, (name, :ed_p), dt, unique_timestamps)
     _, ψ_kd = post_proc_state_series(res, (name, :ψ_kd), dt, unique_timestamps)
-    _, ψ_kq = post_proc_state_series(res, (name, :ψ_kd), dt, unique_timestamps)
+    _, ψ_kq = post_proc_state_series(res, (name, :ψ_kq), dt, unique_timestamps)
 
     #Get parameters
     R = PSY.get_R(machine)
@@ -723,7 +728,7 @@ function _field_voltage(
     res::SimulationResults,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
-) where {A <: PSY.AVR}
+) where {A <: PSY.ExcitationSystemDynamics}
     return post_proc_state_series(res, (name, :Vf), dt, unique_timestamps)
 end
 
@@ -738,10 +743,8 @@ function _field_voltage(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
-    Vf0 = PSY.get_Vf(avr)
     ts, _ = post_proc_state_series(res, (name, :δ), dt, unique_timestamps)
-    Vf = Vf0 * ones(length(ts))
-    return ts, Vf
+    return ts, _get_reference_series(res, name, :V_ref, PSY.get_Vf(avr), ts)
 end
 
 """
@@ -763,6 +766,11 @@ function _field_voltage(
     return ts, Vf
 end
 
+function _get_terminal_voltage(res::SimulationResults, name::String, dt, unique_timestamps)
+    _, V_R, V_I, _, _ = post_proc_voltage_current_series(res, name, dt, unique_timestamps)
+    return hypot.(V_R, V_I)
+end
+
 """
 Function to obtain the field voltage time series of a Dynamic Generator with avr SCRX.
 
@@ -777,9 +785,7 @@ function _field_voltage(
     ts, Vr2 = post_proc_state_series(res, (name, :Vr2), dt, unique_timestamps)
     _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
     V_min, V_max = PSY.get_Efd_lim(avr)
-    bus_str = split(name, "-")[2]
-    bus_num = parse(Int, bus_str)
-    _, Vm = get_voltage_magnitude_series(res, bus_num; dt = dt)
+    Vm = _get_terminal_voltage(res, name, dt, unique_timestamps)
     switch = PSY.get_switch(avr)
     rc_rfd = PSY.get_rc_rfd(avr)
     mult = switch == 0 ? Vm : ones(length(Vm))
@@ -828,9 +834,7 @@ function _field_voltage(
     I_lr = PSY.get_I_lr(avr)
 
     # Obtain machine's terminal voltage
-    bus_str = split(name, "-")[2]
-    bus_num = parse(Int, bus_str)
-    _, Vt = get_voltage_magnitude_series(res, bus_num; dt = dt)
+    Vt = _get_terminal_voltage(res, name, dt, unique_timestamps)
 
     # Compute auxiliary arrays
     Itemp = similar(Ifd)
@@ -893,7 +897,7 @@ function _field_voltage(
     # Obtain PSS output
     _, Vs = post_proc_pss_output_series(res, name, dt, unique_timestamps)
 
-    V_ref = PSY.get_V_ref(avr)
+    V_ref = _get_reference_series(res, name, :V_ref, PSY.get_V_ref(avr), ts)
 
     #Get parameters
     Tr = PSY.get_Tr(avr)
@@ -913,7 +917,7 @@ function _field_voltage(
 
     Efd = zeros(length(ts))
     for (ix, t) in enumerate(ts)
-        pid_input = V_ref + Vs[ix] - Vm[ix]
+        pid_input = V_ref[ix] + Vs[ix] - Vm[ix]
         pi_out, dx_i = pi_block_nonwindup(pid_input, x_i[ix], K_pa, K_ia, Va_min, Va_max)
         pd_out, dx_d = high_pass_mass_matrix(pid_input, x_d[ix], K_da, T_da)
         Va = pi_out + pd_out
@@ -976,7 +980,7 @@ function _pss_output(
     unique_timestamps::Bool = true,
 )
     ts, _ = post_proc_state_series(res, (name, :δ), dt, unique_timestamps)
-    return ts, zeros(length(ts))
+    return ts, fill(PSY.get_V_pss(pss), length(ts))
 end
 
 """
@@ -1032,10 +1036,8 @@ function _pss_output(
     V_ss = clamp.(y_out, Ls_min, Ls_max)
 
     # Obtain machine's terminal voltage
-    bus_str = split(name, "-")[2]
-    bus_num = parse(Int, bus_str)
     # TODO: Figure out how to compensate terminal voltage
-    _, V_ct = get_voltage_magnitude_series(res, bus_num; dt = dt)
+    V_ct = _get_terminal_voltage(res, name, dt, unique_timestamps)
 
     # Compute PSS output signal
     V_pss = similar(V_ss)
@@ -1058,13 +1060,9 @@ function _mechanical_torque(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
-    # TODO: This will not plot correctly when changing P_ref in a callback
     ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
-    setpoints = get_setpoints(res)
-    P_ref = setpoints[name]["P_ref"]
-    efficiency = PSY.get_efficiency(tg)
-    τm0 = P_ref * efficiency
-    return ts, τm0 * ones(length(ts))
+    P_ref = _get_reference_series(res, name, :P_ref, PSY.get_P_ref(tg), ts)
+    return ts, P_ref * PSY.get_efficiency(tg)
 end
 
 """
@@ -1107,21 +1105,19 @@ function _mechanical_torque(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
-    # TODO: This will not plot correctly when changing P_ref in a callback
     # Get params
-    setpoints = get_setpoints(res)
-    P_ref = setpoints[name]["P_ref"]
-    ω_ref = setpoints[name]["ω_ref"]
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     T1 = PSY.get_T1(tg)
     T2 = PSY.get_T2(tg)
     # Get state results
     ts, xg = post_proc_state_series(res, (name, :xg), dt, unique_timestamps)
     _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    P_ref = _get_reference_series(res, name, :P_ref, PSY.get_P_ref(tg), ts)
+    ω_ref = _get_speed_reference_series(res, name, ts)
     τm = zeros(length(ts))
     for ix in 1:length(ts)
-        y_ll, _ = lead_lag(inv_R * (ω_ref - ω[ix]), xg[ix], 1.0, T1, T2)
-        τm[ix] = y_ll + P_ref
+        y_ll, _ = lead_lag(inv_R * (ω_ref[ix] - ω[ix]), xg[ix], 1.0, T1, T2)
+        τm[ix] = y_ll + P_ref[ix]
     end
     return ts, τm
 end
@@ -1137,10 +1133,7 @@ function _mechanical_torque(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
-    # TODO: This will not plot correctly when changing P_ref in a callback
     # Get params
-    setpoints = get_setpoints(res)
-    P_ref = setpoints[name]["P_ref"]
     inv_R = PSY.get_R(tg) < eps() ? 0.0 : (1.0 / PSY.get_R(tg))
     T1 = PSY.get_T1(tg)
     T2 = PSY.get_T2(tg)
@@ -1151,6 +1144,7 @@ function _mechanical_torque(
     ts, x_g1 = post_proc_state_series(res, (name, :x_g1), dt, unique_timestamps)
     _, x_g2 = post_proc_state_series(res, (name, :x_g2), dt, unique_timestamps)
     _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    P_ref = _get_reference_series(res, name, :P_ref, PSY.get_P_ref(tg), ts)
     ref_in = inv_R * (P_ref .- (ω .- 1.0))
     τm = zeros(length(ts))
     for ix in 1:length(ts)
@@ -1194,8 +1188,12 @@ function _mechanical_torque(
     dt::Union{Nothing, Float64},
     unique_timestamps::Bool = true,
 )
-    ts, x_a3 = post_proc_state_series(res, (name, :x_a3), dt, unique_timestamps)
-    return ts, x_a3
+    ts, _ = post_proc_state_series(res, (name, :x_a3), dt, unique_timestamps)
+    # Before the start all is at rest
+    solution = get_solution(res)
+    index = get_global_index(res)[name][:x_a3]
+    delayed_times = max.(ts .- PSY.get_Td(tg), first(solution.t))
+    return ts, [solution(t; idxs = index) for t in delayed_times]
 end
 
 """
@@ -1228,13 +1226,11 @@ function _mechanical_torque(
     q_nl = PSY.get_q_nl(tg)
     At = PSY.get_At(tg)
     D_T = PSY.get_D_T(tg)
-    setpoints = get_setpoints(res)
-    ω_ref = setpoints[name]["ω_ref"]
     # Get state results
     ts, x_g3 = post_proc_state_series(res, (name, :x_g3), dt, unique_timestamps)
     _, x_g4 = post_proc_state_series(res, (name, :x_g4), dt, unique_timestamps)
     _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
-    Δω = ω .- ω_ref
+    Δω = ω .- _get_speed_reference_series(res, name, ts)
     h = (x_g4 ./ x_g3) .^ 2
     τm = ((x_g4 .- q_nl) .* h * At - D_T * Δω .* x_g3) ./ ω
     return ts, τm
@@ -1257,12 +1253,11 @@ function _mechanical_torque(
     power_gate_openings = PSY.get_power_gate_openings(tg)
     A_tw = PSY.get_A_tw(tg)
     Tw = PSY.get_Tw(tg)
-    setpoints = get_setpoints(res)
-    ω_ref = setpoints[name]["ω_ref"]
     # Get state results
     ts, x_g7 = post_proc_state_series(res, (name, :x_g7), dt, unique_timestamps)
     _, x_g6 = post_proc_state_series(res, (name, :x_g6), dt, unique_timestamps)
     _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    Δω = ω .- _get_speed_reference_series(res, name, ts)
     Pe = similar(x_g7)
     for (ix, x7) in enumerate(x_g7)
         x6 = x_g6[ix]
@@ -1270,7 +1265,7 @@ function _mechanical_torque(
             three_level_gate_to_power_map(x6, gate_openings, power_gate_openings)
         Tz = A_tw * Tw
         ll_out, _ = lead_lag(power_at_gate, x7, 1.0, -Tz, Tz / 2.0)
-        Pe[ix] = ll_out - D_turb * (ω[ix] - ω_ref)
+        Pe[ix] = ll_out - D_turb * Δω[ix]
     end
     τm = Pe ./ ω
     return ts, τm
@@ -1285,24 +1280,25 @@ function _mechanical_torque(
 )
     # Get params
     D = PSY.get_D(tg)
+    G_min, G_max = PSY.get_G_lim(tg)
+    P_min, P_max = PSY.get_P_lim(tg)
     gate_openings = PSY.get_gate_openings(tg)
     power_gate_openings = PSY.get_power_gate_openings(tg)
     Tw = PSY.get_Tw(tg)
-    setpoints = get_setpoints(res)
-    ω_ref = setpoints[name]["ω_ref"]
 
     # Get state results
     ts, x_g7 = post_proc_state_series(res, (name, :x_g7), dt, unique_timestamps)
     _, x_g6 = post_proc_state_series(res, (name, :x_g6), dt, unique_timestamps)
     _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    Δω = ω .- _get_speed_reference_series(res, name, ts)
     Pm = similar(x_g7)
 
     for (ix, x7) in enumerate(x_g7)
-        x6 = x_g6[ix]
+        x6 = clamp(x_g6[ix], G_min, G_max)
         power_at_gate =
             three_level_gate_to_power_map(x6, gate_openings, power_gate_openings)
         ll_out, _ = lead_lag(power_at_gate, x7, 1.0, -Tw, Tw / 2.0)
-        Pm[ix] = ll_out - D * (ω[ix] - ω_ref)
+        Pm[ix] = clamp(ll_out, P_min, P_max) - D * Δω[ix]
     end
     τm = Pm ./ ω
     return ts, τm

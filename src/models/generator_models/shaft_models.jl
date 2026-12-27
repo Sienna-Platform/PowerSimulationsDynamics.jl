@@ -14,7 +14,12 @@ function mdl_shaft_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, PSY.SingleMass, A, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     f0 = get_system_base_frequency(dynamic_device)
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, PSY.SingleMass)
@@ -47,7 +52,12 @@ function mdl_shaft_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, PSY.FiveMassShaft, A, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     f0 = get_system_base_frequency(dynamic_device)
 
     #Obtain indices for component w/r to device

@@ -44,8 +44,7 @@ function mdl_zip_load!(
     wrapper::StaticLoadWrapper,
 ) where {T <: ACCEPTED_REAL_TYPES}
     # Read power flow voltages
-    #V0_mag_inv = 1.0 / get_V_ref(wrapper)
-    V0_mag_inv = 1.0 / PSY.get_magnitude(PSY.get_bus(wrapper))
+    V0_mag_inv = 1.0 / get_V_ref(wrapper)
     V0_mag_sq_inv = V0_mag_inv^2
 
     V_mag = sqrt(voltage_r^2 + voltage_i^2)

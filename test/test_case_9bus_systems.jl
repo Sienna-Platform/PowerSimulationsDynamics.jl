@@ -1,7 +1,9 @@
+include(joinpath(TEST_FILES_DIR, "data_tests/test32.jl"))
+
 @testset "Test 32 9-Bus Machine Only System" begin
     path = mktempdir()
     try
-        sys = build_system(PSIDTestSystems, "psid_test_ieee_9bus")
+        sys = ninebus_sys
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end

@@ -19,6 +19,7 @@ makedocs(;
     plugins = [links],
     pages = Any[
         "Welcome Page" => "index.md",
+        "Changes from 0.16" => "changes.md",
         "Quick Start Guide" => "tutorials/generated_quick_start_guide.md",
         "Simulation Execution" => "execute.md",
         "Tutorials" => Any[

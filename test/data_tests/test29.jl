@@ -14,9 +14,9 @@ function inv_generic_renewable(static_device, F_Flag)
     if F_Flag == 0
         return PSY.DynamicInverter(
             get_name(static_device),
-            1.0, #ω_ref
+            60.0, #frequency_ref (Hz)
             converter_regca(), #converter
-            outer_control_TypeAB(), #outercontrol
+            outer_control_TypeAB()..., #outercontrol
             inner_ctrl_typeB(), #inner_control
             dc_source_lv(),
             no_pll(),
@@ -25,9 +25,9 @@ function inv_generic_renewable(static_device, F_Flag)
     else
         return PSY.DynamicInverter(
             get_name(static_device),
-            1.0, #ω_ref
+            60.0, #frequency_ref (Hz)
             converter_regca(), #converter
-            outer_control_TypeAB_FreqFlag(), #outercontrol
+            outer_control_TypeAB_FreqFlag()..., #outercontrol
             inner_ctrl_typeB(), #inner_control
             dc_source_lv(),
             no_pll(),

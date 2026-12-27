@@ -2,7 +2,7 @@ function mass_matrix_outer_entries!(
     mass_matrix,
     outer_control::O,
     global_index::Base.ImmutableDict{Symbol, Int64},
-) where {O <: PSY.OuterControl}
+) where {O <: OuterControl}
     @debug "Using default mass matrix entries $O"
 end
 
@@ -19,15 +19,13 @@ function _mdl_ode_RE_active_controller_AB!(
     p_elec_out::ACCEPTED_REAL_TYPES,
     ω_sys::ACCEPTED_REAL_TYPES,
     Vt_filt::ACCEPTED_REAL_TYPES,
-    ::Val{1},
+    ::Val{true},
     active_power_control::PSY.ActiveRenewableControllerAB,
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{
-                PSY.ActiveRenewableControllerAB,
-                PSY.ReactiveRenewableControllerAB,
-            },
+            PSY.ActiveRenewableControllerAB,
+            PSY.ReactiveRenewableControllerAB,
             IC,
             DC,
             P,
@@ -40,9 +38,9 @@ function _mdl_ode_RE_active_controller_AB!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external parameters
@@ -111,15 +109,13 @@ function _mdl_ode_RE_active_controller_AB!(
     p_elec_out::ACCEPTED_REAL_TYPES,
     ω_sys::ACCEPTED_REAL_TYPES,
     Vt_filt::ACCEPTED_REAL_TYPES,
-    ::Val{0},
+    ::Val{false},
     active_power_control::PSY.ActiveRenewableControllerAB,
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{
-                PSY.ActiveRenewableControllerAB,
-                PSY.ReactiveRenewableControllerAB,
-            },
+            PSY.ActiveRenewableControllerAB,
+            PSY.ReactiveRenewableControllerAB,
             IC,
             DC,
             P,
@@ -132,9 +128,9 @@ function _mdl_ode_RE_active_controller_AB!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external parameters
@@ -158,6 +154,25 @@ end
 
 ### Reactive Controllers ###
 
+# Voltage that the plant controller regulates, from the voltage and the current at the terminal:
+# |V - (R_c + jX_c) I| with line drop compensation, or |V| + K_c * Q without it
+function _compensated_voltage(
+    reactive_power_control::PSY.ReactiveRenewableControllerAB,
+    inner_vars::AbstractVector,
+)
+    V_R = inner_vars[Vr_inv_var]
+    V_I = inner_vars[Vi_inv_var]
+    I_R = inner_vars[Ir_inv_var]
+    I_I = inner_vars[Ii_inv_var]
+    if PSY.get_VC_Flag(reactive_power_control) == 0
+        q = V_I * I_R - V_R * I_I
+        return sqrt(V_R^2 + V_I^2) + PSY.get_K_c(reactive_power_control) * q
+    end
+    R_c = PSY.get_R_c(reactive_power_control)
+    X_c = PSY.get_X_c(reactive_power_control)
+    return sqrt((V_R - R_c * I_R + X_c * I_I)^2 + (V_I - R_c * I_I - X_c * I_R)^2)
+end
+
 # Order of Flags are:
 # Ref_Flag, PF_Flag, V_Flag
 
@@ -169,17 +184,15 @@ function _mdl_ode_RE_reactive_controller_AB!(
     reactive_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     q_elec_out::ACCEPTED_REAL_TYPES,
     Vt_filt::ACCEPTED_REAL_TYPES,
-    ::Val{0},
-    ::Val{0},
-    ::Val{1},
+    ::Val{false},
+    ::Val{false},
+    ::Val{true},
     reactive_power_control::PSY.ReactiveRenewableControllerAB,
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{
-                PSY.ActiveRenewableControllerAB,
-                PSY.ReactiveRenewableControllerAB,
-            },
+            PSY.ActiveRenewableControllerAB,
+            PSY.ReactiveRenewableControllerAB,
             IC,
             DC,
             P,
@@ -192,9 +205,9 @@ function _mdl_ode_RE_reactive_controller_AB!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external parameters
@@ -253,17 +266,15 @@ function _mdl_ode_RE_reactive_controller_AB!(
     reactive_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     q_elec_out::ACCEPTED_REAL_TYPES,
     Vt_filt::ACCEPTED_REAL_TYPES,
-    ::Val{0},
-    ::Val{0},
-    ::Val{0},
+    ::Val{false},
+    ::Val{false},
+    ::Val{false},
     reactive_power_control::PSY.ReactiveRenewableControllerAB,
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{
-                PSY.ActiveRenewableControllerAB,
-                PSY.ReactiveRenewableControllerAB,
-            },
+            PSY.ActiveRenewableControllerAB,
+            PSY.ReactiveRenewableControllerAB,
             IC,
             DC,
             P,
@@ -276,9 +287,9 @@ function _mdl_ode_RE_reactive_controller_AB!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Obtain external parameters
     q_ref = get_Q_ref(dynamic_device)
@@ -330,17 +341,15 @@ function _mdl_ode_RE_reactive_controller_AB!(
     reactive_controller_states,
     q_elec_out,
     Vt_filt,
-    ::Val{1},
-    ::Val{0},
-    ::Val{1},
+    ::Val{true},
+    ::Val{false},
+    ::Val{true},
     reactive_power_control::PSY.ReactiveRenewableControllerAB,
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{
-                PSY.ActiveRenewableControllerAB,
-                PSY.ReactiveRenewableControllerAB,
-            },
+            PSY.ActiveRenewableControllerAB,
+            PSY.ReactiveRenewableControllerAB,
             IC,
             DC,
             P,
@@ -353,25 +362,16 @@ function _mdl_ode_RE_reactive_controller_AB!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Obtain external parameters
     V_ref = get_V_ref(dynamic_device)
 
-    #Obtain regulated voltage (assumed to be terminal voltage)
-    V_reg = sqrt(inner_vars[Vr_inv_var]^2 + inner_vars[Vi_inv_var]^2)
-    I_R = inner_vars[Ir_inv_var]
-    I_I = inner_vars[Ii_inv_var]
-
     # Get Reactive Controller parameters
     T_fltr = PSY.get_T_fltr(reactive_power_control)
     K_p = PSY.get_K_p(reactive_power_control)
-    K_c = PSY.get_K_c(reactive_power_control)
-    R_c = PSY.get_R_c(reactive_power_control)
-    X_c = PSY.get_R_c(reactive_power_control)
-    VC_Flag = PSY.get_VC_Flag(reactive_power_control)
     K_i = PSY.get_K_i(reactive_power_control)
     T_ft = PSY.get_T_ft(reactive_power_control)
     T_fv = PSY.get_T_fv(reactive_power_control)
@@ -392,16 +392,7 @@ function _mdl_ode_RE_reactive_controller_AB!(
     ξ_Q = reactive_controller_states[4]
 
     #Compute input to the compensated voltage filter
-    if VC_Flag == 0
-        V_flt_input = V_reg + K_c * q_elec_out
-    else
-        # Calculate compensated voltage: | V_reg - (R_c + jX_c)(I_r + jI_i) |
-        V_flt_input = sqrt(
-            V_reg^2 +
-            2 * V_reg * (I_I * X_c - I_R * R_c) +
-            (I_I^2 + I_R^2) * (R_c^2 + X_c^2),
-        )
-    end
+    V_flt_input = _compensated_voltage(reactive_power_control, inner_vars)
     #Q error - PI controller
     q_err = clamp(deadband_function(V_ref - V_cflt, dbd1, dbd2), e_min, e_max)
 
@@ -438,17 +429,15 @@ function _mdl_ode_RE_reactive_controller_AB!(
     reactive_controller_states,
     q_elec_out,
     Vt_filt,
-    ::Val{1},
-    ::Val{0},
-    ::Val{0},
+    ::Val{true},
+    ::Val{false},
+    ::Val{false},
     reactive_power_control::PSY.ReactiveRenewableControllerAB,
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{
-                PSY.ActiveRenewableControllerAB,
-                PSY.ReactiveRenewableControllerAB,
-            },
+            PSY.ActiveRenewableControllerAB,
+            PSY.ReactiveRenewableControllerAB,
             IC,
             DC,
             P,
@@ -461,25 +450,16 @@ function _mdl_ode_RE_reactive_controller_AB!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Obtain external parameters
     V_ref = get_V_ref(dynamic_device)
 
-    #Obtain regulated voltage (assumed to be terminal voltage)
-    V_reg = sqrt(inner_vars[Vr_inv_var]^2 + inner_vars[Vi_inv_var]^2)
-    I_R = inner_vars[Ir_inv_var]
-    I_I = inner_vars[Ii_inv_var]
-
     # Get Reactive Controller parameters
     T_fltr = PSY.get_T_fltr(reactive_power_control)
     K_p = PSY.get_K_p(reactive_power_control)
-    K_c = PSY.get_K_c(reactive_power_control)
-    R_c = PSY.get_R_c(reactive_power_control)
-    X_c = PSY.get_R_c(reactive_power_control)
-    VC_Flag = PSY.get_VC_Flag(reactive_power_control)
     K_i = PSY.get_K_i(reactive_power_control)
     T_ft = PSY.get_T_ft(reactive_power_control)
     T_fv = PSY.get_T_fv(reactive_power_control)
@@ -496,16 +476,7 @@ function _mdl_ode_RE_reactive_controller_AB!(
     q_LL = reactive_controller_states[3]
 
     #Compute input to the compensated voltage filter
-    if VC_Flag == 0
-        V_flt_input = V_reg + K_c * q_elec_out
-    else
-        # Calculate compensated voltage: | V_reg - (R_c + jX_c)(I_r + jI_i) |
-        V_flt_input = sqrt(
-            V_reg^2 +
-            2 * V_reg * (I_I * X_c - I_R * R_c) +
-            (I_I^2 + I_R^2) * (R_c^2 + X_c^2),
-        )
-    end
+    V_flt_input = _compensated_voltage(reactive_power_control, inner_vars)
     #Q error - PI controller
     q_err = clamp(deadband_function(V_ref - V_cflt, dbd1, dbd2), e_min, e_max)
 
@@ -540,7 +511,8 @@ function mdl_outer_ode!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
+            PSY.VirtualInertia,
+            PSY.ReactivePowerDroop,
             IC,
             DC,
             P,
@@ -554,15 +526,15 @@ function mdl_outer_ode!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
+        OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
     )
     Vr_filter = device_states[external_ix[1]]
     Vi_filter = device_states[external_ix[2]]
@@ -573,18 +545,18 @@ function mdl_outer_ode!(
     ω_pll = inner_vars[ω_freq_estimator_var]
 
     #Get Active Power Controller parameters
-    outer_control = PSY.get_outer_control(dynamic_device)
-    active_power_control = PSY.get_active_power_control(outer_control)
+    outer_control = get_outer_control(dynamic_device)
+    active_power_control = get_active_power_control(outer_control)
     Ta = PSY.get_Ta(active_power_control) #VSM Inertia constant
     kd = PSY.get_kd(active_power_control) #VSM damping constant
-    kω = PSY.get_kω(active_power_control) #Frequency droop gain
+    kω = PSY.get_k_frequency(active_power_control) #Frequency droop gain
     f0 = get_system_base_frequency(dynamic_device)
     ωb = 2 * pi * f0 #Rated angular frequency
 
     #Get Reactive Power Controller parameters
-    reactive_power_control = PSY.get_reactive_power_control(outer_control)
+    reactive_power_control = get_reactive_power_control(outer_control)
     kq = PSY.get_kq(reactive_power_control) #Reactive power droop gain
-    ωf = PSY.get_ωf(reactive_power_control) #Reactive power filter cutoff frequency
+    ωf = 2 * π * PSY.get_reactive_power_filter_frequency(reactive_power_control) #Reactive power filter cutoff frequency
 
     #Obtain external parameters
     p_ref = get_P_ref(dynamic_device)
@@ -595,7 +567,7 @@ function mdl_outer_ode!(
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
+        OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
     )
 
     #Define internal states for Outer Control
@@ -632,7 +604,8 @@ function mdl_outer_ode!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
+            PSY.ActivePowerDroop,
+            PSY.ReactivePowerDroop,
             IC,
             DC,
             P,
@@ -646,15 +619,15 @@ function mdl_outer_ode!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
+        OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
     )
     Vr_filter = device_states[external_ix[1]]
     Vi_filter = device_states[external_ix[2]]
@@ -662,17 +635,17 @@ function mdl_outer_ode!(
     Ii_filter = device_states[external_ix[4]]
 
     #Get Active Power Controller parameters
-    outer_control = PSY.get_outer_control(dynamic_device)
-    active_power_control = PSY.get_active_power_control(outer_control)
+    outer_control = get_outer_control(dynamic_device)
+    active_power_control = get_active_power_control(outer_control)
     Rp = PSY.get_Rp(active_power_control) #Droop Gain
-    ωz = PSY.get_ωz(active_power_control) #Frequency cutoff frequency
+    ωz = 2 * π * PSY.get_active_power_filter_frequency(active_power_control) #Frequency cutoff frequency
     f0 = get_system_base_frequency(dynamic_device)
     ωb = 2 * pi * f0 #Rated angular frequency
 
     #Get Reactive Power Controller parameters
-    reactive_power_control = PSY.get_reactive_power_control(outer_control)
+    reactive_power_control = get_reactive_power_control(outer_control)
     kq = PSY.get_kq(reactive_power_control) #Reactive power droop gain
-    ωf = PSY.get_ωf(reactive_power_control) #Reactive power filter cutoff frequency
+    ωf = 2 * π * PSY.get_reactive_power_filter_frequency(reactive_power_control) #Reactive power filter cutoff frequency
 
     #Obtain external parameters
     p_ref = get_P_ref(dynamic_device)
@@ -683,7 +656,7 @@ function mdl_outer_ode!(
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
+        OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
     )
 
     #Define internal states for frequency estimator
@@ -703,7 +676,7 @@ function mdl_outer_ode!(
     _, dpm_dt = low_pass(p_elec_out, pm, 1.0, 1.0 / ωz)
     _, dqm_dt = low_pass(q_elec_out, qm, 1.0, 1.0 / ωf)
 
-    ext = PSY.get_ext(outer_control)
+    ext = PSY.get_ext(active_power_control)
     bool_val = get(ext, "is_not_reference", 1.0)
 
     #Compute 3 states ODEs
@@ -726,7 +699,8 @@ function mdl_outer_ode!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
+            PSY.ActiveVirtualOscillator,
+            PSY.ReactiveVirtualOscillator,
             IC,
             DC,
             P,
@@ -740,15 +714,15 @@ function mdl_outer_ode!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
+        OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
     )
     Vr_filter = device_states[external_ix[1]]
     Vi_filter = device_states[external_ix[2]]
@@ -756,26 +730,27 @@ function mdl_outer_ode!(
     Ii_filter = device_states[external_ix[4]]
 
     #Get Active Power Controller parameters
-    outer_control = PSY.get_outer_control(dynamic_device)
-    active_power_control = PSY.get_active_power_control(outer_control)
+    outer_control = get_outer_control(dynamic_device)
+    active_power_control = get_active_power_control(outer_control)
     k1 = PSY.get_k1(active_power_control)
-    ψ = PSY.get_ψ(active_power_control)
+    ψ = PSY.get_psi(active_power_control)
     f0 = get_system_base_frequency(dynamic_device)
     ωb = 2 * pi * f0 #Rated angular frequency
 
     #Get Reactive Power Controller parameters
-    reactive_power_control = PSY.get_reactive_power_control(outer_control)
+    reactive_power_control = get_reactive_power_control(outer_control)
     k2 = PSY.get_k2(reactive_power_control)
 
     #Obtain external parameters
     p_ref = get_P_ref(dynamic_device)
+    ω_ref = get_ω_ref(dynamic_device)
     V_ref = get_V_ref(dynamic_device)
     q_ref = get_Q_ref(dynamic_device)
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
+        OuterControl{PSY.ActiveVirtualOscillator, PSY.ReactiveVirtualOscillator},
     )
 
     #Define internal states for frequency estimator
@@ -790,7 +765,7 @@ function mdl_outer_ode!(
     #Compute Frequency from VOC
     γ = ψ - pi / 2
     ω_oc =
-        ω_sys +
+        ω_ref +
         (k1 / E_oc^2) * (cos(γ) * (p_ref - p_elec_out) + sin(γ) * (q_ref - q_elec_out))
 
     #Compute voltage derivatives
@@ -800,7 +775,7 @@ function mdl_outer_ode!(
             k2 * (V_ref^2 - E_oc^2) * E_oc
         )
 
-    ext = PSY.get_ext(outer_control)
+    ext = PSY.get_ext(active_power_control)
     bool_val = get(ext, "is_not_reference", 1.0)
 
     #Compute 2 states ODEs
@@ -822,7 +797,8 @@ function mdl_outer_ode!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+            PSY.ActivePowerPI,
+            PSY.ReactivePowerPI,
             IC,
             DC,
             P,
@@ -836,15 +812,15 @@ function mdl_outer_ode!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+        OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
     )
     Vr_filter = device_states[external_ix[1]]
     Vi_filter = device_states[external_ix[2]]
@@ -856,17 +832,17 @@ function mdl_outer_ode!(
     ω_pll = inner_vars[ω_freq_estimator_var]
 
     #Get Active Power Controller parameters
-    outer_control = PSY.get_outer_control(dynamic_device)
-    active_power_control = PSY.get_active_power_control(outer_control)
+    outer_control = get_outer_control(dynamic_device)
+    active_power_control = get_active_power_control(outer_control)
     Kp_p = PSY.get_Kp_p(active_power_control) #Proportional Gain
     Ki_p = PSY.get_Ki_p(active_power_control) #Integral Gain
-    ωz = PSY.get_ωz(active_power_control) #Frequency cutoff frequency
+    ωz = 2 * π * PSY.get_active_power_filter_frequency(active_power_control) #Frequency cutoff frequency
 
     #Get Reactive Power Controller parameters
-    reactive_power_control = PSY.get_reactive_power_control(outer_control)
+    reactive_power_control = get_reactive_power_control(outer_control)
     Kp_q = PSY.get_Kp_q(reactive_power_control) #Proportional Gain
     Ki_q = PSY.get_Ki_q(reactive_power_control) #Integral Gain
-    ωf = PSY.get_ωf(reactive_power_control) #Reactive power filter cutoff frequency
+    ωf = 2 * π * PSY.get_reactive_power_filter_frequency(reactive_power_control) #Reactive power filter cutoff frequency
 
     #Obtain external parameters
     p_ref = get_P_ref(dynamic_device)
@@ -875,7 +851,7 @@ function mdl_outer_ode!(
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(
         dynamic_device,
-        PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+        OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
     )
 
     #Define internal states for outer control
@@ -918,10 +894,8 @@ function mdl_outer_ode!(
     dynamic_device::DynamicWrapper{
         PSY.DynamicInverter{
             C,
-            PSY.OuterControl{
-                PSY.ActiveRenewableControllerAB,
-                PSY.ReactiveRenewableControllerAB,
-            },
+            PSY.ActiveRenewableControllerAB,
+            PSY.ReactiveRenewableControllerAB,
             IC,
             DC,
             P,
@@ -935,15 +909,15 @@ function mdl_outer_ode!(
     C <: PSY.Converter,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(
         dynamic_device,
-        PSY.OuterControl{
+        OuterControl{
             PSY.ActiveRenewableControllerAB,
             PSY.ReactiveRenewableControllerAB,
         },
@@ -968,13 +942,13 @@ function mdl_outer_ode!(
     q_elec_out = -Ii_filter * Vr_filter + Ir_filter * Vi_filter - Q_cap
 
     #Get Active Power Controller parameters
-    outer_control = PSY.get_outer_control(dynamic_device)
-    active_power_control = PSY.get_active_power_control(outer_control)
+    outer_control = get_outer_control(dynamic_device)
+    active_power_control = get_active_power_control(outer_control)
     #Note: Monitoring power from other branch not supported.
     Freq_Flag = PSY.get_Freq_Flag(active_power_control) #Frequency Flag
 
     #Get Reactive Power Controller parameters
-    reactive_power_control = PSY.get_reactive_power_control(outer_control)
+    reactive_power_control = get_reactive_power_control(outer_control)
     #Note: Monitoring power from other branch not supported.
     Ref_Flag = PSY.get_Ref_Flag(reactive_power_control)
     PF_Flag = PSY.get_PF_Flag(reactive_power_control)
@@ -983,7 +957,7 @@ function mdl_outer_ode!(
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(
         dynamic_device,
-        PSY.OuterControl{
+        OuterControl{
             PSY.ActiveRenewableControllerAB,
             PSY.ReactiveRenewableControllerAB,
         },

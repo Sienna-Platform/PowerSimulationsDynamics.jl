@@ -15,8 +15,7 @@ include(joinpath(TEST_FILES_DIR, "data_tests/test28.jl"))
 ##################################################
 
 tspan = (0.0, 1.0);
-step = 1e-1
-tsteps = tspan[1]:step:tspan[2]
+tsteps = tspan[1]:0.1:tspan[2]
 
 @testset "Test 28 Periodic Variable Source ResidualModel" begin
     path = (joinpath(pwd(), "test-28"))

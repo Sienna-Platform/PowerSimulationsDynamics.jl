@@ -13,10 +13,10 @@ raw_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/LOAD/ThreeBusMulti.raw")
 dyr_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/LOAD/ThreeBus_GENROU.dyr")
 
 # Create PowerLoad system
-sys_power = System(raw_file, dyr_file)
+sys_power = load_case(raw_file, dyr_file)
 
 # Create StandardLoad system
-sys_standard = System(raw_file, dyr_file)
+sys_standard = load_case(raw_file, dyr_file)
 
 # Replace StandardLoad with PowerLoad
 for l in collect(get_components(PSY.StandardLoad, sys_power))
@@ -24,13 +24,14 @@ for l in collect(get_components(PSY.StandardLoad, sys_power))
         name = PSY.get_name(l),
         available = PSY.get_available(l),
         bus = PSY.get_bus(l),
-        active_power = PSY.get_constant_active_power(l),
-        reactive_power = PSY.get_constant_reactive_power(l),
+        active_power = PSY.get_constant_active_power(l, u"CU"),
+        reactive_power = PSY.get_constant_reactive_power(l, u"CU"),
         #α = 0.0, # Constant Power
         #β = 0.0, # Constant Power
         base_power = PSY.get_base_power(l),
-        max_active_power = PSY.get_max_constant_active_power(l),
-        max_reactive_power = PSY.get_max_constant_reactive_power(l),
+        max_active_power = PSY.get_max_constant_active_power(l, u"CU"),
+        max_reactive_power = PSY.get_max_constant_reactive_power(l, u"CU"),
+        input_basis = u"CU",
     )
     PSY.remove_component!(sys_power, l)
     PSY.add_component!(sys_power, power_load)
@@ -83,6 +84,8 @@ end
 
         _, p_standard = get_activepower_series(results_standard, "load1031")
         _, p_power = get_activepower_series(results_power, "load1031")
+        test_load_series_times(results_power, "load1031")
+        test_load_series_times(results_standard, "load1031")
 
         # Test Transient Simulation Results
         @test LinearAlgebra.norm(v102_power - v102_standard, Inf) <= 1e-3

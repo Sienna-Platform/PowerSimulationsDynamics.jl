@@ -32,7 +32,8 @@ Ybus_change = NetworkSwitch(
             threebus_sys, #system,
             path,
             tspan, #time span
-            Ybus_change, #Type of Fault
+            Ybus_change; #Type of Fault
+            dynamic_branches = dynamic_branches,
         )
         # Get dictionary of initial conditions
         init_conds = read_initial_conditions(sim)
@@ -74,7 +75,8 @@ end
             threebus_sys, #system,
             path,
             tspan, #time span
-            Ybus_change, #Type of Fault
+            Ybus_change; #Type of Fault
+            dynamic_branches = dynamic_branches,
         )
 
         # Test Initial Condition

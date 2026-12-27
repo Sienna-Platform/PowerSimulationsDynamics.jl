@@ -4,18 +4,70 @@ using PowerSimulationsDynamics
 const PSID = PowerSimulationsDynamics
 using Sundials
 using PowerSystems
+using PowerSystems: @u_str
 const PSY = PowerSystems
+import PowerFlowFileParser
+using PowerSystemCaseBuilder
+const PSB = PowerSystemCaseBuilder
 using OrdinaryDiffEq
+using OrdinaryDiffEqRosenbrock
 using Logging
 
 open("precompile_time.txt", "a") do io
     write(io, "| $(ARGS[1]) | $(precompile.time) |\n")
 end
 include("../utils/get_results.jl")
-sys = System("test/data_tests/WECC_240_dynamic.json"; runchecks = false)
-for l in get_components(PSY.StandardLoad, sys)
-    transform_load_to_constant_impedance(l)
+include("../utils/data_utils.jl")
+
+const DATA_DIR = joinpath(@__DIR__, "..", "data_tests")
+
+function build_wecc_240()
+    raw = joinpath(DATA_DIR, "240busWECC_2018_PSS32_fixed_shunts.raw")
+    sys = load_case(
+        raw,
+        joinpath(DATA_DIR, "240busWECC_2018_PSS.dyr");
+        bus_name_formatter = x -> string(x["name"]) * "-" * string(x["index"]),
+    )
+
+    # The raw file gives the load terms at 1 per unit. A simulation needs them at the
+    # voltage of the operating point.
+    buses = values(PowerFlowFileParser.PowerModelsData(raw).data["bus"])
+    magnitudes = Dict(bus["bus_i"] => bus["vm"] for bus in buses)
+    for l in get_components(PSY.StandardLoad, sys)
+        V = magnitudes[get_number(get_bus(l))]
+        P =
+            get_constant_active_power(l, u"SU") +
+            V * get_current_active_power(l, u"SU") +
+            V^2 * get_impedance_active_power(l, u"SU")
+        Q =
+            get_constant_reactive_power(l, u"SU") +
+            V * get_current_reactive_power(l, u"SU") +
+            V^2 * get_impedance_reactive_power(l, u"SU")
+        transform_load_to_constant_impedance(l)
+        set_impedance_active_power!(l, P * u"SU")
+        set_impedance_reactive_power!(l, Q * u"SU")
+    end
+
+    # The shunts are fixed in this study, and a simulation has no switched shunts.
+    for shunt in collect(get_components(PSY.SwitchedAdmittance, sys))
+        remove_component!(sys, shunt)
+        fixed_shunt = PSY.FixedAdmittance(;
+            name = get_name(shunt),
+            available = true,
+            bus = get_bus(shunt),
+            Y = im * PSY.get_admittance_setting(shunt),
+        )
+        add_component!(sys, fixed_shunt)
+    end
+
+    for g in get_components(PSY.ThermalStandard, sys)
+        PSY.set_available!(g, true)
+        PSY.set_status!(g, PSY.OperationalStates.ONLINE)
+    end
+    return sys
 end
+
+sys = build_wecc_240()
 
 # First runs
 try
@@ -25,7 +77,7 @@ try
             sys,
             pwd(),
             (0.0, 20.0), #time span
-            BranchTrip(1.0, Line, "CORONADO    -1101-PALOVRDE    -1401-i_10");
+            BranchTrip(1.0, Line, "CORONADO    -1101-PALOVRDE    -1401-i_1");
             console_level = Logging.Error,
         )
     end
@@ -39,7 +91,7 @@ try
         sys,
         pwd(),
         (0.0, 20.0), #time span
-        BranchTrip(1.0, Line, "CORONADO    -1101-PALOVRDE    -1401-i_10");
+        BranchTrip(1.0, Line, "CORONADO    -1101-PALOVRDE    -1401-i_1"),
         console_level = Logging.Error,
     )
     status = execute!(sim_ida, IDA(); dtmax = 0.01, enable_progress_bar = false)
@@ -66,9 +118,8 @@ try
         sys, #system
         pwd(),
         (0.0, 20.0), #time span
-        BranchTrip(1.0, Line, "CORONADO    -1101-PALOVRDE    -1401-i_10"),
-        #console_level = Logging.Error,
-    ) #Type of Fault
+        BranchTrip(1.0, Line, "CORONADO    -1101-PALOVRDE    -1401-i_1"), #Type of Fault
+    )
     status = execute!(sim_rodas, Rodas4())
     if status == PSID.SIMULATION_FINALIZED
         res_rodas = read_results(sim_rodas)

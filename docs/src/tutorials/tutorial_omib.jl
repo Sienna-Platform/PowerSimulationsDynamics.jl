@@ -34,7 +34,12 @@ gr()
 #
 # We load the system using `PowerSystemCaseBuilder.jl`:
 
-omib_sys = build_system(PSIDSystems, "OMIB System")
+omib_sys = build_system(PSIDTestSystems, "psid_test_omib")
+
+# The infinite bus has no generator that gives its voltage, so we set it for the power flow:
+
+ref_bus = first(get_components(x -> get_bustype(x) == ACBusTypes.REF, ACBus, omib_sys))
+set_voltage_setpoint!(ref_bus, 1.05)
 
 # ## Build the simulation and initialize the problem
 #
@@ -43,14 +48,13 @@ omib_sys = build_system(PSIDSystems, "OMIB System")
 # do so, it is required to specify the perturbation that will occur in the system.
 # `PowerSimulationsDynamics` supports multiple types of perturbations. See [Perturbations](@ref)
 #
-# Here, we will use a Branch Trip perturbation, that is modeled by modifying the specifying
-# which line we want to trip. In this case we disconnect one of the lines that connects
-# BUS 1 and BUS 2, named "BUS 1-BUS 2-i_1".
+# The line "BUS 1-BUS 2-i_1" represents two equal circuits between BUS 1 and BUS 2. We trip one
+# circuit with a [`BranchImpedanceChange`](@ref) that multiplies the line impedance by 2.
 #
 # With this, we are ready to create our simulation structure:
 
 time_span = (0.0, 30.0)
-perturbation_trip = BranchTrip(1.0, Line, "BUS 1-BUS 2-i_1")
+perturbation_trip = BranchImpedanceChange(1.0, Line, "BUS 1-BUS 2-i_1", 2.0)
 sim = PSID.Simulation(
     ResidualModel, # Type of formulation
     omib_sys, # System

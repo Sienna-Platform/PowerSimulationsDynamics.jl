@@ -23,7 +23,6 @@ gr()
 
 ## Disable Logging to avoid excessive information
 using Logging
-Logging.disable_logging(Logging.Info);
 Logging.disable_logging(Logging.Warn);
 
 # !!! note
@@ -69,20 +68,20 @@ for p in P_range
     ## Change the active power and reactive power of the load
     power = p * 1.0
     load = get_component(PSY.ExponentialLoad, sys_static, "load1021")
-    set_active_power!(load, power)
+    set_active_power!(load, power * u"SU")
     q_power = power * tan(acos(load_pf))
-    set_reactive_power!(load, q_power)
+    set_reactive_power!(load, q_power * u"SU")
     ## Run Power Flow
     pf = ACPowerFlow()
-    status = solve_and_store_power_flow!(pf, sys_static)
-    if !status
+    res = solve_power_flow(pf, sys_static)
+    if ismissing(res)
         ## Finish the loop if the power flow fails
         print("Power Flow failed at p = $(power)")
         break
     end
     ## Obtain the bus voltage information
-    bus = get_component(Bus, sys_static, "BUS 2")
-    Vm = get_magnitude(bus)
+    bus_results = res["bus_results"]
+    Vm = only(bus_results[bus_results.bus_number .== 102, :Vm])
     ## Store values in the vectors
     push!(V_load_p, Vm)
     push!(P_load_p, power)
@@ -130,29 +129,29 @@ for p in P_range
     ## Change the active power and reactive power of the load
     power = p * 1.0
     load = get_component(PSY.ExponentialLoad, sys_static, "load1021")
-    set_active_power!(load, power)
+    set_active_power!(load, power * u"SU")
     q_power = power * tan(acos(load_pf))
-    set_reactive_power!(load, q_power)
+    set_reactive_power!(load, q_power * u"SU")
     ## Run Power Flow
     pf = ACPowerFlow()
-    status = solve_and_store_power_flow!(pf, sys_static)
-    if !status
+    res = solve_power_flow(pf, sys_static)
+    if ismissing(res)
         ## Finish the loop if the power flow fails
         print("Power Flow failed at p = $(power)")
         break
     end
     ## Obtain the bus voltage information
-    bus = get_component(Bus, sys_static, "BUS 2")
-    Vm = get_magnitude(bus)
+    bus_results = res["bus_results"]
+    Vm = only(bus_results[bus_results.bus_number .== 102, :Vm])
     ## Store values in the vectors
     push!(V_load_p, Vm)
     push!(P_load_p, power)
 
     ## Update Load Power in the GENROU system
     load = get_component(PSY.ExponentialLoad, sys, "load1021")
-    set_active_power!(load, power)
+    set_active_power!(load, power * u"SU")
     q_power = power * tan(acos(load_pf))
-    set_reactive_power!(load, q_power)
+    set_reactive_power!(load, q_power * u"SU")
     ## Construct [`Simulation`](@ref)
     sim = Simulation(ResidualModel, sys, mktempdir(), (0.0, 1.0))
     if sim.status == PSID.BUILT
@@ -201,3 +200,5 @@ plot!(
 # produce critical eigenvalues which cross the ``j\omega`` axis at some point. This is
 # called a Hopf Bifurcation, in this case a subcritical one since the limit cycles are
 # unstable.
+
+Logging.disable_logging(Logging.Debug); #hide

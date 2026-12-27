@@ -2,7 +2,7 @@ function mass_matrix_pss_entries!(
     _,
     ::P,
     global_index::Base.ImmutableDict{Symbol, Int64},
-) where {P <: PSY.PSS}
+) where {P <: PSY.PowerSystemStabilizerDynamics}
     @debug "Using default mass matrix entries $P"
 end
 
@@ -29,9 +29,15 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     #Get PSS
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, typeof(pss))
     ω = device_states[external_ix[1]]
@@ -44,7 +50,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     # TODO: Frequency Input for PSS not properly supported yet"
     return ω_sys - 1.0
 end
@@ -55,10 +67,14 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
-    basepower = PSY.get_base_power(dynamic_device)
-    Sbase = get_system_base_power(dynamic_device)
-    return inner_vars[τe_var] * (basepower / Sbase)
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    return inner_vars[τe_var]
 end
 
 function get_pss_input_signal(
@@ -67,7 +83,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     P_ref = get_P_ref(device)
     return inner_vars[τm_var] - P_ref
 end
@@ -78,7 +100,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     V_R = inner_vars[VR_gen_var]
     V_I = inner_vars[VI_gen_var]
     return sqrt(V_R^2 + V_I^2)
@@ -90,7 +118,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     error(
         "Derivative of voltage input in PSS at $(PSY.get_name(dynamic_device)) not supported",
     )
@@ -102,7 +136,13 @@ function get_pss_input_signal(
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     error(
         "Compensated frequency in PSS at $(PSY.get_name(dynamic_device)) not supported",
     )
@@ -120,10 +160,16 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSSFixed}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Update V_pss on inner vars
-    inner_vars[V_pss_var] = PSY.get_V_pss(PSY.get_pss(dynamic_device))
+    inner_vars[V_pss_var] =
+        PSY.get_V_pss(PSY.get_power_system_stabilizer_dynamics(dynamic_device))
 
     return
 end
@@ -136,10 +182,15 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.IEEEST}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
     #Get Input Signal
@@ -235,10 +286,15 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.STAB1}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
 
     # Get Input Signal - only speed deviation for STAB1
     external_ix = get_input_port_ix(dynamic_device, PSY.STAB1)
@@ -292,14 +348,16 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSS2A}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
-
-    basepower = PSY.get_base_power(dynamic_device)
-    Sbase = get_system_base_power(dynamic_device)
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, typeof(pss))
@@ -315,7 +373,7 @@ function mdl_pss_ode!(
     )
 
     if PSY.get_input_code_1(pss) == 3
-        u_1 = u_1 * (Sbase / basepower) * ω
+        u_1 = u_1 * ω
     end
 
     #Get Input Signal 2
@@ -328,7 +386,7 @@ function mdl_pss_ode!(
     )
 
     if PSY.get_input_code_2(pss) == 3
-        u_2 = u_2 * (Sbase / basepower) * ω
+        u_2 = u_2 * ω
     end
 
     #Obtain indices for component w/r to device
@@ -402,8 +460,8 @@ function mdl_pss_ode!(
         y_w_2_2, dxp5_dt = high_pass(y_w_1_2, x_p5, Tw4, Tw4)
     end
 
-    # To bypass use T7 = 0.0
-    yt_2 = y_w_2_2
+    # To bypass the lag use T7 = 0.0
+    yt_2 = Ks2 * y_w_2_2
     dxp6_dt = 0.0
 
     if T7 != 0.0
@@ -428,7 +486,7 @@ function mdl_pss_ode!(
             N_rtf,
         )
 
-    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - x_p6), x_p15, 1.0, T1, T2)
+    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - yt_2), x_p15, 1.0, T1, T2)
     yll_2, dxp16_dt = lead_lag(yll_1, x_p16, 1.0, T3, T4)
 
     #Compute 16 states PSS ODE
@@ -462,14 +520,16 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSS2B}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
-
-    basepower = PSY.get_base_power(dynamic_device)
-    Sbase = get_system_base_power(dynamic_device)
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, typeof(pss))
@@ -485,7 +545,7 @@ function mdl_pss_ode!(
     )
 
     if PSY.get_input_code_1(pss) == 3
-        u_1 = u_1 * (Sbase / basepower) * ω
+        u_1 = u_1 * ω
     end
 
     #Get Input Signal 2
@@ -498,7 +558,7 @@ function mdl_pss_ode!(
     )
 
     if PSY.get_input_code_2(pss) == 3
-        u_2 = u_2 * (Sbase / basepower) * ω
+        u_2 = u_2 * ω
     end
 
     #Obtain indices for component w/r to device
@@ -581,8 +641,8 @@ function mdl_pss_ode!(
         y_w_2_2, dxp5_dt = high_pass(y_w_1_2, x_p5, Tw4, Tw4)
     end
 
-    # To bypass use T7 = 0.0
-    yt_2 = y_w_2_2
+    # To bypass the lag use T7 = 0.0
+    yt_2 = Ks2 * y_w_2_2
     dxp6_dt = 0.0
 
     if T7 != 0.0
@@ -607,7 +667,7 @@ function mdl_pss_ode!(
             N_rtf,
         )
 
-    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - x_p6), x_p15, 1.0, T1, T2)
+    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - yt_2), x_p15, 1.0, T1, T2)
     yll_2, dxp16_dt = lead_lag(yll_1, x_p16, 1.0, T3, T4)
     yll_3, dxp17_dt = lead_lag(yll_2, x_p17, 1.0, T10, T11)
 
@@ -643,14 +703,16 @@ function mdl_pss_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSS2C}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+}
 
     #Get Signal Input Integer
-    pss = PSY.get_pss(dynamic_device)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
-
-    basepower = PSY.get_base_power(dynamic_device)
-    Sbase = get_system_base_power(dynamic_device)
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, typeof(pss))
@@ -666,7 +728,7 @@ function mdl_pss_ode!(
     )
 
     if PSY.get_input_code_1(pss) == 3
-        u_1 = u_1 * (Sbase / basepower) * ω
+        u_1 = u_1 * ω
     end
 
     #Get Input Signal 2
@@ -679,11 +741,8 @@ function mdl_pss_ode!(
     )
 
     if PSY.get_input_code_2(pss) == 3
-        u_2 = u_2 * (Sbase / basepower) * ω
+        u_2 = u_2 * ω
     end
-
-    #Get the generator electrical power output PT
-    PT = inner_vars[τe_var] * ω
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, PSY.PSS2C)
@@ -774,8 +833,8 @@ function mdl_pss_ode!(
         y_w_2_2, dxp5_dt = high_pass(y_w_1_2, x_p5, Tw4, Tw4)
     end
 
-    # To bypass use T7 = 0.0
-    yt_2 = y_w_2_2
+    # To bypass the lag use T7 = 0.0
+    yt_2 = Ks2 * y_w_2_2
     dxp6_dt = 0.0
 
     if T7 != 0.0
@@ -800,23 +859,20 @@ function mdl_pss_ode!(
             N_rtf,
         )
 
-    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - x_p6), x_p15, 1.0, T1, T2)
+    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - yt_2), x_p15, 1.0, T1, T2)
     yll_2, dxp16_dt = lead_lag(yll_1, x_p16, 1.0, T3, T4)
     yll_3, dxp17_dt = lead_lag(yll_2, x_p17, 1.0, T10, T11)
     yll_4, dxp18_dt = lead_lag(yll_3, x_p18, 1.0, T12, T13)
 
     VPSS = clamp(yll_4, Vst_min, Vst_max)
 
-    if PT >= PSSON
-        PSY.set_hysteresis_binary_logic!(pss, 1)
-    elseif PT <= PSSOFF
-        PSY.set_hysteresis_binary_logic!(pss, 0)
-    end
-
     # To enable PSS output logic set PSSON >= 0
     # To disable PSS output logic set PSSON < 0
-    if PSSON >= 0
+    if PSSON >= 0 && _has_output_switch(pss)
         hysteresis_binary_logic = PSY.get_hysteresis_binary_logic(pss)
+    elseif PSSON >= 0
+        # Without a band between the limits, the output has no memory.
+        hysteresis_binary_logic = inner_vars[τe_var] * ω >= PSSON ? 1.0 : 0.0
     else
         hysteresis_binary_logic = 1.0
     end

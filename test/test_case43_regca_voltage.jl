@@ -13,7 +13,7 @@ Note: The model will not work with a capacitor value different than zero.
 raw_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/RENA/ThreeBusRenewable.raw")
 dyr_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/RENA/ThreeBus_REN_A_DEFAULT_FLAG.dyr")
 
-sys = System(raw_file, dyr_file)
+sys = load_case(raw_file, dyr_file)
 for l in get_components(PSY.StandardLoad, sys)
     transform_load_to_constant_impedance(l)
 end
@@ -24,10 +24,11 @@ dynamic_injector = get_dynamic_injector(inverter)
 
 filt_rl = deepcopy(get_filter(dynamic_injector))
 converter = deepcopy(get_converter(dynamic_injector))
-outer = deepcopy(get_outer_control(dynamic_injector))
+active_control = deepcopy(PSY.get_active_power_control(dynamic_injector))
+reactive_control = deepcopy(PSY.get_reactive_power_control(dynamic_injector))
 inner = deepcopy(get_inner_control(dynamic_injector))
 dc_sorc = deepcopy(get_dc_source(dynamic_injector))
-freq_est = deepcopy(get_freq_estimator(dynamic_injector))
+freq_est = deepcopy(get_reference_frame_rotation(dynamic_injector))
 
 conv_voltage() = PSY.RenewableEnergyVoltageConverterTypeA(
     0.02,
@@ -49,12 +50,13 @@ filt_noc() = LCLFilter(; lf = 0.08, rf = 0.003, cf = 0.0, lg = 0.2, rg = 0.01)
 
 new_dynamic_injector = PSY.DynamicInverter(;
     name = PSY.get_name(inverter),
-    ω_ref = 1.0,
+    frequency_ref = 60.0, #Hz
     converter = conv_voltage(),
-    outer_control = outer,
+    active_power_control = active_control,
+    reactive_power_control = reactive_control,
     inner_control = inner,
     dc_source = dc_sorc,
-    freq_estimator = freq_est,
+    reference_frame_rotation = freq_est,
     filter = filt_noc(),
     base_power = 100.0,
 )

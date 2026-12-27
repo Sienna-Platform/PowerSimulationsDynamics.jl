@@ -51,6 +51,10 @@ equivalently of the lines without the shunt capacitance.
 
 ## Dynamic Branches
 
+The keyword `dynamic_branches` of [`Simulation`](@ref) takes the names of the lines to model with differential equations, and `all_lines_dynamic = true` selects all lines.
+The simulation takes these lines out of the admittance matrix.
+The `System` does not change.
+
 Dynamic network branches contribute directly to (1) by modifying the vector of complex currents.
 Their parameters are also the series resistance ``r`` and reactance ``x``, and a shunt
 capacitance at both ends ``(c_n, c_m)`` for a line ``\ell``. In addition, they define 3

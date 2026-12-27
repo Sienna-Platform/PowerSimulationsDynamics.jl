@@ -8,7 +8,7 @@ drop a circuit on the (double circuit) line connecting the two buses, doubling i
 ############### LOAD DATA ########################
 ##################################################
 
-omib_sys = build_system(PSIDTestSystems, "psid_test_omib")
+omib_sys = load_psid_case("psid_test_omib")
 
 #Compute Y_bus after fault
 fault_branch = deepcopy(collect(get_components(Branch, omib_sys))[1])

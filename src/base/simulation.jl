@@ -1,6 +1,6 @@
 mutable struct Simulation{T <: SimulationModel}
     status::BUILD_STATUS
-    problem::Union{Nothing, SciMLBase.DEProblem}
+    problem::Union{Nothing, SciMLBase.AbstractDEProblem}
     tspan::NTuple{2, Float64}
     sys::PSY.System
     perturbations::Vector{<:Perturbation}
@@ -15,6 +15,8 @@ mutable struct Simulation{T <: SimulationModel}
     file_level::Base.CoreLogging.LogLevel
     multimachine::Bool
     frequency_reference::Union{ConstantFrequency, ReferenceBus}
+    use_constant_power_loads_in_pf::Bool
+    dynamic_branches::Vector{PSY.Line}
 end
 
 get_system(sim::Simulation) = sim.sys
@@ -33,9 +35,10 @@ function Simulation(
     console_level,
     file_level,
     frequency_reference,
+    use_constant_power_loads_in_pf,
+    dynamic_branches,
 ) where {T <: SimulationModel}
-    PSY.set_units_base_system!(sys, "DEVICE_BASE")
-
+    use_constant_power_loads_in_pf || _check_load_models(sys)
     return Simulation{T}(
         BUILD_INCOMPLETE,
         nothing,
@@ -53,6 +56,8 @@ function Simulation(
         file_level,
         false,
         frequency_reference,
+        use_constant_power_loads_in_pf,
+        dynamic_branches,
     )
 end
 
@@ -88,7 +93,7 @@ end
         kwargs...,
     end
 
-Builds the simulation object and conducts the indexing process. The initial conditions are stored in the system.
+Builds the simulation object and conducts the indexing process.
 
 # Arguments:
 - `::SimulationModel` : Type of Simulation Model. [`ResidualModel`](@ref) or [`MassMatrixModel`](@ref).
@@ -96,11 +101,17 @@ Builds the simulation object and conducts the indexing process. The initial cond
 - `simulation_folder::String` : Folder directory
 - `tspan::NTuple{2, Float64}` : Time span for simulation
 - `perturbations::Vector{<:Perturbation}` : Vector of Perturbations for the Simulation. Default: No Perturbations
-- `initialize_simulation::Bool` : Runs the initialization routine. If false, simulation runs based on the operating point stored in [`PowerSystems.System`](@extref)
+- `initialize_simulation::Bool` : Default `true`. Runs the initialization routine. If false, the simulation starts from `initial_conditions`, and the power flow only gives the reference values of the devices.
 - `initial_conditions::Vector{Float64}` : Allows the user to pass a vector with the initial condition values desired in the simulation. If initialize_simulation = true, these values are used as a first guess and overwritten.
 - `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. Currently there are two options available:
     - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
-    - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If a Voltage Source is connected to the Reference Bus, then a [`ConstantFrequency`](@ref) model will be used.
+    - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a Voltage Source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
+- `use_constant_power_loads_in_pf::Bool` : Default `true`. Sets how the power flow holds the loads that depend on the voltage.
+    - `true` holds them at constant power, with a warning. The dynamics use the model of each load, with its rated power at the solved voltage.
+    - `false` uses the model of each load, with its rated power at 1.0 per unit, in the power flow and in the dynamics. It gives an error if the power flow has no model of a load.
+- `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. The system does not change.
+- `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
+- `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them is not a line.
 - `system_to_file::Bool` : Default `false`. Serializes the initialized system
 - `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
 - `file_level::Logging` : Default `Logging.Info`. Sets the level of logging output to file. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
@@ -126,11 +137,18 @@ function Simulation!(
         console_level = get(kwargs, :console_level, Logging.Warn),
         file_level = get(kwargs, :file_level, Logging.Info),
         frequency_reference = get(kwargs, :frequency_reference, ReferenceBus()),
+        use_constant_power_loads_in_pf = get(kwargs, :use_constant_power_loads_in_pf, true),
+        dynamic_branches = get_dynamic_branches(
+            system,
+            get(kwargs, :dynamic_branches, String[]),
+            get(kwargs, :all_lines_dynamic, false),
+            get(kwargs, :all_branches_dynamic, false),
+        ),
     )
 
     build!(sim; kwargs...)
     if get(kwargs, :system_to_file, false)
-        PSY.to_json(system, joinpath(simulation_folder, "initialized_system.json"))
+        PSY.to_file(system, joinpath(simulation_folder, "initialized_system.json"))
     end
     return sim
 end
@@ -153,11 +171,17 @@ Builds the simulation object and conducts the indexing process. The original sys
 - `simulation_folder::String` : Folder directory
 - `tspan::NTuple{2, Float64}` : Time span for simulation
 - `perturbations::Vector{<:Perturbation}` : Vector of Perturbations for the Simulation. Default: No Perturbations
-- `initialize_simulation::Bool` : Runs the initialization routine. If false, simulation runs based on the operating point stored in [`PowerSystems.System`](@extref)
+- `initialize_simulation::Bool` : Default `true`. Runs the initialization routine. If false, the simulation starts from `initial_conditions`, and the power flow only gives the reference values of the devices.
 - `initial_conditions::Vector{Float64}` : Allows the user to pass a vector with the initial condition values desired in the simulation. If initialize_simulation = true, these values are used as a first guess and overwritten.
 - `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. Currently there are two options available:
     - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
-    - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If a Voltage Source is connected to the Reference Bus, then a [`ConstantFrequency`](@ref) model will be used.
+    - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a Voltage Source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
+- `use_constant_power_loads_in_pf::Bool` : Default `true`. Sets how the power flow holds the loads that depend on the voltage.
+    - `true` holds them at constant power, with a warning. The dynamics use the model of each load, with its rated power at the solved voltage.
+    - `false` uses the model of each load, with its rated power at 1.0 per unit, in the power flow and in the dynamics. It gives an error if the power flow has no model of a load.
+- `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. The system does not change.
+- `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
+- `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them is not a line.
 - `system_to_file::Bool` : Default `false`. Serializes the initialized system
 - `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
 - `file_level::Logging` : Default `Logging.Info`. Sets the level of logging output to file. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
@@ -184,17 +208,23 @@ function Simulation(
         console_level = get(kwargs, :console_level, Logging.Warn),
         file_level = get(kwargs, :file_level, Logging.Info),
         frequency_reference = get(kwargs, :frequency_reference, ReferenceBus()),
+        use_constant_power_loads_in_pf = get(kwargs, :use_constant_power_loads_in_pf, true),
+        dynamic_branches = get_dynamic_branches(
+            simulation_system,
+            get(kwargs, :dynamic_branches, String[]),
+            get(kwargs, :all_lines_dynamic, false),
+            get(kwargs, :all_branches_dynamic, false),
+        ),
     )
     build!(sim; kwargs...)
     if get(kwargs, :system_to_file, false)
-        PSY.to_json(system, joinpath(simulation_folder, "input_system.json"))
+        PSY.to_file(system, joinpath(simulation_folder, "input_system.json"))
     end
     return sim
 end
 
-function reset!(sim::Simulation{T}) where {T <: SimulationModel}
+function reset!(sim::Simulation)
     @info "Rebuilding the simulation after reset"
-    sim.inputs = SimulationInputs(T, get_system(sim), sim.frequency_reference)
     sim.status = BUILD_INCOMPLETE
     sim.initialized = false
     build!(sim)
@@ -219,7 +249,16 @@ end
 
 function _build_inputs!(sim::Simulation{T}) where {T <: SimulationModel}
     simulation_system = get_system(sim)
-    sim.inputs = SimulationInputs(T, simulation_system, sim.frequency_reference)
+    TimerOutputs.@timeit BUILD_TIMER "Power Flow solution" begin
+        op = OperatingPoint(simulation_system, sim.use_constant_power_loads_in_pf)
+    end
+    sim.inputs = SimulationInputs(
+        T,
+        simulation_system,
+        sim.frequency_reference,
+        op,
+        sim.dynamic_branches,
+    )
     @debug "Simulation Inputs Created"
     return
 end
@@ -271,6 +310,9 @@ function _pre_initialize_simulation!(sim::Simulation)
         end
     else
         @warn("Using existing initial conditions value for simulation initialization")
+        for device in get_dynamic_injectors(get_simulation_inputs(sim))
+            _set_start_values!(device, sim.x0_init)
+        end
         sim.status = SIMULATION_INITIALIZED
     end
     return
@@ -297,10 +339,6 @@ end
 
 function _build_perturbations!(sim::Simulation)
     @info "Attaching Perturbations"
-    if isempty(sim.perturbations)
-        @debug "The simulation has no perturbations"
-        return SciMLBase.CallbackSet(), [0.0]
-    end
     inputs = get_simulation_inputs(sim)
     perturbations = sim.perturbations
     perturbations_count = length(perturbations)
@@ -311,7 +349,78 @@ function _build_perturbations!(sim::Simulation)
     end
     sim.tstops = tstops
     sim.callbacks = callback_vector
+    for wrapper in get_dynamic_injectors(inputs)
+        _has_output_switch(get_device(wrapper)) || continue
+        push!(sim.callbacks, _get_output_switch_callback(wrapper, inputs))
+    end
     return
+end
+
+# State of the output of a PSS2C: on from a power of PSSON, off from a power of PSSOFF, and the
+# present state between them
+function _get_output_switch(pss::PSY.PSS2C, power::Float64, present::Int)
+    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
+    power >= PSSON && return 1
+    power <= PSSOFF && return 0
+    return present
+end
+
+_has_output_switch(::PSY.DynamicInjection) = false
+_has_output_switch(generator::PSY.DynamicGenerator) =
+    _has_output_switch(PSY.get_power_system_stabilizer_dynamics(generator))
+_has_output_switch(::PSY.PowerSystemStabilizerDynamics) = false
+# A negative PSSON disables the switch. It needs its state only between two different limits.
+function _has_output_switch(pss::PSY.PSS2C)
+    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
+    return PSSON >= 0.0 && PSSOFF < PSSON
+end
+
+function _get_electric_power(wrapper::DynamicWrapper, inputs::SimulationInputs, x)
+    states = x[get_ix_range(wrapper)]
+    bus_ix = get_bus_ix(wrapper)
+    inner_vars = zeros(GEN_INNER_VARS_SIZE)
+    inner_vars[VR_gen_var] = x[bus_ix]
+    inner_vars[VI_gen_var] = x[bus_ix + get_bus_count(inputs)]
+    mdl_machine_ode!(
+        states,
+        similar(states),
+        inner_vars,
+        [0.0],
+        [0.0],
+        wrapper,
+        nothing,
+        0.0,
+    )
+    return inner_vars[τe_var] * x[get_global_index(wrapper)[:ω]]
+end
+
+# Turn the output after an accepted step, so a trial step of the solver cannot turn it.
+function _get_output_switch_callback(wrapper::DynamicWrapper, inputs::SimulationInputs)
+    pss = PSY.get_power_system_stabilizer_dynamics(wrapper)
+    present() = PSY.get_hysteresis_binary_logic(pss)
+    get_switch(x) =
+        _get_output_switch(pss, _get_electric_power(wrapper, inputs, x), present())
+    must_turn(x, t, integrator) =
+        get_connection_status(wrapper) == 1 && get_switch(x) != present()
+    turn!(integrator) = PSY.set_hysteresis_binary_logic!(pss, 1 - present())
+    return SciMLBase.DiscreteCallback(must_turn, turn!; save_positions = (false, false))
+end
+
+# Call `f` with the output of each PSS2C as the power at `x` asks. Between the limits it is on, as
+# at the start of a simulation.
+function _with_output_switches(f, inputs::SimulationInputs, x::Vector{Float64})
+    wrappers = filter(_has_output_switch ∘ get_device, get_dynamic_injectors(inputs))
+    stabilizers = PSY.get_power_system_stabilizer_dynamics.(wrappers)
+    present = PSY.get_hysteresis_binary_logic.(stabilizers)
+    try
+        for (wrapper, pss) in zip(wrappers, stabilizers)
+            power = _get_electric_power(wrapper, inputs, x)
+            PSY.set_hysteresis_binary_logic!(pss, _get_output_switch(pss, power, 1))
+        end
+        return f()
+    finally
+        PSY.set_hysteresis_binary_logic!.(stabilizers, present)
+    end
 end
 
 function _add_callback!(
@@ -323,6 +432,14 @@ function _add_callback!(
     inputs::SimulationInputs,
 ) where {T <: Perturbation}
     @debug pert
+    t_start = first(get_tspan(sim))
+    if !(pert.time > t_start)
+        throw(
+            IS.ConflictingInputsError(
+                "The time of a perturbation is $(pert.time), and it must be later than the start of the simulation at $t_start.",
+            ),
+        )
+    end
     condition = (x, t, integrator) -> t in [pert.time]
     affect = get_affect(inputs, get_system(sim), pert)
     callback_vector[ix] = SciMLBase.DiscreteCallback(condition, affect)
@@ -411,8 +528,6 @@ end
 
 function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
     check_kwargs(kwargs, SIMULATION_ACCEPTED_KWARGS, "Simulation")
-    # Branches are a super set of Lines. Passing both kwargs will
-    # be redundant.
     if get(kwargs, :disable_timer_outputs, false)
         TimerOutputs.disable_timer!(BUILD_TIMER)
     else
@@ -422,17 +537,6 @@ function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
 
     TimerOutputs.@timeit BUILD_TIMER "Build Simulation" begin
         try
-            if get(kwargs, :all_branches_dynamic, false)
-                TimerOutputs.@timeit BUILD_TIMER "AC Branch Transform to Dynamic" begin
-                    sys = get_system(sim)
-                    transform_branches_to_dynamic(sys, PSY.ACBranch)
-                end
-            elseif get(kwargs, :all_lines_dynamic, false)
-                TimerOutputs.@timeit BUILD_TIMER "Line Transform to Dynamic" begin
-                    sys = get_system(sim)
-                    transform_branches_to_dynamic(sys, PSY.Line)
-                end
-            end
             TimerOutputs.@timeit BUILD_TIMER "Build Simulation Inputs" begin
                 _build_inputs!(sim)
                 sim.multimachine =
@@ -548,6 +652,7 @@ function _execute!(sim::Simulation, solver; kwargs...)
         get_system(sim),
         time_log,
         solution,
+        sim.perturbations,
     )
     if SciMLBase.successful_retcode(solution)
         sim.status = SIMULATION_FINALIZED

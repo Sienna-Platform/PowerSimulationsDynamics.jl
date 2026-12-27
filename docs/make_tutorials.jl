@@ -409,6 +409,9 @@ end
 # Process tutorials with Literate
 #########################################################
 
+# Tutorials shown without running their code, because their data is not available.
+const _NOT_RUN = ["tutorial_240bus.jl"]
+
 # Generate tutorial markdown + notebook artifacts from literate .jl sources.
 #
 # Pipeline:
@@ -441,6 +444,12 @@ function make_tutorials()
 
                 outputfile = string("generated_", replace("$file", ".jl" => ""))
 
+                codefence = if file in _NOT_RUN
+                    "````julia" => "````"
+                else
+                    "````@example $outputfile" => "````"
+                end
+
                 # Generate markdown
                 Literate.markdown(infile_path,
                     tutorial_outputdir;
@@ -448,6 +457,7 @@ function make_tutorials()
                     credit = false,
                     flavor = Literate.DocumenterFlavor(),
                     documenter = true,
+                    codefence = codefence,
                     postprocess = (
                         content -> add_download_links(
                             insert_md(content),

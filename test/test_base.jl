@@ -2,8 +2,8 @@
 ############### LOAD DATA ########################
 ##################################################
 
-omib_sys = build_system(PSIDTestSystems, "psid_test_omib")
-omib_sys_file = build_system(PSIDTestSystems, "psid_test_omib"; force_build = true)
+omib_sys = load_psid_case("psid_test_omib")
+omib_sys_file = load_psid_case("psid_test_omib")
 
 ##################################################
 ############### SOLVE PROBLEM ####################
@@ -53,12 +53,12 @@ end
         dic_control_refs = get_setpoints(sim)
         @test isa(dic_control_refs, Dict)
 
-        o_system = System(joinpath(path1, "input_system.json"))
+        o_system = PSY.from_file(joinpath(path1, "input_system.json"))
         for b in get_components(ACBus, o_system)
             b_sys = get_component(Bus, omib_sys, get_name(b))
             b_file = get_component(Bus, omib_sys_file, get_name(b))
-            @test get_angle(b) == get_angle(b_sys)
-            @test get_angle(b) == get_angle(b_file)
+            @test PSY.get_voltage_setpoint(b) == PSY.get_voltage_setpoint(b_sys)
+            @test PSY.get_voltage_setpoint(b) == PSY.get_voltage_setpoint(b_file)
         end
 
     finally
@@ -93,15 +93,18 @@ end
             console_level = Logging.Error,
         )
         @test sim.status == PSID.BUILT
-        m_system = System(joinpath(path2, "initialized_system.json"))
+        # The simulation holds the solved angles; a System has no angles.
+        solved_angles = read_initial_conditions(sim)["θ"]
+        m_system = PSY.from_file(joinpath(path2, "initialized_system.json"))
         for b in get_components(ACBus, m_system)
             b_sys = get_component(Bus, omib_sys, get_name(b))
             b_file = get_component(Bus, omib_sys_file, get_name(b))
-            @test get_angle(b) == get_angle(b_sys)
+            @test PSY.get_voltage_setpoint(b) == PSY.get_voltage_setpoint(b_sys)
+            @test PSY.get_voltage_setpoint(b) == PSY.get_voltage_setpoint(b_file)
             if get_bustype(b) == PSY.ACBusTypes.REF
-                @test get_angle(b) == get_angle(b_file)
+                @test solved_angles[get_number(b)] ≈ 0.0 atol = 1e-6
             else
-                @test get_angle(b) != get_angle(b_file)
+                @test abs(solved_angles[get_number(b)]) > 1e-3
             end
         end
 
@@ -175,19 +178,13 @@ end
 @testset "Hybrid Line Indexing" begin
     ## Create threebus system with more dyn lines ##
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys_dyns = System(three_bus_file_dir; runchecks = false)
+    threebus_sys_dyns = load_case(three_bus_file_dir)
     for l in get_components(PSY.StandardLoad, threebus_sys_dyns)
         transform_load_to_constant_impedance(l)
     end
     add_source_to_ref(threebus_sys_dyns)
 
-    dyn_branch12 =
-        DynamicBranch(get_component(Branch, threebus_sys_dyns, "BUS 1-BUS 2-i_1"))
-    dyn_branch23 =
-        DynamicBranch(get_component(Branch, threebus_sys_dyns, "BUS 2-BUS 3-i_1"))
-
-    add_component!(threebus_sys_dyns, dyn_branch12)
-    add_component!(threebus_sys_dyns, dyn_branch23)
+    dynamic_branches = ["BUS 1-BUS 2-i_1", "BUS 2-BUS 3-i_1"]
 
     # Attach dyn devices
     for g in get_components(Generator, threebus_sys_dyns)
@@ -206,6 +203,7 @@ end
         threebus_sys_dyns,
         mktempdir(),
         (0.0, 10.0);
+        dynamic_branches = dynamic_branches,
         console_level = Logging.Error,
     )
     @test sim.status == PSID.BUILT
@@ -231,13 +229,15 @@ end
     @test isempty(PSID.get_current_buses_ix(sim_inputs))
 
     # Tests for dynamic lines with b = 0
-    set_b!(dyn_branch12, (from = 0.0, to = 0.0))
-    set_b!(dyn_branch23, (from = 0.0, to = 0.0))
+    for name in dynamic_branches
+        get_component(Line, threebus_sys_dyns, name).b = (from = 0.0, to = 0.0)
+    end
     sim = Simulation(
         ResidualModel,
         threebus_sys_dyns,
         pwd(),
         (0.0, 10.0);
+        dynamic_branches = dynamic_branches,
         console_level = Logging.Error,
     )
     @test sim.status == PSID.BUILT
@@ -266,7 +266,7 @@ end
         joinpath(TEST_FILES_DIR, "benchmarks/psse/GENROU/ThreeBusMulti_LessLoad.raw")
     dyr_file_dir =
         joinpath(TEST_FILES_DIR, "benchmarks/psse/GENROU/ThreeBus_GENROU_SEXS.dyr")
-    sys = System(threebus_file_dir, dyr_file_dir)
+    sys = load_case(threebus_file_dir, dyr_file_dir)
     for l in get_components(PSY.StandardLoad, sys)
         transform_load_to_constant_impedance(l)
     end
@@ -379,7 +379,7 @@ end
 
 @testset "Test Network Modification Callback Affects" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys = System(three_bus_file_dir; runchecks = false)
+    threebus_sys = load_case(three_bus_file_dir)
     add_source_to_ref(threebus_sys)
     for l in get_components(PSY.StandardLoad, threebus_sys)
         transform_load_to_constant_impedance(l)
@@ -408,7 +408,8 @@ end
     end
 
     br = get_component(Line, threebus_sys, "BUS 1-BUS 3-i_1")
-    PSID.ybus_update!(inputs, br, -1.0)
+    trip = BranchTrip(1.0, Line, get_name(br))
+    PSID.get_affect(inputs, threebus_sys, trip)(MockIntegrator(inputs))
 
     remove_component!(threebus_sys, br)
     ybus_line_trip = PNM.Ybus(threebus_sys; include_constant_impedance_loads = false)
@@ -427,7 +428,7 @@ end
         @test isapprox(inputs.ybus_rectangular[i, j + 3], imag(complex_ybus), atol = 1e-6)
     end
 
-    threebus_sys = System(three_bus_file_dir; runchecks = false)
+    threebus_sys = load_case(three_bus_file_dir)
     ybus_original = PNM.Ybus(threebus_sys; include_constant_impedance_loads = false)
     cb1 = NetworkSwitch(1.0, ybus_original)
 
@@ -444,9 +445,13 @@ end
     end
 end
 
+# The order of the devices follows the storage of the System, which is not fixed.
+injector_by_name(inputs, name) =
+    only(filter(x -> PSY.get_name(x) == name, inputs.dynamic_injectors))
+
 @testset "Test Generation perturbations callback affects" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys = System(three_bus_file_dir; runchecks = false)
+    threebus_sys = load_case(three_bus_file_dir)
     for l in get_components(PSY.StandardLoad, threebus_sys)
         transform_load_to_constant_impedance(l)
     end
@@ -477,8 +482,8 @@ end
     cref_affect_f(integrator_for_test)
     ωref_affect_f(integrator_for_test)
 
-    @test PSID.get_P_ref(inputs.dynamic_injectors[1]) == 10.0
-    @test PSID.get_ω_ref(inputs.dynamic_injectors[2]) == 0.9
+    @test PSID.get_P_ref(injector_by_name(inputs, "generator-102-1")) == 10.0
+    @test PSID.get_ω_ref(injector_by_name(inputs, "generator-103-1")) == 0.9
 
     inputs = PSID.SimulationInputs(ResidualModel, threebus_sys, ConstantFrequency())
     integrator_for_test = MockIntegrator(inputs)
@@ -492,13 +497,13 @@ end
     mtrip_affect_f(integrator_for_test)
     itrip_affect_f(integrator_for_test)
 
-    @test PSID.get_connection_status(inputs.dynamic_injectors[1]) == 0.0
-    @test PSID.get_connection_status(inputs.dynamic_injectors[2]) == 0.0
+    @test PSID.get_connection_status(injector_by_name(inputs, "generator-102-1")) == 0.0
+    @test PSID.get_connection_status(injector_by_name(inputs, "generator-103-1")) == 0.0
 end
 
 @testset "Test Load perturbations callback affects" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys = System(three_bus_file_dir; runchecks = false)
+    threebus_sys = load_case(three_bus_file_dir)
     for l in get_components(PSY.StandardLoad, threebus_sys)
         transform_load_to_constant_impedance(l)
     end
@@ -537,19 +542,13 @@ end
 
 @testset "Global Index" begin
     three_bus_file_dir = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusInverter.raw")
-    threebus_sys_dyns = System(three_bus_file_dir; runchecks = false)
+    threebus_sys_dyns = load_case(three_bus_file_dir)
     for l in get_components(PSY.StandardLoad, threebus_sys_dyns)
         transform_load_to_constant_impedance(l)
     end
     add_source_to_ref(threebus_sys_dyns)
 
-    dyn_branch12 =
-        DynamicBranch(get_component(Branch, threebus_sys_dyns, "BUS 1-BUS 2-i_1"))
-    dyn_branch23 =
-        DynamicBranch(get_component(Branch, threebus_sys_dyns, "BUS 2-BUS 3-i_1"))
-
-    add_component!(threebus_sys_dyns, dyn_branch12)
-    add_component!(threebus_sys_dyns, dyn_branch23)
+    dynamic_branches = ["BUS 1-BUS 2-i_1", "BUS 2-BUS 3-i_1"]
 
     # Attach dyn devices
     for g in get_components(Generator, threebus_sys_dyns)
@@ -568,18 +567,21 @@ end
         threebus_sys_dyns,
         mktempdir(),
         (0.0, 10.0);
+        dynamic_branches = dynamic_branches,
         console_level = Logging.Error,
     )
     global_index = PSID.make_global_state_map(sim.inputs)
     @test_throws ErrorException PSID.get_state_from_ix(global_index, 40)
     @test ("V_2", :R) == PSID.get_state_from_ix(global_index, 2)
     @test ("BUS 2-BUS 3-i_1", :Il_I) == PSID.get_state_from_ix(global_index, 10)
-    @test ("generator-102-1", :Vr1) == PSID.get_state_from_ix(global_index, 16)
-    @test ("generator-103-1", :ε_pll) == PSID.get_state_from_ix(global_index, 30)
+    for state in (("generator-102-1", :Vr1), ("generator-103-1", :ε_pll))
+        ix = global_index[state[1]][state[2]]
+        @test state == PSID.get_state_from_ix(global_index, ix)
+    end
 end
 
 @testset "Frequency Reference" begin
-    sys = System(
+    sys = load_case(
         joinpath(TEST_FILES_DIR, "data_tests/240busWECC_2018_PSS32_fixed_shunts.raw"),
         joinpath(TEST_FILES_DIR, "data_tests/240busWECC_2018_PSS.dyr");
         bus_name_formatter = x -> string(strip(x["name"])) * "-" * string(x["index"]),
@@ -671,8 +673,9 @@ end
     inputs = PSID.get_simulation_inputs(sim)
     @test !isempty(PSID.get_dynamic_branches(inputs))
     @test sum(PSID.get_ybus(inputs)) == 0.0
-    @test !isempty(PSY.get_components(PSY.DynamicBranch, omib_sys_copy))
-    @test isempty(PSY.get_components(PSY.Line, omib_sys_copy))
+    # The simulation holds the dynamic branches, so the System keeps its lines.
+    @test length(PSY.get_components(PSY.Line, omib_sys_copy)) ==
+          length(PSY.get_components(PSY.Line, omib_sys))
 end
 
 @testset "Jacobian" begin
@@ -792,17 +795,17 @@ end
 
 @testset "Test 01 OMIB AVR Error" begin
     # Define Classic OMIB with different AVR
-    omib_sys_error = build_system(PSIDTestSystems, "psid_test_omib"; force_build = true)
+    omib_sys_error = load_psid_case("psid_test_omib")
     ############### Data Dynamic devices ########################
     function dyn_gen_error(generator)
         return DynamicGenerator(;
             name = get_name(generator),
-            ω_ref = 1.0,
-            machine = machine_classic(),
+            frequency_ref = 60.0,
+            synchronous_machine_dynamics = machine_classic(),
             shaft = shaft_damping(),
-            avr = avr_type1(),
-            prime_mover = tg_none(),
-            pss = pss_none(),
+            excitation_system_dynamics = avr_type1(),
+            turbine_governor_dynamics = tg_none(),
+            power_system_stabilizer_dynamics = pss_none(),
         )
     end
     #Attach dynamic generator. Currently use PSS/e format based on bus #.
@@ -815,6 +818,7 @@ end
     @test_throws ErrorException PSID.DynamicWrapper(
         gen,
         case_gen,
+        PSID.OperatingPoint(omib_sys_error),
         1,
         1:6,
         1:6,

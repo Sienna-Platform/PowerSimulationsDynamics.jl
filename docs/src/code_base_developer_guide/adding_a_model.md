@@ -63,12 +63,12 @@ constant is `Ta = Ta_Tb · Tb`.
 ## Step 1 — The component struct
 
 A dynamic component is a `PowerSystems` struct. New models subtype the appropriate abstract
-type — here `PSY.AVR`. The struct carries its parameters plus four bookkeeping fields
+type - here `PSY.ExcitationSystemDynamics`. The struct carries its parameters plus four bookkeeping fields
 (`states`, `n_states`, `states_types`, `internal`) that PSID uses to wire the model into the
 system's state vector.
 
 ```julia
-mutable struct SEXSGE <: PSY.AVR
+mutable struct SEXSGE <: PSY.ExcitationSystemDynamics
     Ta_Tb::Float64
     Tb::Float64
     K::Float64
@@ -82,7 +82,7 @@ mutable struct SEXSGE <: PSY.AVR
     ext::Dict{String, Any}
     states::Vector{Symbol}
     n_states::Int
-    states_types::Vector{PSY.StateTypes}
+    states_types::Vector{PSY.StateTypes.Value}
     internal::PSY.InfrastructureSystemsInternal
 end
 ```
@@ -172,7 +172,12 @@ function PSID.mdl_avr_ode!(
     dynamic_device::PSID.DynamicWrapper{PSY.DynamicGenerator{M, S, SEXSGE, TG, P}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     V0_ref = PSID.get_V_ref(dynamic_device)
     local_ix = PSID.get_local_state_ix(dynamic_device, SEXSGE)
 
@@ -183,7 +188,7 @@ function PSID.mdl_avr_ode!(
     V_th = sqrt(inner_vars[PSID.VR_gen_var]^2 + inner_vars[PSID.VI_gen_var]^2)  # Ec
     Vs = inner_vars[PSID.V_pss_var]                                            # PSS output
 
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ta_Tb = get_Ta_Tb(avr)
     Tb = get_Tb(avr)
     Ta = Tb * Ta_Tb
@@ -247,11 +252,16 @@ function PSID.initialize_avr!(
     static::PSY.StaticInjection,
     dynamic_device::PSID.DynamicWrapper{PSY.DynamicGenerator{M, S, SEXSGE, TG, P}},
     inner_vars::AbstractVector,
-) where {M <: PSY.Machine, S <: PSY.Shaft, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     Vf0 = inner_vars[PSID.Vf_var]
     Vm = sqrt(inner_vars[PSID.VR_gen_var]^2 + inner_vars[PSID.VI_gen_var]^2)
 
-    avr = PSY.get_avr(dynamic_device)
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ta_Tb = get_Ta_Tb(avr)
     Tb = get_Tb(avr)
     Ta = Tb * Ta_Tb
@@ -306,7 +316,11 @@ honest. We read the existing dynamic generator, rebuild it with a `SEXS_GE` AVR 
 shared `SEXS` parameters and adding the GE-specific ones), and swap it back in.
 
 ```julia
-sys = PSY.System("ThreeBusMulti.raw", "ThreeBus_SEXS.dyr")
+document = PowerFlowFileParser.write_power_flow_case(
+    joinpath(mktempdir(), "case"), "ThreeBusMulti.raw";
+    dyr = PowerFlowFileParser.parse_dyr("ThreeBus_SEXS.dyr"),
+)
+sys = PowerSystemCaseBuilder.system_from_document(document; base_power = 100.0)
 for l in PSY.get_components(PSY.StandardLoad, sys)
     PSID.transform_load_to_constant_impedance(l)
 end
@@ -316,7 +330,7 @@ static = first(
     if PSY.get_dynamic_injector(s) isa PSY.DynamicGenerator
 )
 old_dyn = PSY.get_dynamic_injector(static)
-old_avr = PSY.get_avr(old_dyn)
+old_avr = PSY.get_excitation_system_dynamics(old_dyn)
 
 new_avr = SEXSGE(;
     Ta_Tb = PSY.get_Ta_Tb(old_avr), Tb = PSY.get_Tb(old_avr),
@@ -326,10 +340,13 @@ new_avr = SEXSGE(;
     V_ref = PSY.get_V_ref(old_avr),
 )
 new_dyn = PSY.DynamicGenerator(;
-    name = PSY.get_name(old_dyn), ω_ref = PSY.get_ω_ref(old_dyn),
-    machine = PSY.get_machine(old_dyn), shaft = PSY.get_shaft(old_dyn),
-    avr = new_avr, prime_mover = PSY.get_prime_mover(old_dyn),
-    pss = PSY.get_pss(old_dyn), base_power = PSY.get_base_power(old_dyn),
+    name = PSY.get_name(old_dyn), frequency_ref = PSY.get_frequency_ref(old_dyn),
+    synchronous_machine_dynamics = PSY.get_synchronous_machine_dynamics(old_dyn),
+    shaft = PSY.get_shaft(old_dyn),
+    excitation_system_dynamics = new_avr,
+    turbine_governor_dynamics = PSY.get_turbine_governor_dynamics(old_dyn),
+    power_system_stabilizer_dynamics = PSY.get_power_system_stabilizer_dynamics(old_dyn),
+    base_power = PSY.get_base_power(old_dyn),
 )
 PSY.replace_dynamic_injector!(sys, static, new_dyn)   # remove old, attach new (same name)
 

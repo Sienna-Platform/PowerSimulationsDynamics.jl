@@ -77,6 +77,7 @@ import NLsolve
 import PrettyTables
 import Base.ImmutableDict
 import PowerSystems
+using PowerSystems: @u_str, PerUnit
 import PowerFlows
 import PowerNetworkMatrices
 import TimerOutputs
@@ -100,6 +101,7 @@ include("base/definitions.jl")
 include("base/ports.jl")
 include("base/auto_abstol.jl")
 include("base/bus_categories.jl")
+include("base/operating_point.jl")
 include("base/device_wrapper.jl")
 include("base/branch_wrapper.jl")
 include("base/frequency_reference.jl")
@@ -120,7 +122,6 @@ include("base/small_signal.jl")
 include("base/model_validation.jl")
 
 #Common Models
-include("models/branch.jl")
 include("models/device.jl")
 include("models/network_model.jl")
 include("models/dynline_model.jl")

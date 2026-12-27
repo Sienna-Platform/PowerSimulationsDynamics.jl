@@ -22,6 +22,12 @@ SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
 
+[sources]
+InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git", rev = "IS4"}
+PowerFlows = {url = "https://github.com/Sienna-Platform/PowerFlows.jl.git", rev = "psy6"}
+PowerNetworkMatrices = {url = "https://github.com/Sienna-Platform/PowerNetworkMatrices.jl.git", rev = "psy6", subdir = "PowerNetworkMatrices.jl"}
+PowerSystems = {url = "https://github.com/Sienna-Platform/PowerSystems.jl.git", rev = "psy6"}
+
 [compat]
 DataFrames = "1"
 ForwardDiff = "1"
@@ -29,15 +35,15 @@ DataStructures = "~0.19"
 DocStringExtensions = "~0.9"
 FastClosures = "^0.3"
 InfrastructureSystems = "3"
-NLsolve = "4"
-PowerSystems = "5"
-PowerFlows = "^0.16"
-PowerNetworkMatrices = "^0.20"
+NLsolve = "5"
+PowerSystems = "^5.10"
+PowerFlows = "^0.25"
+PowerNetworkMatrices = "^0.24"
 PrettyTables = "3"
-SciMLBase = "2"
-TimerOutputs = "~0.5"
+SciMLBase = "3"
+TimerOutputs = "0.5, 1"
 LinearAlgebra = "1"
 Logging = "1"
 Random = "1"
 SparseArrays = "1"
-julia = "^1.6"
+julia = "^1.10"

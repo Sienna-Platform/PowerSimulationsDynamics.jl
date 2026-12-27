@@ -19,12 +19,18 @@ using PowerSystemCaseBuilder
 using Sundials
 using Plots
 
-omib_sys = build_system(PSIDSystems, "OMIB System")
+omib_sys = build_system(PSIDTestSystems, "psid_test_omib")
+
+# The infinite bus has no generator that gives its voltage, so we set it for the power flow:
+
+ref_bus = first(get_components(x -> get_bustype(x) == ACBusTypes.REF, ACBus, omib_sys))
+set_voltage_setpoint!(ref_bus, 1.05)
 
 # ## Define the [`Simulation`](@ref)
 
 time_span = (0.0, 30.0)
-perturbation_trip = BranchTrip(1.0, Line, "BUS 1-BUS 2-i_1")
+## Double the line impedance, as when one of two equal circuits trips
+perturbation_trip = BranchImpedanceChange(1.0, Line, "BUS 1-BUS 2-i_1", 2.0)
 sim = Simulation!(ResidualModel, omib_sys, pwd(), time_span, perturbation_trip)
 
 # ## Explore initial conditions for the simulation

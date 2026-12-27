@@ -52,7 +52,7 @@ end
     !isdir(path) && mkdir(path)
     try
         # Define system
-        sys = System(raw_file, dyr_file)
+        sys = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -63,13 +63,14 @@ end
         inf_source() = Source(;
             name = "CSVGN1", #name
             available = true, #availability
-            active_power = 0.0,
-            reactive_power = 0.0,
+            active_power_setpoint = 0.0,
+            reactive_power_setpoint = 0.0,
             bus = bus_3, #bus
             R_th = 0.0,
             X_th = 0.0, #Xth
             active_power_limits = (min = -1e6, max = 1e6),
             reactive_power_limits = (min = -1e6, max = 1e6),
+            input_basis = u"CU",
         )
 
         add_component!(sys, inf_source())

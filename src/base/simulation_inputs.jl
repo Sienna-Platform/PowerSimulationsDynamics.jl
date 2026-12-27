@@ -10,6 +10,11 @@ struct SimulationInputs
     bus_count::Int
     ode_range::UnitRange{Int}
     ybus_rectangular::SparseArrays.SparseMatrixCSC{Float32, Int}
+    network_reduction_data::PNM.NetworkReductionData
+    # Ybus entries of the branches that perturbations changed in this run
+    changed_branches::Dict{Tuple{DataType, String}, NTuple{4, ComplexF64}}
+    # Terms of the loads that perturbations changed in this run, on the base of the load
+    changed_loads::Dict{Tuple{DataType, String}, Dict{Symbol, Float64}}
     dyn_lines::Bool
     total_shunts::SparseArrays.SparseMatrixCSC{Float32, Int}
     lookup::Dict{Int, Int}
@@ -19,16 +24,22 @@ struct SimulationInputs
     global_state_map::MAPPING_DICT
     global_inner_var_map::Dict{String, Dict}
     delays::Vector
+    operating_point::OperatingPoint
 
     function SimulationInputs(
         sys::PSY.System,
         ::T,
+        op::OperatingPoint,
+        dynamic_branches::Vector{PSY.Line},
     ) where {T <: Union{ConstantFrequency, ReferenceBus}}
+        _warn_hvdc_lines(sys)
+        _warn_offline_units(sys)
+        _warn_unused_limiters(sys)
         n_buses = get_n_buses(sys)
-        Ybus, lookup = _get_ybus(sys)
+        Ybus, lookup, network_reduction_data = _get_ybus(sys, dynamic_branches)
 
         TimerOutputs.@timeit BUILD_TIMER "Wrap Branches" begin
-            wrapped_branches = _wrap_dynamic_branches(sys, lookup)
+            wrapped_branches = _wrap_dynamic_branches(sys, dynamic_branches, lookup)
             has_dyn_lines = !isempty(wrapped_branches)
             aux_states = 0
             for br in wrapped_branches
@@ -39,7 +50,8 @@ struct SimulationInputs
         end
 
         TimerOutputs.@timeit BUILD_TIMER "Wrap Dynamic Injectors" begin
-            wrapped_injectors = _wrap_dynamic_injector_data(sys, lookup, injection_start)
+            wrapped_injectors =
+                _wrap_dynamic_injector_data(sys, op, lookup, injection_start)
             delays = get_system_delays(sys)
             var_count = wrapped_injectors[end].ix_range[end]
         end
@@ -51,8 +63,8 @@ struct SimulationInputs
         end
 
         TimerOutputs.@timeit BUILD_TIMER "Wrap Static Injectors" begin
-            wrapped_loads = _wrap_loads(sys, lookup)
-            wrapped_static_injectors = _wrap_static_injectors(sys, lookup)
+            wrapped_loads = _wrap_loads(sys, op, lookup)
+            wrapped_static_injectors = _wrap_static_injectors(sys, op, lookup)
         end
 
         _adjust_states!(
@@ -62,6 +74,7 @@ struct SimulationInputs
             n_buses,
             PSY.get_frequency(sys),
         )
+        _add_switched_admittances!(total_shunts, sys, lookup)
 
         global_vars =
             _make_global_variable_index(wrapped_injectors, wrapped_static_injectors, T)
@@ -90,6 +103,9 @@ struct SimulationInputs
             n_buses,
             injection_start:var_count,
             Ybus,
+            network_reduction_data,
+            Dict{Tuple{DataType, String}, NTuple{4, ComplexF64}}(),
+            Dict{Tuple{DataType, String}, Dict{Symbol, Float64}}(),
             has_dyn_lines,
             total_shunts,
             lookup,
@@ -99,15 +115,18 @@ struct SimulationInputs
             MAPPING_DICT(),
             Dict{String, Dict}(),
             delays,
+            op,
         )
     end
 end
 
+get_operating_point(inputs::SimulationInputs) = inputs.operating_point
 get_dynamic_injectors(inputs::SimulationInputs) = inputs.dynamic_injectors
 get_dynamic_branches(inputs::SimulationInputs) = inputs.dynamic_branches
 get_static_injectors(inputs::SimulationInputs) = inputs.static_injectors
 get_static_loads(inputs::SimulationInputs) = inputs.static_loads
 get_ybus(inputs::SimulationInputs) = inputs.ybus_rectangular
+get_network_reduction_data(inputs::SimulationInputs) = inputs.network_reduction_data
 get_total_shunts(inputs::SimulationInputs) = inputs.total_shunts
 get_lookup(inputs::SimulationInputs) = inputs.lookup
 get_DAE_vector(inputs::SimulationInputs) = inputs.DAE_vector
@@ -143,8 +162,10 @@ function SimulationInputs(
     ::Type{MassMatrixModel},
     sys::PSY.System,
     frequency_reference::Union{ConstantFrequency, ReferenceBus},
+    op::OperatingPoint = OperatingPoint(sys),
+    dynamic_branches::Vector{PSY.Line} = PSY.Line[],
 )
-    return SimulationInputs(sys, frequency_reference)
+    return SimulationInputs(sys, frequency_reference, op, dynamic_branches)
 end
 
 """
@@ -154,11 +175,57 @@ function SimulationInputs(
     ::Type{ResidualModel},
     sys::PSY.System,
     frequency_reference::Union{ConstantFrequency, ReferenceBus},
+    op::OperatingPoint = OperatingPoint(sys),
+    dynamic_branches::Vector{PSY.Line} = PSY.Line[],
 )
-    return SimulationInputs(sys, frequency_reference)
+    return SimulationInputs(sys, frequency_reference, op, dynamic_branches)
 end
 
-function _wrap_dynamic_injector_data(sys::PSY.System, lookup, injection_start::Int)
+_has_unused_limiter(::PSY.DynamicInjection) = false
+# Only VoltageModeControl has a reference for the limiter to act on.
+_has_unused_limiter(
+    ::PSY.DynamicInverter{
+        <:PSY.Converter,
+        <:PSY.ActivePowerControl,
+        <:PSY.ReactivePowerControl,
+        <:Union{PSY.CurrentModeControl, PSY.RECurrentControlB},
+        <:PSY.DCSource,
+        <:PSY.ReferenceFrameRotation,
+        <:PSY.Filter,
+        <:PSY.CurrentLimitation,
+    },
+) = true
+
+function _warn_unused_limiters(sys::PSY.System)
+    for device in PSY.get_dynamic_injector.(get_injectors_with_dynamics(sys))
+        _has_unused_limiter(device) || continue
+        limiter = nameof(typeof(PSY.get_current_limitation(device)))
+        inner_control = nameof(typeof(PSY.get_inner_control(device)))
+        @warn "$(PSY.get_name(device)) has a $limiter, but the model of its $inner_control has no current limiter, so the simulation ignores it. Its current can go above the limit."
+    end
+    return
+end
+
+_has_flow(::PSY.TwoTerminalHVDC) = true
+_has_flow(line::PSY.TwoTerminalGenericHVDCLine) =
+    !iszero(PSY.get_active_power_setpoint(line, u"SU"))
+
+# The power flow includes these lines
+function _warn_hvdc_lines(sys::PSY.System)
+    lines = PSY.get_components(PSY.TwoTerminalHVDC, sys) do line
+        return PSY.get_available(line) && _has_flow(line)
+    end
+    isempty(lines) && return
+    @warn "The simulation has no model of HVDC lines, so it does not have the power of $(join(PSY.get_name.(lines), ", ")) and starts away from the power flow. Set these lines to unavailable, and add their power as a load at each end."
+    return
+end
+
+function _wrap_dynamic_injector_data(
+    sys::PSY.System,
+    op::OperatingPoint,
+    lookup,
+    injection_start::Int,
+)
     injector_data = get_injectors_with_dynamics(sys)
     isempty(injector_data) && error("System doesn't contain any DynamicInjection devices")
     # TODO: Needs a better container that isn't parametrized on an abstract type
@@ -184,6 +251,7 @@ function _wrap_dynamic_injector_data(sys::PSY.System, lookup, injection_start::I
         wrapped_injector[ix] = DynamicWrapper(
             device,
             dynamic_device,
+            op,
             bus_ix,
             ix_range,
             ode_range,
@@ -210,18 +278,21 @@ function get_system_delays(sys::PSY.System)
     return delays
 end
 
-function _wrap_dynamic_branches(sys::PSY.System, lookup::Dict{Int, Int})
+function _wrap_dynamic_branches(
+    sys::PSY.System,
+    dynamic_branches::Vector{PSY.Line},
+    lookup::Dict{Int, Int},
+)
     branches_start = 2 * get_n_buses(sys) + 1
     sys_base_power = PSY.get_base_power(sys)
     sys_base_freq = PSY.get_frequency(sys)
-    dynamic_branches = get_dynamic_branches(sys)
     wrapped_branches = Vector{BranchWrapper}(undef, length(dynamic_branches))
     if !isempty(wrapped_branches)
         branches_count = 1
         for (ix, br) in enumerate(dynamic_branches)
             @debug "Wrapping Branch $(PSY.get_name(br))"
             arc = PSY.get_arc(br)
-            n_states = PSY.get_n_states(br)
+            n_states = length(DYNAMIC_BRANCH_STATES)
             from_bus_number = PSY.get_number(arc.from)
             to_bus_number = PSY.get_number(arc.to)
             bus_ix_from = lookup[from_bus_number]
@@ -247,7 +318,11 @@ function _wrap_dynamic_branches(sys::PSY.System, lookup::Dict{Int, Int})
     return wrapped_branches
 end
 
-function _wrap_static_injectors(sys::PSY.System, lookup::Dict{Int, Int})
+function _wrap_static_injectors(
+    sys::PSY.System,
+    op::OperatingPoint,
+    lookup::Dict{Int, Int},
+)
     static_injection_data = get_injection_without_dynamics(sys)
     container = Vector{StaticWrapper}(undef, length(static_injection_data))
     for (ix, ld) in enumerate(static_injection_data)
@@ -256,13 +331,12 @@ function _wrap_static_injectors(sys::PSY.System, lookup::Dict{Int, Int})
         end
         bus_n = PSY.get_number(PSY.get_bus(ld))
         bus_ix = lookup[bus_n]
-        container[ix] = StaticWrapper(ld, bus_ix)
+        container[ix] = StaticWrapper(ld, op, bus_ix, PSY.get_base_power(sys))
     end
     return container
 end
 
-function _wrap_loads(sys::PSY.System, lookup::Dict{Int, Int})
-    sys_base_power = PSY.get_base_power(sys)
+function _wrap_loads(sys::PSY.System, op::OperatingPoint, lookup::Dict{Int, Int})
     # This needs to change if we implement dynamic load models
     static_loads =
         PSY.get_components(x -> !isa(x, PSY.FixedAdmittance), PSY.ElectricLoad, sys)
@@ -275,42 +349,40 @@ function _wrap_loads(sys::PSY.System, lookup::Dict{Int, Int})
         # Optimize this dictionary push
         push!(get!(map_bus_load, bus, PSY.ElectricLoad[]), ld)
     end
-    return _construct_load_wrapper(lookup, map_bus_load, sys_base_power, sys)
+    return _construct_load_wrapper(op, lookup, map_bus_load)
 end
 
 function _construct_load_wrapper(
+    op::OperatingPoint,
     lookup::Dict{Int, Int},
     map_bus_load::Dict{PSY.Bus, Vector{PSY.ElectricLoad}},
-    sys_base_power,
-    sys::PSY.System,
 )
     container = Vector{StaticLoadWrapper}(undef, length(map_bus_load))
     for (ix, (bus, loads)) in enumerate(map_bus_load)
         bus_n = PSY.get_number(bus)
         bus_ix = lookup[bus_n]
-        container[ix] = StaticLoadWrapper(bus, loads, bus_ix, sys_base_power, sys)
+        container[ix] = StaticLoadWrapper(bus, loads, op, bus_ix)
     end
     return container
 end
 
-function _get_ybus(sys::PSY.System)
+function _get_ybus(sys::PSY.System, dynamic_branches::Vector{PSY.Line})
     n_buses = length(PSY.get_components(PSY.Bus, sys))
-    dyn_lines = PSY.get_components(x -> PSY.get_available(x), PSY.DynamicBranch, sys)
+    Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
+    lookup = Ybus_.lookup[1]
+    network_reduction_data = PNM.get_network_reduction_data(Ybus_)
     if !isempty(PSY.get_components(PSY.ACBranch, sys))
-        Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
         ybus = Ybus_[:, :]
-        lookup = Ybus_.lookup[1]
         ybus_rectangular = transform_ybus_to_rectangular(ybus)
-        for br in dyn_lines
-            ybus_update!(ybus_rectangular, br.branch, lookup, -1.0)
+        for br in dynamic_branches
+            entries = _branch_entries(br, network_reduction_data)
+            ybus_update!(ybus_rectangular, br, lookup, .-entries)
         end
     else
         ybus_rectangular =
             SparseArrays.SparseMatrixCSC{Float32, Int}(zeros(2 * n_buses, 2 * n_buses))
-        Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
-        lookup = Ybus_.lookup[1]
     end
-    return ybus_rectangular, lookup
+    return ybus_rectangular, lookup, network_reduction_data
 end
 
 function _static_injection_inputs!(inputs::SimulationInputs, ::Vector{Int}, sys::PSY.System)
@@ -354,26 +426,38 @@ function _make_DAE_vector(mass_matrix::AbstractArray, var_count::Int, n_buses::I
     return DAE_vector
 end
 
-function _get_shunt_values(br::PSY.Line)
-    return PSY.get_b(br).from, PSY.get_b(br).to
-end
-
-function _get_shunt_values(::Union{PSY.TapTransformer, PSY.Transformer2W})
-    return 0.0, 0.0
-end
-
 function _make_total_shunts(wrapped_branches, n_buses::Int)
     shunts = SparseArrays.SparseMatrixCSC{Float32, Int}(zeros(2 * n_buses, 2 * n_buses))
     for br in wrapped_branches
         bus_ix_from = get_bus_ix_from(br)
         bus_ix_to = get_bus_ix_to(br)
-        b_from, b_to = _get_shunt_values(br.branch.branch)
-        shunts[bus_ix_from, bus_ix_from + n_buses] += b_from
-        shunts[bus_ix_to, bus_ix_to + n_buses] += b_to
-        shunts[bus_ix_from + n_buses, bus_ix_from] -= b_from
-        shunts[bus_ix_to + n_buses, bus_ix_to] -= b_to
+        for (ix, g, b) in zip((bus_ix_from, bus_ix_to), PSY.get_g(br), PSY.get_b(br))
+            shunts[ix, ix] += g
+            shunts[ix, ix + n_buses] += b
+            shunts[ix + n_buses, ix] -= b
+            shunts[ix + n_buses, ix + n_buses] += g
+        end
     end
     return shunts
+end
+
+# `PNM.Ybus` leaves out the switched shunts. Added after `_adjust_states!`, they give the bus no
+# differential states, as the fixed shunts.
+function _add_switched_admittances!(
+    total_shunts::SparseArrays.SparseMatrixCSC{Float32, Int},
+    sys::PSY.System,
+    lookup::Dict{Int, Int},
+)
+    n_buses = get_n_buses(sys)
+    for shunt in PSY.get_available_components(PSY.SwitchedAdmittance, sys)
+        ix = lookup[PSY.get_number(PSY.get_bus(shunt))]
+        Y = _get_total_admittance(shunt)
+        total_shunts[ix, ix] += real(Y)
+        total_shunts[ix, ix + n_buses] += imag(Y)
+        total_shunts[ix + n_buses, ix] -= imag(Y)
+        total_shunts[ix + n_buses, ix + n_buses] += real(Y)
+    end
+    return
 end
 
 function _adjust_states!(

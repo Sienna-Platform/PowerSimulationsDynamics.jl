@@ -1,40 +1,44 @@
 function initialize_converter!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{PSY.AverageConverter, O, IC, DC, P, F, L},
+        PSY.DynamicInverter{PSY.AverageConverter, AP, RP, IC, DC, P, F, L},
     },
     inner_vars::AbstractVector,
 ) where {
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 } end
 
 function initialize_converter!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{PSY.RenewableEnergyConverterTypeA, O, IC, DC, P, F, L},
+        PSY.DynamicInverter{PSY.RenewableEnergyConverterTypeA, AP, RP, IC, DC, P, F, L},
     },
     inner_vars::AbstractVector,
 ) where {
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Get inner vars
     V_R = inner_vars[Vr_cnv_var]
     V_I = inner_vars[Vi_cnv_var]
     θ = atan(V_I, V_R)
     bus = PSY.get_bus(static)
-    bus_angle = PSY.get_angle(bus)
+    _, bus_angle = get_voltage(op, bus)
     @assert isapprox(θ, bus_angle)
     V_t = sqrt(V_R^2 + V_I^2)
     Iq_external = inner_vars[Ii_cnv_var]
@@ -72,17 +76,28 @@ end
 function initialize_converter!(
     device_states,
     static::PSY.StaticInjection,
+    op::OperatingPoint,
     dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{PSY.RenewableEnergyVoltageConverterTypeA, O, IC, DC, P, F, L},
+        PSY.DynamicInverter{
+            PSY.RenewableEnergyVoltageConverterTypeA,
+            AP,
+            RP,
+            IC,
+            DC,
+            P,
+            F,
+            L,
+        },
     },
     inner_vars::AbstractVector,
 ) where {
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
+    P <: PSY.ReferenceFrameRotation,
     F <: PSY.Filter,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #Get inner vars
     Vr_filter = inner_vars[Vr_filter_var]

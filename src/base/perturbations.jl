@@ -7,8 +7,8 @@ abstract type Perturbation end
         branch_name::String
     end
 
-A BranchTrip completely disconnects a branch from the system. Currently there is only support for static branches disconnection, [`PowerSystems.Line`](@extref) and [`PowerSystems.Transformer2W`](@extref).
-Future releases will provide support for a Dynamic Line disconnection.
+A BranchTrip completely disconnects a static branch from the system: a line, a transformer with two windings, a series compensator or a closed breaker. A branch in `dynamic_branches` or a `PowerSystems.ThreeWindingTransformer` gives an error.
+A second trip of the same branch changes nothing, and a [`BranchImpedanceChange`](@ref) with multiplier 1.0 connects a line again.
 **Note:** Islanding is currently not supported in `PowerSimulationsDynamics.jl`. If a [`BranchTrip`](@ref) isolates a generation unit, the system may diverge due to the isolated generator.
 
 # Arguments:
@@ -31,15 +31,16 @@ end
         multiplier::Float64
     end
 
-A BranchImpedanceChange change the impedance of a branch by a user defined multiplier. Currently there is only support for static branches disconnection, [`PowerSystems.Line`](@extref) and [`PowerSystems.Transformer2W`](@extref).
-Future releases will provide support for a Dynamic Line disconnection.
+A BranchImpedanceChange multiplies the series impedance of a line, `r` and `x`, by a user defined multiplier. The shunts of the line, such as line charging, do not change. Currently there is only support for static lines, [`PowerSystems.Line`](@extref).
+Future releases will provide support for a Dynamic Line.
+The multiplier always refers to the impedance in the `System`, also after other changes of the same line. After a [`BranchTrip`](@ref), the change connects the line again with the new impedance and its shunts.
 
 # Arguments:
 
 - `time::Float64` : Defines when the Branch Impedance Change will happen. This time should be inside the time span considered in the Simulation
 - `branch_tipe::Type{<:PowerSystems.ACBranch}` : Branch type (subtype of [`PowerSystems.ACBranch`](@extref))
 - `branch_name::String` : User defined name for identifying the branch
-- `multiplier::Float64` : User defined value for impedance multiplier.
+- `multiplier::Float64` : Factor on the series impedance of the line. It must be larger than zero. For example, 2.0 doubles the impedance, and 0.5 represents two equal circuits in parallel.
 """
 mutable struct BranchImpedanceChange <: Perturbation
     time::Float64
@@ -49,270 +50,94 @@ mutable struct BranchImpedanceChange <: Perturbation
 end
 
 function _get_branch_for_perturbation(
+    inputs::SimulationInputs,
     sys::PSY.System,
     perturbation::T,
 ) where {T <: Perturbation}
-    if perturbation.branch_type == PSY.DynamicBranch
-        error("DynamicBranch is not supported currently with perturbation $T")
-    end
-
-    if length(PSY.get_components(perturbation.branch_type, sys)) < 1
-        error(
-            "The system does not contain branches type $(perturbation.branch_type). \\
-      If used all_branches_dynamic or all_lines_dynamic make sure the branch $(perturbation.branch_name) was not converted",
-        )
-    end
-
     branch = PSY.get_component(perturbation.branch_type, sys, perturbation.branch_name)
-    if branch === nothing || !PSY.get_available(branch)
+    if isnothing(branch) || !_is_connected(branch)
         throw(
             IS.ConflictingInputsError(
                 "Branch $(perturbation.branch_type) $(perturbation.branch_name) not existent or unavailable in the system. Use PSY.show_components(system, $(perturbation.branch_type)) to check valid component names",
             ),
         )
     end
+    if any(wrapper -> get_branch(wrapper) === branch, get_dynamic_branches(inputs))
+        throw(
+            IS.ConflictingInputsError(
+                "$T supports only static branches, and $(perturbation.branch_name) is a dynamic branch. Take it out of `dynamic_branches`.",
+            ),
+        )
+    end
     return branch
 end
 
-function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchImpedanceChange)
-    branch = _get_branch_for_perturbation(sys, pert)
-    mult = 0.0
-    if pert.multiplier < 0.0
+function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::BranchImpedanceChange)
+    if !(pert.multiplier > 0.0)
         throw(
             IS.ConflictingInputsError(
-                "Negative multipliers are not allowed for BranchImpedanceChange perturbations",
+                "The multiplier of a BranchImpedanceChange must be larger than zero, and it is $(pert.multiplier). Use a BranchTrip to disconnect the branch.",
             ),
         )
-    elseif pert.multiplier < 1.0
-        mult = 1.0 - pert.multiplier
-    elseif pert.multiplier > 1.0
-        mult = pert.multiplier - 1.0
-    else
-        @assert pert.multiplier == 1.0
     end
+    branch = _get_branch_for_perturbation(inputs, sys, pert)
+    if !isa(branch, PSY.Line)
+        throw(
+            IS.ConflictingInputsError(
+                "BranchImpedanceChange supports only static lines, and $(PSY.get_name(branch)) is a $(typeof(branch)).",
+            ),
+        )
+    end
+    # The series admittance goes from y to y / multiplier.
+    z = complex(PSY.get_r(branch, u"SU"), PSY.get_x(branch, u"SU"))
+    Δy = (1.0 / pert.multiplier - 1.0) / z
+    entries =
+        _branch_entries(branch, get_network_reduction_data(inputs)) .+ (Δy, -Δy, -Δy, Δy)
+    return _branch_affect(branch, entries)
+end
 
+function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::BranchTrip)
+    branch = _get_branch_for_perturbation(inputs, sys, pert)
+    return _branch_affect(branch, ntuple(_ -> zero(ComplexF64), 4))
+end
+
+function _branch_affect(branch::PSY.ACBranch, entries::NTuple{4, ComplexF64})
     return (integrator) -> begin
-        @debug "Changing impedance line $(PSY.get_name(branch)) by a factor of $(pert.multiplier)"
-        ybus_update!(integrator.p, branch, mult)
+        @debug "Changing the entries of branch $(PSY.get_name(branch)) in the Ybus" entries
+        ybus_update!(integrator.p, branch, entries)
     end
-
-    return
 end
 
-function get_affect(::SimulationInputs, sys::PSY.System, pert::BranchTrip)
-    branch = _get_branch_for_perturbation(sys, pert)
-    return (integrator) -> begin
-        @debug "Tripping line $(PSY.get_name(branch))"
-        ybus_update!(integrator.p, branch, -1.0)
+_branch_affect(branch::PSY.ThreeWindingTransformer, ::NTuple{4, ComplexF64}) = throw(
+    IS.ConflictingInputsError(
+        "BranchTrip does not support a ThreeWindingTransformer, and $(PSY.get_name(branch)) is one.",
+    ),
+)
+
+"""
+Entries `(Y11, Y12, Y21, Y22)` that `branch` adds to the Ybus.
+"""
+_branch_entries(branch::PSY.ACBranch, nr::PNM.NetworkReductionData) =
+    ComplexF64.(PNM.ybus_branch_entries(branch, nr))
+
+# `ybus` holds the transpose of the admittance matrix. See `transform_ybus_to_rectangular`.
+function ybus_update!(
+    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
+    branch::PSY.ACBranch,
+    lookup::Dict{Int, Int},
+    (Y11, Y12, Y21, Y22)::NTuple{4, ComplexF64},
+)
+    arc = PSY.get_arc(branch)
+    from = lookup[PSY.get_number(PSY.get_from(arc))]
+    to = lookup[PSY.get_number(PSY.get_to(arc))]
+    n = length(lookup)
+    for (row, col, Y) in
+        ((from, from, Y11), (to, from, Y12), (from, to, Y21), (to, to, Y22))
+        ybus[row, col] += real(Y)
+        ybus[row, col + n] += imag(Y)
+        ybus[row + n, col] -= imag(Y)
+        ybus[row + n, col + n] += real(Y)
     end
-    return
-end
-
-function _record_change!(
-    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    bus_from_no::Int,
-    bus_to_no::Int,
-    n_buses::Int,
-    Y11_real::Float64,
-    Y11_imag::Float64,
-    Y22_real::Float64,
-    Y22_imag::Float64,
-    Y12_real::Float64,
-    Y21_real::Float64,
-    Y12_imag::Float64,
-    Y21_imag::Float64,
-)
-
-    # First Quadrant Real Part Changes
-    ybus[bus_from_no, bus_from_no] += Y11_real
-    ybus[bus_from_no, bus_to_no] += Y12_real
-    ybus[bus_to_no, bus_from_no] += Y21_real
-    ybus[bus_to_no, bus_to_no] += Y22_real
-
-    # Second Quadrant Imag Part changes
-    ybus[bus_from_no, bus_from_no + n_buses] += Y11_imag
-    ybus[bus_from_no, bus_to_no + n_buses] += Y12_imag
-    ybus[bus_to_no, bus_from_no + n_buses] += Y21_imag
-    ybus[bus_to_no, bus_to_no + n_buses] += Y22_imag
-
-    # Third Quadrant -1*Imag Part changes
-    ybus[bus_from_no + n_buses, bus_from_no] -= Y11_imag
-    ybus[bus_from_no + n_buses, bus_to_no] -= Y12_imag
-    ybus[bus_to_no + n_buses, bus_from_no] -= Y21_imag
-    ybus[bus_to_no + n_buses, bus_to_no] -= Y22_imag
-
-    # Fourth Quadrant Real Part Changes
-    ybus[bus_from_no + n_buses, bus_from_no + n_buses] += Y11_real
-    ybus[bus_from_no + n_buses, bus_to_no + n_buses] += Y12_real
-    ybus[bus_to_no + n_buses, bus_from_no + n_buses] += Y21_real
-    ybus[bus_to_no + n_buses, bus_to_no + n_buses] += Y22_real
-    return
-end
-
-function ybus_update!(
-    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    b::PSY.Line,
-    num_bus::Dict{Int, Int},
-    mult::Float64,
-)
-    arc = PSY.get_arc(b)
-    bus_from_no = num_bus[PSY.get_number(arc.from)]
-    bus_to_no = num_bus[arc.to.number]
-    n_buses = length(num_bus)
-
-    Y_l = (1 / (PSY.get_r(b) + PSY.get_x(b) * 1im))
-
-    Y11_real = mult * real(Y_l)
-    Y11_imag = mult * (imag(Y_l) + PSY.get_b(b).from)
-    Y22_real = mult * real(Y_l)
-    Y22_imag = mult * (imag(Y_l) + PSY.get_b(b).to)
-    Y12_real = Y21_real = -mult * real(Y_l)
-    Y12_imag = Y21_imag = -mult * imag(Y_l)
-
-    _record_change!(
-        ybus,
-        bus_from_no,
-        bus_to_no,
-        n_buses,
-        Y11_real,
-        Y11_imag,
-        Y22_real,
-        Y22_imag,
-        Y12_real,
-        Y21_real,
-        Y12_imag,
-        Y21_imag,
-    )
-    return
-end
-
-function ybus_update!(
-    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    b::PSY.Transformer2W,
-    num_bus::Dict{Int, Int},
-    mult::Float64,
-)
-    arc = PSY.get_arc(b)
-    bus_from_no = num_bus[PSY.get_number(arc.from)]
-    bus_to_no = num_bus[arc.to.number]
-    n_buses = length(num_bus)
-
-    Y_l = (1 / (PSY.get_r(b) + PSY.get_x(b) * 1im))
-
-    Y11_real = mult * real(Y_l)
-    Y11_imag = mult * imag(Y_l) - PSY.get_primary_shunt(b)
-    Y22_real = mult * real(Y_l)
-    Y22_imag = mult * imag(Y_l)
-    Y12_real = Y21_real = -mult * real(Y_l)
-    Y12_imag = Y21_imag = -mult * imag(Y_l)
-
-    _record_change!(
-        ybus,
-        bus_from_no,
-        bus_to_no,
-        n_buses,
-        Y11_real,
-        Y11_imag,
-        Y22_real,
-        Y22_imag,
-        Y12_real,
-        Y21_real,
-        Y12_imag,
-        Y21_imag,
-    )
-    return
-end
-
-function ybus_update!(
-    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    b::PSY.TapTransformer,
-    num_bus::Dict{Int, Int},
-    mult::Float64,
-)
-    arc = PSY.get_arc(b)
-    bus_from_no = num_bus[PSY.get_number(arc.from)]
-    bus_to_no = num_bus[arc.to.number]
-    n_buses = length(num_bus)
-
-    Y_t = 1 / (PSY.get_r(b) + PSY.get_x(b) * 1im)
-    c = 1 / PSY.get_tap(b)
-    b = PSY.get_primary_shunt(b)
-
-    Y11 = (Y_t * c^2)
-    Y21 = Y12 = (-Y_t * c)
-    Y22 = Y_t
-
-    Y11_real = mult * real(Y11)
-    Y11_imag = mult * imag(Y12) - b
-    Y22_real = mult * real(Y22)
-    Y22_imag = mult * imag(Y22)
-    Y12_real = -mult * real(Y12)
-    Y21_real = -mult * real(Y21)
-    Y12_imag = -mult * imag(Y12)
-    Y21_imag = -mult * imag(Y21)
-
-    _record_change!(
-        ybus,
-        bus_from_no,
-        bus_to_no,
-        n_buses,
-        Y11_real,
-        Y11_imag,
-        Y22_real,
-        Y22_imag,
-        Y12_real,
-        Y21_real,
-        Y12_imag,
-        Y21_imag,
-    )
-    return
-end
-
-function ybus_update!(
-    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    b::PSY.PhaseShiftingTransformer,
-    num_bus::Dict{Int, Int},
-    mult::Float64,
-)
-    arc = PSY.get_arc(b)
-    bus_from_no = num_bus[PSY.get_number(arc.from)]
-    bus_to_no = num_bus[arc.to.number]
-    n_buses = length(num_bus)
-
-    Y_t = 1 / (PSY.get_r(b) + PSY.get_x(b) * 1im)
-    tap = (PSY.get_tap(b) * exp(PSY.get_α(b) * 1im))
-    c_tap = (PSY.get_tap(b) * exp(-1 * PSY.get_α(b) * 1im))
-    b = PSY.get_primary_shunt(b)
-
-    Y11 = (Y_t / abs(tap)^2)
-    Y12 = (-Y_t / c_tap)
-    Y21 = (-Y_t / tap)
-    Y22 = Y_t
-
-    Y11_real = mult * real(Y11)
-    Y11_imag = mult * imag(Y12) - b
-    Y22_real = mult * real(Y22)
-    Y22_imag = mult * imag(Y22)
-    Y12_real = -mult * real(Y12)
-    Y21_real = -mult * real(Y21)
-    Y12_imag = -mult * imag(Y12)
-    Y21_imag = -mult * imag(Y21)
-
-    _record_change!(
-        ybus,
-        bus_from_no,
-        bus_to_no,
-        n_buses,
-        Y11_real,
-        Y11_imag,
-        Y22_real,
-        Y22_imag,
-        Y12_real,
-        Y21_real,
-        Y12_imag,
-        Y21_imag,
-    )
-
     return
 end
 
@@ -323,8 +148,18 @@ end
 # future, the new ybus_update! method must mirror the rectangular four-entry
 # pattern used for ACBranch above, since ybus_rectangular is real-valued Float32.
 
-function ybus_update!(integrator_params, branch::PSY.ACBranch, mult::Float64)
-    ybus_update!(integrator_params.ybus_rectangular, branch, integrator_params.lookup, mult)
+# Set the entries of `branch` in the Ybus, whatever earlier perturbations did to it.
+function ybus_update!(
+    inputs::SimulationInputs,
+    branch::PSY.ACBranch,
+    entries::NTuple{4, ComplexF64},
+)
+    key = (typeof(branch), PSY.get_name(branch))
+    current = get(inputs.changed_branches, key) do
+        return _branch_entries(branch, get_network_reduction_data(inputs))
+    end
+    ybus_update!(get_ybus(inputs), branch, get_lookup(inputs), entries .- current)
+    inputs.changed_branches[key] = entries
     return
 end
 
@@ -336,11 +171,12 @@ end
 
 Allows to modify directly the admittance matrix, Ybus, used in the Simulation.
 This allows the user to perform branch modifications, three phase faults (with impedance larger than zero) or branch trips, as long as the new Ybus provided captures that perturbation.
+The new Ybus replaces all earlier changes. A later [`BranchTrip`](@ref) or [`BranchImpedanceChange`](@ref) takes the line as it is in the `System`, so the new Ybus must contain that line without changes.
 
 # Arguments:
 
 - `time::Float64` : Defines when the Network Switch will happen. This time should be inside the time span considered in the Simulation
-- `ybus::SparseArrays.SparseMatrixCSC{Complex, Int}` : Complex admittance matrix
+- `ybus` : Complex admittance matrix, as a `PowerNetworkMatrices.Ybus` or a `SparseMatrixCSC{Complex{Float32}, Int}`. It must not have the dynamic branches and the constant impedance loads (`include_constant_impedance_loads = false`), because the simulation has its own model of them. A warning tells if it has them, but not for a branch if the switch also changes a static branch between the same buses, and not for a load if the switch also adds a shunt, such as a fault, at its bus
 """
 mutable struct NetworkSwitch <: Perturbation
     time::Float64
@@ -362,13 +198,67 @@ function NetworkSwitch(time::Float64, ybus::PNM.Ybus)
     return NetworkSwitch(time, ybus.data)
 end
 
-function get_affect(::SimulationInputs, ::PSY.System, pert::NetworkSwitch)
+# The simulation has its own model of the dynamic branches. If the new Ybus has them too, its change
+# between their buses is their admittance.
+function _warn_double_branches(change, inputs::SimulationInputs)
+    n_buses = get_bus_count(inputs)
+    branches = get_dynamic_branches(inputs)
+    ybus = zero(change)
+    for wrapper in branches
+        branch = get_branch(wrapper)
+        entries = _branch_entries(branch, get_network_reduction_data(inputs))
+        ybus_update!(ybus, branch, get_lookup(inputs), entries)
+    end
+    names = String[]
+    for wrapper in branches
+        from, to = get_bus_ix_from(wrapper), get_bus_ix_to(wrapper)
+        entries = [to, to + n_buses]
+        if isapprox(change[from, entries], ybus[from, entries]; rtol = 1e-3)
+            push!(names, PSY.get_name(wrapper))
+        end
+    end
+    isempty(names) && return
+    @warn "The Ybus of a NetworkSwitch has the dynamic branches $(join(names, ", ")), so they act twice after the switch. Build the Ybus from a System without them."
+    return
+end
+
+# The simulation has its own model of the loads. A line without a tap changes the sum of a row of
+# the Ybus only by its shunts, so the sum tells if the new Ybus has the loads of the bus too.
+function _warn_double_loads(change, inputs::SimulationInputs, sys::PSY.System)
+    n_buses = get_bus_count(inputs)
+    loads = zeros(ComplexF64, n_buses)
+    names = fill("", n_buses)
+    for load in PSY.get_available_components(PSY.StandardLoad, sys)
+        P = PSY.get_impedance_active_power(load, u"SU")
+        Q = PSY.get_impedance_reactive_power(load, u"SU")
+        ix = get_lookup(inputs)[PSY.get_number(PSY.get_bus(load))]
+        loads[ix] += complex(P, -Q)
+        names[ix] = PSY.get_name(PSY.get_bus(load))
+    end
+    # The matrix is transposed: the columns of a bus are the real and the imaginary part of its row
+    sums = vec(sum(change[1:n_buses, :]; dims = 1))
+    is_double = map(enumerate(loads)) do (ix, load)
+        G, B = sums[ix], sums[ix + n_buses]
+        iszero(real(load)) &&
+            return !iszero(load) && isapprox(B, imag(load); rtol = 1e-3)
+        return isapprox(G, real(load); rtol = 1e-3)
+    end
+    any(is_double) || return
+    @warn "The Ybus of a NetworkSwitch has the constant impedance loads of $(join(names[is_double], ", ")), so they act twice after the switch. Build the PowerNetworkMatrices.Ybus with include_constant_impedance_loads = false."
+    return
+end
+
+function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::NetworkSwitch)
+    change = pert.ybus_rectangular - get_ybus(inputs)
+    _warn_double_branches(change, inputs)
+    _warn_double_loads(change, inputs, sys)
     return (integrator) -> begin
         # TODO: This code can be more performant using SparseMatrix methods
         for (i, v) in enumerate(pert.ybus_rectangular)
             @debug "Changing Ybus network"
             integrator.p.ybus_rectangular[i] = v
         end
+        empty!(integrator.p.changed_branches)
         return
     end
 end
@@ -566,7 +456,7 @@ A LoadChange allows to change the active or reactive power setpoint from a load.
 - `signal::Symbol` : determines which reference setpoint will be modified. The accepted signals are:
     - `:P_ref`: Modifies the active power reference setpoint.
     - `:Q_ref`: Modifies the reactive power reference setpoint.
-- `ref_value::Float64` : User defined value for setpoint reference.
+- `ref_value::Float64` : User defined value for setpoint reference. It is in per unit of the base power of the load.
 """
 mutable struct LoadChange <: Perturbation
     time::Float64
@@ -604,112 +494,102 @@ function _find_device_index(inputs::SimulationInputs, device::PSY.ElectricLoad)
     return wrapped_device_ixs[1]
 end
 
+# Term of the load model that each signal of a LoadChange sets
+_load_signals(::Union{PSY.PowerLoad, PSY.ExponentialLoad}) =
+    (P_ref = :P_power, P_ref_power = :P_power, Q_ref = :Q_power, Q_ref_power = :Q_power)
+_load_signals(::PSY.StandardLoad) = (
+    P_ref = :P_impedance,
+    P_ref_impedance = :P_impedance,
+    P_ref_power = :P_power,
+    P_ref_current = :P_current,
+    Q_ref = :Q_impedance,
+    Q_ref_impedance = :Q_impedance,
+    Q_ref_power = :Q_power,
+    Q_ref_current = :Q_current,
+)
+_load_signals(ld::PSY.ElectricLoad) = error(
+    "The load type of load $(PSY.get_name(ld)) is not supported for a LoadChange perturbation",
+)
+
+# Terms of a load in the data of the System, on the base of the load
+_load_terms(ld::Union{PSY.PowerLoad, PSY.ExponentialLoad}) =
+    Dict(
+        :P_power => PSY.get_active_power(ld, u"CU"),
+        :Q_power => PSY.get_reactive_power(ld, u"CU"),
+    )
+_load_terms(ld::PSY.StandardLoad) = Dict(
+    :P_power => PSY.get_constant_active_power(ld, u"CU"),
+    :P_current => PSY.get_current_active_power(ld, u"CU"),
+    :P_impedance => PSY.get_impedance_active_power(ld, u"CU"),
+    :Q_power => PSY.get_constant_reactive_power(ld, u"CU"),
+    :Q_current => PSY.get_current_reactive_power(ld, u"CU"),
+    :Q_impedance => PSY.get_impedance_reactive_power(ld, u"CU"),
+)
+
+_load_key(ld::PSY.ElectricLoad) = (typeof(ld), PSY.get_name(ld))
+
+# The load of the perturbation can be in the System of the user, and the simulation has a copy.
+_get_simulation_load(sys::PSY.System, ld::PSY.ElectricLoad) =
+    PSY.get_component(typeof(ld), sys, PSY.get_name(ld))
+
+# Set a term of a load, on the base of the load. The wrapper has the sum of the loads at the bus,
+# and `changed_loads` the present terms of each load that a perturbation changed.
+function _set_load_term!(
+    inputs::SimulationInputs,
+    wrapper::StaticLoadWrapper,
+    ld::PSY.ElectricLoad,
+    term::Symbol,
+    value::Float64,
+    base_power_conversion::Float64,
+)
+    terms = get!(() -> _load_terms(ld), inputs.changed_loads, _load_key(ld))
+    change = (value - terms[term]) * base_power_conversion
+    setproperty!(wrapper, term, getproperty(wrapper, term) + change)
+    terms[term] = value
+    return
+end
+
+function _set_load_term!(
+    ::SimulationInputs,
+    wrapper::StaticLoadWrapper,
+    ld::PSY.ExponentialLoad,
+    term::Symbol,
+    value::Float64,
+    base_power_conversion::Float64,
+)
+    params = get_exp_params(wrapper)[get_exp_names(wrapper)[PSY.get_name(ld)]]
+    field = term == :P_power ? :P_exp : :Q_exp
+    setproperty!(params, field, value * base_power_conversion)
+    return
+end
+
 function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadChange)
-    sys_base_power = PSY.get_base_power(sys)
     wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
-    ld = pert.device
+    ld = _get_simulation_load(sys, pert.device)
     if !PSY.get_available(ld)
         @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
-        return
+        return Returns(nothing)
     end
-    ref_value = pert.ref_value
-    signal = pert.signal
-    if isa(ld, PSY.PowerLoad)
-        return (integrator) -> begin
-            base_power_conversion = PSY.get_base_power(ld) / sys_base_power
-            P_old = PSY.get_active_power(ld)
-            Q_old = PSY.get_reactive_power(ld)
-            P_change = 0.0
-            Q_change = 0.0
-            if signal ∈ [:P_ref, :P_ref_power]
-                P_change = (ref_value - P_old) * base_power_conversion
-            elseif signal ∈ [:Q_ref, :Q_ref_power]
-                Q_change = ref_value - Q_old * base_power_conversion
-            else
-                error(
-                    "Signal is not accepted for Constant PowerLoad. Please specify the correct signal type.",
-                )
-            end
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            P_power = get_P_power(wrapped_zip)
-            Q_power = get_Q_power(wrapped_zip)
-            set_P_power!(wrapped_zip, P_power + P_change)
-            set_Q_power!(wrapped_zip, Q_power + Q_change)
-            @debug "Changing load at bus $(PSY.get_name(wrapped_zip)) $(pert.signal) to $(pert.ref_value)"
-            return
-        end
-    elseif isa(ld, PSY.StandardLoad)
-        return (integrator) -> begin
-            base_power_conversion = PSY.get_base_power(ld) / sys_base_power
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            # List all cases for StandardLoad changes
-            if signal ∈ [:P_ref, :P_ref_impedance]
-                P_old = PSY.get_impedance_active_power(ld)
-                P_change = (ref_value - P_old) * base_power_conversion
-                P_impedance = get_P_impedance(wrapped_zip)
-                set_P_impedance!(wrapped_zip, P_impedance + P_change)
-            elseif signal ∈ [:Q_ref, :Q_ref_impedance]
-                Q_old = PSY.get_impedance_reactive_power(ld)
-                Q_change = (ref_value - Q_old) * base_power_conversion
-                Q_impedance = get_Q_impedance(wrapped_zip)
-                set_Q_impedance!(wrapped_zip, Q_impedance + Q_change)
-            elseif signal == :P_ref_power
-                P_old = PSY.get_constant_active_power(ld)
-                P_change = (ref_value - P_old) * base_power_conversion
-                P_power = get_P_power(wrapped_zip)
-                set_P_power!(wrapped_zip, P_power + P_change)
-            elseif signal == :Q_ref_power
-                Q_old = PSY.get_constant_reactive_power(ld)
-                Q_change = (ref_value - Q_old) * base_power_conversion
-                Q_power = get_Q_power(wrapped_zip)
-                set_Q_power!(wrapped_zip, Q_power + Q_change)
-            elseif signal == :P_ref_current
-                P_old = PSY.get_current_active_power(ld)
-                P_change = (ref_value - P_old) * base_power_conversion
-                P_current = get_P_current(wrapped_zip)
-                set_P_current!(wrapped_zip, P_current + P_change)
-            elseif signal == :Q_ref_current
-                Q_old = PSY.get_current_reactive_power(ld)
-                Q_change = (ref_value - Q_old) * base_power_conversion
-                Q_current = get_Q_current(wrapped_zip)
-                set_Q_current!(wrapped_zip, Q_current + Q_change)
-            else
-                error("It should never be here. Should have failed in the constructor.")
-            end
-        end
-    elseif isa(ld, PSY.ExponentialLoad)
-        return (integrator) -> begin
-            base_power_conversion = PSY.get_base_power(ld) / sys_base_power
-            P_old = PSY.get_active_power(ld)
-            Q_old = PSY.get_reactive_power(ld)
-            P_change = 0.0
-            Q_change = 0.0
-            if signal ∈ [:P_ref, :P_ref_power]
-                P_change = (ref_value - P_old) * base_power_conversion
-            elseif signal ∈ [:Q_ref, :Q_ref_power]
-                Q_change = (ref_value - Q_old) * base_power_conversion
-            else
-                error(
-                    "Signal $(signal) is not accepted for ExponentialLoad. Use :P_ref/:P_ref_power or :Q_ref/:Q_ref_power.",
-                )
-            end
-            ld_name = PSY.get_name(ld)
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            exp_names = get_exp_names(wrapped_zip)
-            exp_vects = get_exp_params(wrapped_zip)
-            tuple_ix = exp_names[ld_name]
-            exp_params = exp_vects[tuple_ix]
-            exp_params.P_exp += P_change
-            exp_params.Q_exp += Q_change
-            @debug "Changing exponential load $(ld_name) at wrapper $(PSY.get_name(wrapped_zip)) $(signal) to $(ref_value)"
-            return
-        end
-    else
+    term = get(_load_signals(ld), pert.signal, nothing)
+    if isnothing(term)
         error(
-            "The load type of load $(PSY.get_name(ld)) is not supported for a LoadChange perturbation",
+            "Signal $(pert.signal) is not accepted for $(typeof(ld)) $(PSY.get_name(ld)). Use one of $(keys(_load_signals(ld))).",
         )
     end
-    return
+    base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(sys)
+    return (integrator) -> begin
+        wrapper = get_static_loads(integrator.p)[wrapped_device_ix]
+        @debug "Changing load $(PSY.get_name(ld)) $(pert.signal) to $(pert.ref_value)"
+        _set_load_term!(
+            integrator.p,
+            wrapper,
+            ld,
+            term,
+            pert.ref_value,
+            base_power_conversion,
+        )
+        return
+    end
 end
 
 """
@@ -730,78 +610,58 @@ mutable struct LoadTrip <: Perturbation
     device::PSY.ElectricLoad
 end
 
-function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadTrip)
-    sys_base_power = PSY.get_base_power(sys)
-    wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
-    ld = pert.device
-    if !PSY.get_available(ld)
-        @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
-        return
-    end
-    if isa(ld, PSY.PowerLoad)
-        base_power_conversion = PSY.get_base_power(ld) / sys_base_power
-        P_trip = PSY.get_active_power(ld) * base_power_conversion
-        Q_trip = PSY.get_reactive_power(ld) * base_power_conversion
-        return (integrator) -> begin
-            PSY.set_available!(ld, false)
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            P_power = get_P_power(wrapped_zip)
-            Q_power = get_Q_power(wrapped_zip)
-            set_P_power!(wrapped_zip, P_power - P_trip)
-            set_Q_power!(wrapped_zip, Q_power - Q_trip)
-            @debug "Removing load power values from ZIP load at $(PSY.get_name(wrapped_zip))"
-            return
-        end
-    elseif isa(ld, PSY.StandardLoad)
-        base_power_conversion = PSY.get_base_power(ld) / sys_base_power
-        P_power_trip = PSY.get_constant_active_power(ld) * base_power_conversion
-        Q_power_trip = PSY.get_constant_reactive_power(ld) * base_power_conversion
-        P_current_trip = PSY.get_current_active_power(ld) * base_power_conversion
-        Q_current_trip = PSY.get_current_reactive_power(ld) * base_power_conversion
-        P_impedance_trip = PSY.get_impedance_active_power(ld) * base_power_conversion
-        Q_impedance_trip = PSY.get_impedance_reactive_power(ld) * base_power_conversion
-        return (integrator) -> begin
-            PSY.set_available!(ld, false)
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            # Update Constant Power
-            P_power = get_P_power(wrapped_zip)
-            Q_power = get_Q_power(wrapped_zip)
-            set_P_power!(wrapped_zip, P_power - P_power_trip)
-            set_Q_power!(wrapped_zip, Q_power - Q_power_trip)
-            # Update Constant Current
-            P_current = get_P_current(wrapped_zip)
-            Q_current = get_Q_current(wrapped_zip)
-            set_P_current!(wrapped_zip, P_current - P_current_trip)
-            set_Q_current!(wrapped_zip, Q_current - Q_current_trip)
-            # Update Constant Impedance
-            P_impedance = get_P_impedance(wrapped_zip)
-            Q_impedance = get_Q_impedance(wrapped_zip)
-            set_P_impedance!(wrapped_zip, P_impedance - P_impedance_trip)
-            set_Q_impedance!(wrapped_zip, Q_impedance - Q_impedance_trip)
-            @debug "Removing load power values from ZIP load at $(PSY.get_name(wrapped_zip))"
-            return
-        end
-    elseif isa(ld, PSY.ExponentialLoad)
-        return (integrator) -> begin
-            PSY.set_available!(ld, false)
-            ld_name = PSY.get_name(ld)
-            wrapped_zip = get_static_loads(integrator.p)[wrapped_device_ix]
-            exp_names = get_exp_names(wrapped_zip)
-            exp_params = get_exp_params(wrapped_zip)
-            tuple_ix = exp_names[ld_name]
-            deleteat!(exp_params, tuple_ix)
-            delete!(exp_names, ld_name)
-            @debug "Removing exponential load entry $(ld_name) at wrapper $(PSY.get_name(wrapped_zip))"
-            return
-        end
+function _trip_load!(
+    inputs::SimulationInputs,
+    wrapper::StaticLoadWrapper,
+    ld::PSY.ElectricLoad,
+    base_power_conversion::Float64,
+)
+    for term in keys(_load_terms(ld))
+        _set_load_term!(inputs, wrapper, ld, term, 0.0, base_power_conversion)
     end
     return
+end
+
+function _trip_load!(
+    ::SimulationInputs,
+    wrapper::StaticLoadWrapper,
+    ld::PSY.ExponentialLoad,
+    ::Float64,
+)
+    exp_names = get_exp_names(wrapper)
+    tripped_ix = pop!(exp_names, PSY.get_name(ld))
+    deleteat!(get_exp_params(wrapper), tripped_ix)
+    map!(ix -> ix > tripped_ix ? ix - 1 : ix, values(exp_names))
+    return
+end
+
+function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadTrip)
+    wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
+    ld = _get_simulation_load(sys, pert.device)
+    if !PSY.get_available(ld)
+        @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
+        return Returns(nothing)
+    end
+    base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(sys)
+    return (integrator) -> begin
+        wrapper = get_static_loads(integrator.p)[wrapped_device_ix]
+        @debug "Removing load $(PSY.get_name(ld))"
+        _trip_load!(integrator.p, wrapper, ld, base_power_conversion)
+        return
+    end
 end
 
 function _find_zip_load_ix(
     inputs::SimulationInputs,
     device::U,
 ) where {U <: Union{PSY.PowerLoad, PSY.StandardLoad, PSY.ExponentialLoad}}
+    if !isnothing(PSY.get_dynamic_injector(device))
+        throw(
+            IS.ConflictingInputsError(
+                "$(typeof(device)) $(PSY.get_name(device)) has a dynamic model, so a LoadChange or a LoadTrip cannot change it. Use a GeneratorTrip of its dynamic model to disconnect it.",
+            ),
+        )
+    end
     wrapped_devices = get_static_loads(inputs)
     bus_affected = PSY.get_bus(device)
     wrapped_device_ixs =

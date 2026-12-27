@@ -59,3 +59,14 @@ function get_csv_data(str::AbstractString)
     idx = unique(i -> M_[i, 1], 1:length(M_[:, 1]))
     return M_[idx, :]
 end
+
+# The power of a load at all the saved times, and at times that the user gives
+function test_load_series_times(results, name)
+    t, p = get_activepower_series(results, name; unique_timestamps = false)
+    @test !allunique(t)
+    @test t == results.solution.t
+    @test length(p) == length(t)
+    _, p_grid = get_activepower_series(results, name; dt = 0.5)
+    _, p_given = get_activepower_series(results, name; dt = [0.5, 1.5])
+    @test p_given ≈ p_grid[[2, 4]]
+end

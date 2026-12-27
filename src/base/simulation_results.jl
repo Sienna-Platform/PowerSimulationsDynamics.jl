@@ -13,11 +13,15 @@ struct SimulationResults
     solution::SciMLBase.AbstractODESolution
     setpoints::Dict{String, Dict{String, Float64}}
     global_vars_update_pointers::Dict{Int, Int}
+    network_reduction_data::PNM.NetworkReductionData
+    perturbations::Vector{<:Perturbation}
+    operating_point::OperatingPoint
     function SimulationResults(
         inputs::SimulationInputs,
         system::PSY.System,
         time_log,
         solution,
+        perturbations::Vector{<:Perturbation},
     )
         new(
             make_global_state_map(inputs),
@@ -27,6 +31,9 @@ struct SimulationResults
             solution,
             get_setpoints(inputs),
             get_global_vars_update_pointers(inputs),
+            get_network_reduction_data(inputs),
+            perturbations,
+            get_operating_point(inputs),
         )
     end
 end
@@ -38,6 +45,64 @@ get_system(res::SimulationResults) = res.system
 get_solution(res::SimulationResults) = res.solution
 get_setpoints(res::SimulationResults) = res.setpoints
 get_global_vars_update_pointers(res::SimulationResults) = res.global_vars_update_pointers
+
+# Perturbations that `is_event` selects, in the order of the run
+_get_events(is_event, res::SimulationResults) =
+    sort(filter(is_event, res.perturbations); by = pert -> pert.time)
+
+# First of the times `ts` with the values after an event at `time`. The solver can store the
+# values before and after it at the same time.
+function _first_index_after(ts, time::Float64)
+    ix = searchsortedfirst(ts, time)
+    return ix <= length(ts) && ts[ix] == time ? ix + 1 : ix
+end
+
+_is_reference_change(::Perturbation, ::String, ::Symbol) = false
+_is_reference_change(pert::ControlReferenceChange, name::String, signal::Symbol) =
+    PSY.get_name(pert.device) == name && pert.signal == signal
+
+# Reference `signal` of a unit at the times `ts`, with its ControlReferenceChange
+function _get_reference_series(
+    res::SimulationResults,
+    name::String,
+    signal::Symbol,
+    start_value::Float64,
+    ts,
+)
+    series = fill(start_value, length(ts))
+    for pert in _get_events(pert -> _is_reference_change(pert, name, signal), res)
+        series[_first_index_after(ts, pert.time):end] .= pert.ref_value
+    end
+    return series
+end
+
+function _get_speed_reference_series(res::SimulationResults, name::String, ts)
+    unit = PSY.get_component(PSY.DynamicInjection, get_system(res), name)
+    return _get_reference_series(
+        res,
+        name,
+        :ω_ref,
+        _frequency_ref_pu(unit, PSY.get_frequency(get_system(res))),
+        ts,
+    )
+end
+
+_is_trip(::Perturbation, ::String) = false
+_is_trip(pert::GeneratorTrip, name::String) = PSY.get_name(pert.device) == name
+
+# The states of a tripped unit are zero, and not all the models give zero with them.
+function _set_zero_after_trip!(
+    values::Vector{Float64},
+    res::SimulationResults,
+    name::String,
+    ts,
+)
+    for trip in _get_events(pert -> _is_trip(pert, name), res)
+        values[_first_index_after(ts, trip.time):end] .= 0.0
+    end
+    return values
+end
+
 """
 Internal function to obtain as a Vector of Float64 of a specific state. It receives the solution and the
 global index for a state.
@@ -121,6 +186,8 @@ function post_proc_voltage_current_series(
     else
         _, I_R, I_I =
             compute_output_current(res, dyn_device, V_R, V_I, dt, unique_timestamps)
+        _set_zero_after_trip!(I_R, res, name, ts)
+        _set_zero_after_trip!(I_I, res, name, ts)
     end
     return ts, V_R, V_I, I_R, I_I
 end
@@ -225,7 +292,7 @@ function post_proc_field_current_series(
         post_proc_voltage_series(solution, bus_ix, n_buses, dt, unique_timestamps)
     dyn_device = PSY.get_dynamic_injector(device)
     _, I_fd = compute_field_current(res, dyn_device, V_R, V_I, dt, unique_timestamps)
-    return ts, I_fd
+    return ts, _set_zero_after_trip!(I_fd, res, name, ts)
 end
 
 """
@@ -243,7 +310,7 @@ function post_proc_field_voltage_series(
     device = PSY.get_component(PSY.StaticInjection, system, name)
     dyn_device = PSY.get_dynamic_injector(device)
     ts, Vf = compute_field_voltage(res, dyn_device, dt, unique_timestamps)
-    return ts, Vf
+    return ts, _set_zero_after_trip!(Vf, res, name, ts)
 end
 
 """
@@ -261,7 +328,7 @@ function post_proc_pss_output_series(
     device = PSY.get_component(PSY.StaticInjection, system, name)
     dyn_device = PSY.get_dynamic_injector(device)
     ts, Vs = compute_pss_output(res, dyn_device, dt, unique_timestamps)
-    return ts, Vs
+    return ts, _set_zero_after_trip!(Vs, res, name, ts)
 end
 
 """
@@ -279,12 +346,29 @@ function post_proc_mechanical_torque_series(
     device = PSY.get_component(PSY.StaticInjection, system, name)
     dyn_device = PSY.get_dynamic_injector(device)
     ts, τm = compute_mechanical_torque(res, dyn_device, dt, unique_timestamps)
-    return ts, τm
+    return ts, _set_zero_after_trip!(τm, res, name, ts)
 end
+
+# Series admittance of a branch after an event, over the one of its data
+_admittance_factor(::BranchTrip) = 0.0
+_admittance_factor(pert::BranchImpedanceChange) = 1.0 / pert.multiplier
+
+_is_branch_change(::Perturbation, ::PSY.System, ::PSY.ACBranch) = false
+_is_branch_change(
+    pert::Union{BranchTrip, BranchImpedanceChange},
+    sys::PSY.System,
+    branch::PSY.ACBranch,
+) = PSY.get_component(pert.branch_type, sys, pert.branch_name) === branch
+
+_is_connected(branch::PSY.ACBranch) = PSY.get_available(branch)
+_is_connected(branch::PSY.DiscreteControlledACBranch) =
+    PSY.get_available(branch) &&
+    PSY.get_branch_status(branch) == PSY.DiscreteControlledBranchStatus.CLOSED
 
 """
 Function to compute the current flowing through an AC branch through their series element.
-The current is computed through the `from` bus into the `to` bus.
+The current is computed through the `from` bus into the `to` bus. The ideal transformer of the
+branch is at the `from` bus, so the first voltage is the one of the `from` bus over the tap.
 """
 function post_proc_branch_series(
     res::SimulationResults,
@@ -308,10 +392,44 @@ function post_proc_branch_series(
         post_proc_voltage_series(solution, bus_from_ix, n_buses, dt, unique_timestamps)
     _, V_R_to, V_I_to =
         post_proc_voltage_series(solution, bus_to_ix, n_buses, dt, unique_timestamps)
-    r = PSY.get_r(branch)
-    x = PSY.get_x(branch)
-    I_flow = ((V_R_from + V_I_from * 1im) - (V_R_to + V_I_to * 1im)) ./ (r + x * 1im)
-    return ts, V_R_from, V_I_from, V_R_to, V_I_to, real.(I_flow), imag.(I_flow)
+    V_from = complex.(V_R_from, V_I_from)
+    V_to = complex.(V_R_to, V_I_to)
+    V_from, I_flow =
+        _compute_branch_current(res, branch, ts, V_from, V_to, dt, unique_timestamps)
+    return ts,
+    real.(V_from),
+    imag.(V_from),
+    V_R_to,
+    V_I_to,
+    real.(I_flow),
+    imag.(I_flow)
+end
+
+function _compute_branch_current(
+    res::SimulationResults,
+    branch::PSY.ACBranch,
+    ts,
+    V_from,
+    V_to,
+    dt,
+    unique_timestamps,
+)
+    name = PSY.get_name(branch)
+    states = get(get_global_index(res), name, nothing)
+    if !isnothing(states) && haskey(states, :Il_R)
+        _, I_R = post_proc_state_series(res, (name, :Il_R), dt, unique_timestamps)
+        _, I_I = post_proc_state_series(res, (name, :Il_I), dt, unique_timestamps)
+        return V_from, complex.(I_R, I_I)
+    end
+    data = PNM.equivalent_branch(branch, res.network_reduction_data)
+    z = complex(PNM.get_equivalent_r(data), PNM.get_equivalent_x(data))
+    Y21 = _branch_entries(branch, res.network_reduction_data)[3]
+    V_from = -Y21 * z * V_from
+    factors = fill(_is_connected(branch) ? 1.0 : 0.0, length(ts))
+    for pert in _get_events(p -> _is_branch_change(p, get_system(res), branch), res)
+        factors[_first_index_after(ts, pert.time):end] .= _admittance_factor(pert)
+    end
+    return V_from, factors .* (V_from .- V_to) ./ z
 end
 
 """
@@ -330,6 +448,7 @@ function post_proc_frequency_series(
         error("Dynamic Injection $(name) not found in the system")
     end
     ts, ω = compute_frequency(res, dyn_device, dt, unique_timestamps)
+    return ts, _set_zero_after_trip!(ω, res, name, ts)
 end
 
 """
@@ -642,6 +761,9 @@ specifying a symbol.
 If :from is specified, the power is computed flowing outwards the :from bus.
 If :to is specified, the power is computed flowing into the :to bus.
 
+A dynamic branch uses its current states. A static branch follows its [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref).
+The flow does not follow a [`NetworkSwitch`](@ref).
+
 # Arguments
 
 - `res::SimulationResults` : Simulation Results object that contains the solution
@@ -679,6 +801,9 @@ specifying a symbol.
 
 If :from is specified, the power is computed flowing outwards the :from bus.
 If :to is specified, the power is computed flowing into the :to bus.
+
+A dynamic branch uses its current states. A static branch follows its [`BranchTrip`](@ref) and [`BranchImpedanceChange`](@ref).
+The flow does not follow a [`NetworkSwitch`](@ref).
 
 # Arguments
 
@@ -771,18 +896,14 @@ function show_states_initial_value(res::SimulationResults)
         end
         println("====================")
     end
-    dyn_branches = PSY.get_components(PSY.DynamicBranch, system)
+    dyn_branches = filter(entry -> haskey(entry.second, :Il_R), get_global_index(res))
     if !isempty(dyn_branches)
         println("====================")
         println("Line Current States")
-        for br in dyn_branches
-            states = PSY.get_states(br)
-            name = PSY.get_name(br)
-            printed_name = "Line " * name
+        for (name, global_index) in dyn_branches
             println("====================")
-            println(printed_name)
-            global_index = get_global_index(res)[name]
-            for (i, s) in enumerate(states)
+            println("Line " * name)
+            for s in DYNAMIC_BRANCH_STATES
                 print(s, " ", round(x0_init[global_index[s]]; digits = 5), "\n")
             end
             println("====================")

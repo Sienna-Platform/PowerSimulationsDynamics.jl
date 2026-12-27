@@ -2,7 +2,7 @@ function mass_matrix_machine_entries!(
     mass_matrix,
     machine::M,
     global_index::Base.ImmutableDict{Symbol, Int64},
-) where {M <: PSY.Machine}
+) where {M <: PSY.SynchronousMachineDynamics}
     @debug "Using default mass matrix entries $M"
 end
 
@@ -19,7 +19,12 @@ function mdl_machine_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.BaseMachine, S, A, TG, P}},
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     Sbase = get_system_base_power(dynamic_device)
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, PSY.BaseMachine)
@@ -30,7 +35,7 @@ function mdl_machine_ode!(
     V_tI = inner_vars[VI_gen_var]
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd_p = PSY.get_Xd_p(machine)
     eq_p = PSY.get_eq_p(machine)
@@ -70,7 +75,12 @@ function mdl_machine_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.OneDOneQMachine, S, A, TG, P}},
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     Sbase = get_system_base_power(dynamic_device)
 
     #Obtain indices for component w/r to device
@@ -91,7 +101,7 @@ function mdl_machine_ode!(
     Vf = inner_vars[Vf_var]
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -139,7 +149,12 @@ function mdl_machine_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.SauerPaiMachine, S, A, TG, P}},
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     Sbase = get_system_base_power(dynamic_device)
     f0 = get_system_base_frequency(dynamic_device)
 
@@ -166,7 +181,7 @@ function mdl_machine_ode!(
     Vf = inner_vars[Vf_var]
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -184,7 +199,7 @@ function mdl_machine_ode!(
     γ_d2 = PSY.get_γ_d2(machine)
     γ_q2 = PSY.get_γ_q2(machine)
     basepower = PSY.get_base_power(dynamic_device)
-    ``
+
     #RI to dq transformation
     V_dq = ri_dq(δ) * [V_tR; V_tI]
 
@@ -231,7 +246,12 @@ function mdl_machine_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.MarconatoMachine, S, A, TG, P}},
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     Sbase = get_system_base_power(dynamic_device)
     f0 = get_system_base_frequency(dynamic_device)
 
@@ -258,7 +278,7 @@ function mdl_machine_ode!(
     Vf = inner_vars[Vf_var]
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -321,7 +341,12 @@ function mdl_machine_ode!(
     },
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     Sbase = get_system_base_power(dynamic_device)
     f0 = get_system_base_frequency(dynamic_device)
     #Obtain indices for component w/r to device
@@ -344,7 +369,7 @@ function mdl_machine_ode!(
     Vf = inner_vars[Vf_var]
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -408,7 +433,12 @@ function mdl_machine_ode!(
     },
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     Sbase = get_system_base_power(dynamic_device)
     f0 = get_system_base_frequency(dynamic_device)
 
@@ -435,7 +465,7 @@ function mdl_machine_ode!(
     Vf = inner_vars[Vf_var]
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -460,7 +490,7 @@ function mdl_machine_ode!(
     #Compute ODEs
     output_ode[local_ix[1]] = 2 * π * f0 * (R * i_q - ω * ψd + V_dq[2])                        #15.9 ψq
     output_ode[local_ix[2]] = 2 * π * f0 * (R * i_d + ω * ψq + V_dq[1])                        #15.9 ψd
-    output_ode[local_ix[3]] = (1.0 / Td0_p) * (-eq_p + (Xd - Xd_p) * i_d + Vf)             #15.19 eq_p
+    output_ode[local_ix[3]] = (1.0 / Td0_p) * (-eq_p - (Xd - Xd_p) * i_d + Vf)             #15.19 eq_p
     output_ode[local_ix[4]] = (1.0 / Tq0_p) * (-ed_p + (Xq - Xq_p) * i_q)                  #15.19 ed_p
     output_ode[local_ix[5]] = (1.0 / Td0_pp) * (-eq_pp + eq_p - (Xd_p - Xd_pp) * i_d)      #15.19 eq_pp
     output_ode[local_ix[6]] = (1.0 / Tq0_pp) * (-ed_pp + ed_p + (Xq_p - Xq_pp) * i_q)      #15.19 ed_pp
@@ -491,7 +521,12 @@ function mdl_machine_ode!(
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.SimpleAFMachine, S, A, TG, P}},
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     Sbase = get_system_base_power(dynamic_device)
     f0 = get_system_base_frequency(dynamic_device)
 
@@ -516,7 +551,7 @@ function mdl_machine_ode!(
     Vf = inner_vars[Vf_var]
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
@@ -541,7 +576,7 @@ function mdl_machine_ode!(
     τ_e = (V_dq[1] + R * i_d) * i_d + (V_dq[2] + R * i_q) * i_q               #15.6
 
     #Compute ODEs
-    output_ode[local_ix[1]] = (1.0 / Td0_p) * (-eq_p + (Xd - Xd_p) * i_d + Vf)            #15.19 eq_p
+    output_ode[local_ix[1]] = (1.0 / Td0_p) * (-eq_p - (Xd - Xd_p) * i_d + Vf)            #15.19 eq_p
     output_ode[local_ix[2]] = (1.0 / Tq0_p) * (-ed_p + (Xq - Xq_p) * i_q)                 #15.19 ed_p
     output_ode[local_ix[3]] = (1.0 / Td0_pp) * (-eq_pp + eq_p - (Xd_p - Xd_pp) * i_d)     #15.19 eq_pp
     output_ode[local_ix[4]] = (1.0 / Tq0_pp) * (-ed_pp + ed_p + (Xq_p - Xq_pp) * i_q)     #15.19 ed_pp
@@ -571,15 +606,15 @@ function mdl_machine_ode!(
 ) where {
     M <: Union{PSY.RoundRotorQuadratic, PSY.RoundRotorExponential},
     S <: PSY.Shaft,
-    A <: PSY.AVR,
-    TG <: PSY.TurbineGov,
-    P <: PSY.PSS,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
 }
     Sbase = get_system_base_power(dynamic_device)
     f0 = get_system_base_frequency(dynamic_device)
 
     #Obtain indices for component w/r to device
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     local_ix = get_local_state_ix(dynamic_device, M)
 
     #Define internal states for component
@@ -668,12 +703,17 @@ function mdl_machine_ode!(
     },
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     Sbase = get_system_base_power(dynamic_device)
     f0 = get_system_base_frequency(dynamic_device)
 
     #Obtain indices for component w/r to device
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     local_ix = get_local_state_ix(dynamic_device, typeof(machine))
 
     #Define internal states for component
@@ -751,12 +791,17 @@ function mdl_machine_ode!(
     },
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
     Sbase = get_system_base_power(dynamic_device)
     f0 = get_system_base_frequency(dynamic_device)
 
     #Obtain indices for component w/r to device
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     local_ix = get_local_state_ix(dynamic_device, typeof(machine))
 
     #Define internal states for component

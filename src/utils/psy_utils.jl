@@ -7,15 +7,34 @@ function _filter_function(x::T) where {T <: PSY.StaticInjection}
     end
 
     if hasfield(T, :status)
-        return PSY.get_status(x) * PSY.get_available(x)
+        return PSY.get_status(x) == PSY.OperationalStates.ONLINE && PSY.get_available(x)
     else
         return PSY.get_available(x)
     end
     error("Filtering of $(PSY.get_name(x)) failed")
 end
 
+"""
+Warn about each available unit with a dynamic model that the simulation ignores because the
+unit is not online.
+"""
+function _warn_offline_units(sys::PSY.System)
+    offline_units = PSY.get_components(PSY.StaticInjection, sys) do unit
+        return !isnothing(PSY.get_dynamic_injector(unit)) &&
+               PSY.get_available(unit) &&
+               !_filter_function(unit)
+    end
+    for unit in offline_units
+        @warn "$(typeof(unit)) $(PSY.get_name(unit)) is available but its status is $(PSY.get_status(unit)), so the simulation ignores its dynamic model. The power flow still counts its power. Set its status to ONLINE, or make it unavailable."
+    end
+    return
+end
+
+# The order of the types in a `System` can be different in each session. The states follow the order
+# of the units, so sort them by name.
 function get_injectors_with_dynamics(sys::PSY.System)
-    return PSY.get_components(x -> _filter_function(x), PSY.StaticInjection, sys)
+    units = collect(PSY.get_components(_filter_function, PSY.StaticInjection, sys))
+    return sort!(units; by = PSY.get_name)
 end
 
 function get_injection_without_dynamics(sys::PSY.System)
@@ -29,31 +48,48 @@ function get_injection_without_dynamics(sys::PSY.System)
     )
 end
 
-function get_dynamic_branches(sys::PSY.System)
-    return PSY.get_components(x -> PSY.get_available(x), PSY.DynamicBranch, sys)
-end
+_is_line(::PSY.ACBranch) = false
+_is_line(::PSY.Line) = true
 
-function _transform_all_lines!(sys::PSY.System)
-    for br in PSY.get_components(PSY.DynamicBranch, sys)
-        dyn_br = DynamicBranch(br)
-        @debug "Converted $(PSY.get_name(dyn_br)) to DynamicBranch"
-        add_component!(sys, dyn_br)
+"""
+Available lines of `sys` that the simulation models with current states, sorted by name: the ones
+in `names`, and all lines when requested.
+"""
+function get_dynamic_branches(
+    sys::PSY.System,
+    names::Vector{String},
+    all_lines::Bool,
+    all_branches::Bool,
+)
+    branches = PSY.get_components(PSY.ACBranch, sys) do branch
+        return PSY.get_available(branch) && (
+            all_branches ||
+            (all_lines && _is_line(branch)) ||
+            PSY.get_name(branch) in names
+        )
     end
+    wrong = [
+        setdiff(names, PSY.get_name.(branches))
+        PSY.get_name.(filter(!_is_line, collect(branches)))
+    ]
+    if !isempty(wrong)
+        throw(
+            IS.ConflictingInputsError(
+                "Only an available Line can be a dynamic branch, and these are not: $(join(wrong, ", ")).",
+            ),
+        )
+    end
+    return sort!(collect(PSY.Line, branches); by = PSY.get_name)
 end
 
+# Real form `[G B; -B G]` of the transpose of `ybus`. `network_model` reads it by columns, and
+# column `i` then holds row `i` of `ybus`. The two differ only with phase shifters.
 function transform_ybus_to_rectangular(
     ybus::SparseArrays.SparseMatrixCSC{Complex{Float32}, Int},
 )
     # TODO: Improve performance here
-    return hcat(vcat(real(ybus), -imag(ybus)), vcat(imag(ybus), real(ybus)))
-end
-
-function transform_branches_to_dynamic(sys::PSY.System, ::Type{T}) where {T <: PSY.ACBranch}
-    for b in PSY.get_components(T, sys)
-        dyn_branch = PSY.DynamicBranch(b)
-        PSY.add_component!(sys, dyn_branch)
-    end
-    return
+    y = SparseArrays.sparse(transpose(ybus))
+    return hcat(vcat(real(y), -imag(y)), vcat(imag(y), real(y)))
 end
 
 function transform_load_to_constant_impedance(load::PSY.StandardLoad)
@@ -61,39 +97,39 @@ function transform_load_to_constant_impedance(load::PSY.StandardLoad)
     active_power, reactive_power, max_active_power, max_reactive_power =
         _compute_total_load_parameters(load)
     # Set Impedance Power
-    PSY.set_impedance_active_power!(load, active_power)
-    PSY.set_impedance_reactive_power!(load, reactive_power)
-    PSY.set_max_impedance_active_power!(load, max_active_power)
-    PSY.set_max_impedance_reactive_power!(load, max_reactive_power)
+    PSY.set_impedance_active_power!(load, active_power * u"CU")
+    PSY.set_impedance_reactive_power!(load, reactive_power * u"CU")
+    PSY.set_max_impedance_active_power!(load, max_active_power * u"CU")
+    PSY.set_max_impedance_reactive_power!(load, max_reactive_power * u"CU")
     # Set everything else to zero
-    PSY.set_constant_active_power!(load, 0.0)
-    PSY.set_constant_reactive_power!(load, 0.0)
-    PSY.set_max_constant_active_power!(load, 0.0)
-    PSY.set_max_constant_reactive_power!(load, 0.0)
-    PSY.set_current_active_power!(load, 0.0)
-    PSY.set_current_reactive_power!(load, 0.0)
-    PSY.set_max_current_active_power!(load, 0.0)
-    PSY.set_max_current_reactive_power!(load, 0.0)
+    PSY.set_constant_active_power!(load, 0.0 * u"CU")
+    PSY.set_constant_reactive_power!(load, 0.0 * u"CU")
+    PSY.set_max_constant_active_power!(load, 0.0 * u"CU")
+    PSY.set_max_constant_reactive_power!(load, 0.0 * u"CU")
+    PSY.set_current_active_power!(load, 0.0 * u"CU")
+    PSY.set_current_reactive_power!(load, 0.0 * u"CU")
+    PSY.set_max_current_active_power!(load, 0.0 * u"CU")
+    PSY.set_max_current_reactive_power!(load, 0.0 * u"CU")
     return
 end
 
 function _compute_total_load_parameters(load::PSY.StandardLoad)
     @warn "Load data is transformed under the assumption of a 1.0 p.u. Voltage Magnitude"
     # Constant Power Data
-    constant_active_power = PSY.get_constant_active_power(load)
-    constant_reactive_power = PSY.get_constant_reactive_power(load)
-    max_constant_active_power = PSY.get_max_constant_active_power(load)
-    max_constant_reactive_power = PSY.get_max_constant_reactive_power(load)
+    constant_active_power = PSY.get_constant_active_power(load, u"CU")
+    constant_reactive_power = PSY.get_constant_reactive_power(load, u"CU")
+    max_constant_active_power = PSY.get_max_constant_active_power(load, u"CU")
+    max_constant_reactive_power = PSY.get_max_constant_reactive_power(load, u"CU")
     # Constant Current Data
-    current_active_power = PSY.get_current_active_power(load)
-    current_reactive_power = PSY.get_current_reactive_power(load)
-    max_current_active_power = PSY.get_max_current_active_power(load)
-    max_current_reactive_power = PSY.get_max_current_reactive_power(load)
+    current_active_power = PSY.get_current_active_power(load, u"CU")
+    current_reactive_power = PSY.get_current_reactive_power(load, u"CU")
+    max_current_active_power = PSY.get_max_current_active_power(load, u"CU")
+    max_current_reactive_power = PSY.get_max_current_reactive_power(load, u"CU")
     # Constant Admittance Data
-    impedance_active_power = PSY.get_impedance_active_power(load)
-    impedance_reactive_power = PSY.get_impedance_reactive_power(load)
-    max_impedance_active_power = PSY.get_max_impedance_active_power(load)
-    max_impedance_reactive_power = PSY.get_max_impedance_reactive_power(load)
+    impedance_active_power = PSY.get_impedance_active_power(load, u"CU")
+    impedance_reactive_power = PSY.get_impedance_reactive_power(load, u"CU")
+    max_impedance_active_power = PSY.get_max_impedance_active_power(load, u"CU")
+    max_impedance_reactive_power = PSY.get_max_impedance_reactive_power(load, u"CU")
     # Total Load Calculations
     active_power = constant_active_power + current_active_power + impedance_active_power
     reactive_power =
@@ -112,19 +148,19 @@ function transform_load_to_constant_current(load::PSY.StandardLoad)
     active_power, reactive_power, max_active_power, max_reactive_power =
         _compute_total_load_parameters(load)
     # Set Impedance Power
-    PSY.set_current_active_power!(load, active_power)
-    PSY.set_current_reactive_power!(load, reactive_power)
-    PSY.set_max_current_active_power!(load, max_active_power)
-    PSY.set_max_current_reactive_power!(load, max_reactive_power)
+    PSY.set_current_active_power!(load, active_power * u"CU")
+    PSY.set_current_reactive_power!(load, reactive_power * u"CU")
+    PSY.set_max_current_active_power!(load, max_active_power * u"CU")
+    PSY.set_max_current_reactive_power!(load, max_reactive_power * u"CU")
     # Set everything else to zero
-    PSY.set_constant_active_power!(load, 0.0)
-    PSY.set_constant_reactive_power!(load, 0.0)
-    PSY.set_max_constant_active_power!(load, 0.0)
-    PSY.set_max_constant_reactive_power!(load, 0.0)
-    PSY.set_impedance_active_power!(load, 0.0)
-    PSY.set_impedance_reactive_power!(load, 0.0)
-    PSY.set_max_impedance_active_power!(load, 0.0)
-    PSY.set_max_impedance_reactive_power!(load, 0.0)
+    PSY.set_constant_active_power!(load, 0.0 * u"CU")
+    PSY.set_constant_reactive_power!(load, 0.0 * u"CU")
+    PSY.set_max_constant_active_power!(load, 0.0 * u"CU")
+    PSY.set_max_constant_reactive_power!(load, 0.0 * u"CU")
+    PSY.set_impedance_active_power!(load, 0.0 * u"CU")
+    PSY.set_impedance_reactive_power!(load, 0.0 * u"CU")
+    PSY.set_max_impedance_active_power!(load, 0.0 * u"CU")
+    PSY.set_max_impedance_reactive_power!(load, 0.0 * u"CU")
     return
 end
 
@@ -133,19 +169,19 @@ function transform_load_to_constant_power(load::PSY.StandardLoad)
     active_power, reactive_power, max_active_power, max_reactive_power =
         _compute_total_load_parameters(load)
     # Set Impedance Power
-    PSY.set_constant_active_power!(load, active_power)
-    PSY.set_constant_reactive_power!(load, reactive_power)
-    PSY.set_max_constant_active_power!(load, max_active_power)
-    PSY.set_max_constant_reactive_power!(load, max_reactive_power)
+    PSY.set_constant_active_power!(load, active_power * u"CU")
+    PSY.set_constant_reactive_power!(load, reactive_power * u"CU")
+    PSY.set_max_constant_active_power!(load, max_active_power * u"CU")
+    PSY.set_max_constant_reactive_power!(load, max_reactive_power * u"CU")
     # Set everything else to zero
-    PSY.set_current_active_power!(load, 0.0)
-    PSY.set_current_reactive_power!(load, 0.0)
-    PSY.set_max_current_active_power!(load, 0.0)
-    PSY.set_max_current_reactive_power!(load, 0.0)
-    PSY.set_impedance_active_power!(load, 0.0)
-    PSY.set_impedance_reactive_power!(load, 0.0)
-    PSY.set_max_impedance_active_power!(load, 0.0)
-    PSY.set_max_impedance_reactive_power!(load, 0.0)
+    PSY.set_current_active_power!(load, 0.0 * u"CU")
+    PSY.set_current_reactive_power!(load, 0.0 * u"CU")
+    PSY.set_max_current_active_power!(load, 0.0 * u"CU")
+    PSY.set_max_current_reactive_power!(load, 0.0 * u"CU")
+    PSY.set_impedance_active_power!(load, 0.0 * u"CU")
+    PSY.set_impedance_reactive_power!(load, 0.0 * u"CU")
+    PSY.set_max_impedance_active_power!(load, 0.0 * u"CU")
+    PSY.set_max_impedance_reactive_power!(load, 0.0 * u"CU")
     return
 end
 
@@ -155,10 +191,10 @@ function make_basic_bus(bus::PSY.ACBus)
         name = PSY.get_name(bus),
         available = PSY.get_available(bus),
         bustype = PSY.get_bustype(bus),
-        angle = PSY.get_angle(bus),
-        magnitude = PSY.get_magnitude(bus),
-        voltage_limits = PSY.get_voltage_limits(bus),
+        voltage_limits = PSY.get_voltage_limits(bus, u"CU"),
         base_voltage = PSY.get_base_voltage(bus),
+        voltage_setpoint = PSY.get_voltage_setpoint(bus),
+        input_basis = u"CU",
     )
 end
 
@@ -170,8 +206,6 @@ function make_basic_line(line::PSY.Line, sys::PSY.System)
     return PSY.Line(;
         name = PSY.get_name(line),
         available = PSY.get_available(line),
-        active_power_flow = line.active_power_flow,
-        reactive_power_flow = line.reactive_power_flow,
         arc = PSY.Arc(bus_from, bus_to),
         r = line.r,
         x = line.x,
@@ -181,6 +215,8 @@ function make_basic_line(line::PSY.Line, sys::PSY.System)
         rating_b = line.rating_b,
         rating_c = line.rating_c,
         g = line.g,
+        base_power = PSY.get_base_power(line),
+        input_basis = u"CU",
     )
 end
 

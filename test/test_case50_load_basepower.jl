@@ -26,23 +26,24 @@ function standard_load(b)
         max_impedance_reactive_power = 1.0,
         max_current_active_power = 0.0,
         max_current_reactive_power = 0.0,
+        input_basis = u"CU",
     )
 end
 
 function dyn_gen_classic(generator)
     return DynamicGenerator(;
         name = get_name(generator),
-        ω_ref = 1.0,
-        machine = machine_classic(),
+        frequency_ref = 60.0, #Hz
+        synchronous_machine_dynamics = machine_classic(),
         shaft = shaft_damping(),
-        avr = avr_none(),
-        prime_mover = tg_none(),
-        pss = pss_none(),
+        excitation_system_dynamics = avr_none(),
+        turbine_governor_dynamics = tg_none(),
+        power_system_stabilizer_dynamics = pss_none(),
     )
 end
 
 OMIB_dir = joinpath(TEST_FILES_DIR, "data_tests", "OMIB.raw")
-omib_sys = System(OMIB_dir; runchecks = false)
+omib_sys = load_case(OMIB_dir)
 add_source_to_ref(omib_sys)
 b = get_component(Bus, omib_sys, "BUS 2")
 l = standard_load(b)
@@ -66,7 +67,7 @@ _, P_trip_original = get_activepower_branch_flow(results, "BUS 1-BUS 2-i_1", :to
 # Change base power of load, setpoints, and perturbation such that
 # the result should be identical to the original system.
 OMIB_dir = joinpath(TEST_FILES_DIR, "data_tests", "OMIB.raw")
-omib_sys = System(OMIB_dir; runchecks = false)
+omib_sys = load_case(OMIB_dir)
 add_source_to_ref(omib_sys)
 b = get_component(Bus, omib_sys, "BUS 2")
 l = standard_load(b)
@@ -75,9 +76,8 @@ gen = [g for g in get_components(Generator, omib_sys)][1]
 case_gen = dyn_gen_classic(gen)
 add_component!(omib_sys, case_gen, gen)
 
-set_base_power!(l, get_base_power(l) / 2)
-set_impedance_active_power!(l, get_impedance_active_power(l) * 2)
-set_impedance_reactive_power!(l, get_impedance_reactive_power(l) * 2)
+# Keeps the power of the load in MW, so its per unit values double.
+PSY.rebase_component!(l, get_base_power(l) / 2)
 pert = LoadChange(0.1, l, :P_ref_impedance, 0.6)
 
 sim = Simulation!(MassMatrixModel, omib_sys, pwd(), (0.0, 1.0), pert)

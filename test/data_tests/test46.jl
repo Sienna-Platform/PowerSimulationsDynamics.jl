@@ -7,17 +7,17 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 
 ############### Data Network ########################
 sys_dir = joinpath(dirname(@__FILE__), "OMIB_ActiveLoad.raw")
-sys = System(sys_dir; runchecks = false)
+sys = load_case(sys_dir)
 
 function inv_model(static_device)
     return DynamicInverter(;
         name = get_name(static_device),
-        ω_ref = 1.0, # ω_ref,
+        frequency_ref = 60.0, #Hz
         converter = converter_high_power(), #converter
-        outer_control = outer_control(), #outer control
+        outer_control()..., #outer control
         inner_control = inner_control(), #inner control voltage source
         dc_source = dc_source_lv(), #dc source
-        freq_estimator = pll(), #pll
+        reference_frame_rotation = pll(), #pll
         filter = filt(), #filter
     )
 end

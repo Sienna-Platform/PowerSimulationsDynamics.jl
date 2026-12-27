@@ -1,13 +1,18 @@
 """
-    Saturation function for quadratic saturation models for machines
-        Se(x) = B * (x - A)^2 / x
+    Saturation function for quadratic saturation models for machines and AC exciters
+        Se(x) = B * (x - A)^2 / x for x > A, and zero below
 """
 function saturation_function(
-    machine::Union{PSY.RoundRotorQuadratic, PSY.SalientPoleQuadratic},
+    device::Union{
+        PSY.RoundRotorQuadratic,
+        PSY.SalientPoleQuadratic,
+        PSY.ESAC1A,
+        PSY.EXAC1,
+    },
     x::ACCEPTED_REAL_TYPES,
 )
-    Sat_A, Sat_B = PSY.get_saturation_coeffs(machine)
-    return Sat_B * (x - Sat_A)^2 / x
+    Sat_A, Sat_B = PSY.get_saturation_coeffs(device)
+    return x > Sat_A ? Sat_B * (x - Sat_A)^2 / x : zero(x)
 end
 
 """
@@ -34,11 +39,6 @@ function rectifier_function(I::Float64)
     else
         return 0.0
     end
-end
-
-function saturation_function(avr::Union{PSY.ESAC1A, PSY.EXAC1}, x::ACCEPTED_REAL_TYPES)
-    Sat_A, Sat_B = PSY.get_saturation_coeffs(avr)
-    return Sat_B * (x - Sat_A)^2 / x
 end
 
 function rectifier_function(I::T) where {T <: ACCEPTED_REAL_TYPES}
@@ -92,7 +92,7 @@ end
 
 function current_limit_logic(
     inner_control::PSY.RECurrentControlB,
-    ::Val{0}, #PQ_Flag = 0: Q Priority
+    ::Val{false}, #PQ_Flag = 0: Q Priority
     Vt_filt::X,
     Ip_cmd::X,
     Iq_cmd::X,
@@ -117,7 +117,7 @@ end
 
 function current_limit_logic(
     inner_control::PSY.RECurrentControlB,
-    ::Val{1}, #PQ_Flag = 1: P Priority
+    ::Val{true}, #PQ_Flag = 1: P Priority
     Vt_filt::X,
     Ip_cmd::X,
     Iq_cmd::X,
@@ -125,7 +125,8 @@ function current_limit_logic(
     I_max = PSY.get_I_max(inner_control)
     Ip_max = I_max
     Ip_min = 0.0
-    local_I = I_max^2 - Ip_cmd^2
+    # The converter gives no negative active current, so it takes no room
+    local_I = I_max^2 - max(Ip_cmd, Ip_min)^2
     if local_I < 0
         local_I = 0
     else
@@ -214,6 +215,6 @@ function get_LV_current_gain(
     elseif V_t > Lv_pnt1
         return one(T)
     else
-        return 1.0 / (Lv_pnt0 - Lv_pnt1) * (V_t - Lv_pnt0)
+        return (V_t - Lv_pnt0) / (Lv_pnt1 - Lv_pnt0)
     end
 end

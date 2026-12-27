@@ -1,21 +1,23 @@
 function initialize_filter!(
     device_states,
     static::PSY.StaticInjection,
-    dynamic_device::DynamicWrapper{PSY.DynamicInverter{C, O, IC, DC, P, PSY.LCLFilter, L}},
+    op::OperatingPoint,
+    dynamic_device::DynamicWrapper{
+        PSY.DynamicInverter{C, AP, RP, IC, DC, P, PSY.LCLFilter, L},
+    },
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    P <: PSY.ReferenceFrameRotation,
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #PowerFlow Data
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)
@@ -77,6 +79,8 @@ function initialize_filter!(
         #Update filter currents
         inner_vars[Ir_filter_var] = Ir_filter
         inner_vars[Ii_filter_var] = Ii_filter
+        inner_vars[Ir_inv_var] = Ir_filter
+        inner_vars[Ii_inv_var] = Ii_filter
         #Update states
         filter_ix = get_local_state_ix(dynamic_device, PSY.LCLFilter)
         filter_states = @view device_states[filter_ix]
@@ -93,21 +97,23 @@ end
 function initialize_filter!(
     device_states,
     static::PSY.StaticInjection,
-    dynamic_device::DynamicWrapper{PSY.DynamicInverter{C, O, IC, DC, P, PSY.RLFilter, L}},
+    op::OperatingPoint,
+    dynamic_device::DynamicWrapper{
+        PSY.DynamicInverter{C, AP, RP, IC, DC, P, PSY.RLFilter, L},
+    },
     inner_vars::AbstractVector,
 ) where {
     C <: PSY.Converter,
-    O <: PSY.OuterControl,
+    AP <: PSY.ActivePowerControl,
+    RP <: PSY.ReactivePowerControl,
     IC <: PSY.InnerControl,
     DC <: PSY.DCSource,
-    P <: PSY.FrequencyEstimator,
-    L <: Union{Nothing, PSY.OutputCurrentLimiter},
+    P <: PSY.ReferenceFrameRotation,
+    L <: Union{Nothing, PSY.CurrentLimitation},
 }
     #PowerFlow Data
-    P0 = PSY.get_active_power(static)
-    Q0 = PSY.get_reactive_power(static)
-    Vm = PSY.get_magnitude(PSY.get_bus(static))
-    θ = PSY.get_angle(PSY.get_bus(static))
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
     S0 = P0 + Q0 * 1im
     V_R = Vm * cos(θ)
     V_I = Vm * sin(θ)

@@ -6,15 +6,15 @@ include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))
 
 ############### Data Network ########################
 sys_dir = joinpath(dirname(@__FILE__), "OMIB.raw")
-sys = System(sys_dir; runchecks = false)
+sys = load_case(sys_dir)
 add_source_to_ref(sys)
 ############### Data Dynamic devices ########################
 
 function pvs_simple(source)
     return PeriodicVariableSource(;
         name = get_name(source),
-        R_th = get_R_th(source),
-        X_th = get_X_th(source),
+        R_th = get_R_th(source, u"CU"),
+        X_th = get_X_th(source, u"CU"),
         internal_voltage_bias = 1.0,
         internal_voltage_frequencies = [2 * pi],
         internal_voltage_coefficients = [(1.0, 0.0)],

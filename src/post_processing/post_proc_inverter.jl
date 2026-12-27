@@ -90,8 +90,8 @@ function compute_frequency(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 ) where {G <: PSY.DynamicInverter}
-    outer_control = PSY.get_outer_control(dyn_device)
-    frequency_estimator = PSY.get_freq_estimator(dyn_device)
+    outer_control = get_outer_control(dyn_device)
+    frequency_estimator = PSY.get_reference_frame_rotation(dyn_device)
     return _frequency(
         outer_control,
         frequency_estimator,
@@ -108,14 +108,14 @@ Function to obtain the frequency time series of a virtual inertia grid forming i
 
 """
 function _frequency(
-    ::PSY.OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
+    ::OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
     ::F,
     name::String,
     res::SimulationResults,
     dynamic_device::G,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
-) where {F <: PSY.FrequencyEstimator, G <: PSY.DynamicInverter}
+) where {F <: PSY.ReferenceFrameRotation, G <: PSY.DynamicInverter}
     ts, ω = post_proc_state_series(res, (name, :ω_oc), dt, unique_timestamps)
     return ts, ω
 end
@@ -125,20 +125,31 @@ Function to obtain the frequency time series of a droop grid forming inverter ou
 
 """
 function _frequency(
-    outer_control::PSY.OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
+    outer_control::OuterControl{PSY.ActivePowerDroop, PSY.ReactivePowerDroop},
     ::F,
     name::String,
     res::SimulationResults,
     dynamic_device::G,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
-) where {F <: PSY.FrequencyEstimator, G <: PSY.DynamicInverter}
-    P_ref = PSY.get_P_ref(PSY.get_active_power_control(outer_control))
-    ω_ref = PSY.get_ω_ref(dynamic_device)
+) where {F <: PSY.ReferenceFrameRotation, G <: PSY.DynamicInverter}
+    active_power_control = get_active_power_control(outer_control)
     ts, p_oc = post_proc_state_series(res, (name, :p_oc), dt, unique_timestamps)
-    Rp = PSY.get_Rp(outer_control.active_power_control)
+    P_ref =
+        _get_reference_series(res, name, :P_ref, PSY.get_P_ref(active_power_control), ts)
+    ω_ref = _get_speed_reference_series(res, name, ts)
+    Rp = PSY.get_Rp(active_power_control)
     ω_oc = ω_ref .+ Rp .* (P_ref .- p_oc)
     return ts, ω_oc
+end
+
+# Active and reactive power at the capacitor of the filter, on the base of the unit
+function _get_filter_power(res::SimulationResults, name::String, dt, unique_timestamps)
+    V_R, V_I, I_R, I_I = (
+        post_proc_state_series(res, (name, state), dt, unique_timestamps)[2] for
+        state in (:vr_filter, :vi_filter, :ir_filter, :ii_filter)
+    )
+    return V_R .* I_R .+ V_I .* I_I, V_I .* I_R .- V_R .* I_I
 end
 
 """
@@ -146,7 +157,7 @@ Function to obtain the frequency time series of a VOC grid forming inverter out 
 
 """
 function _frequency(
-    outer_control::PSY.OuterControl{
+    outer_control::OuterControl{
         PSY.ActiveVirtualOscillator,
         PSY.ReactiveVirtualOscillator,
     },
@@ -156,19 +167,21 @@ function _frequency(
     dynamic_device::G,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
-) where {F <: PSY.FrequencyEstimator, G <: PSY.DynamicInverter}
-    p_ref = PSY.get_P_ref(PSY.get_active_power_control(outer_control))
-    q_ref = PSY.get_Q_ref(PSY.get_reactive_power_control(outer_control))
-    active_power_control = PSY.get_active_power_control(outer_control)
+) where {F <: PSY.ReferenceFrameRotation, G <: PSY.DynamicInverter}
+    active_power_control = get_active_power_control(outer_control)
     k1 = PSY.get_k1(active_power_control)
-    ψ = PSY.get_ψ(active_power_control)
+    ψ = PSY.get_psi(active_power_control)
     γ = ψ - pi / 2
     ts, E_oc = post_proc_state_series(res, (name, :E_oc), dt, unique_timestamps)
-    _, p_elec_out = post_proc_activepower_series(res, name, dt, unique_timestamps)
-    _, q_elec_out = post_proc_reactivepower_series(res, name, dt, unique_timestamps)
-    ω_sys = _system_frequency_series(res, dt, unique_timestamps)
+    p_elec_out, q_elec_out = _get_filter_power(res, name, dt, unique_timestamps)
+    p_ref =
+        _get_reference_series(res, name, :P_ref, PSY.get_P_ref(active_power_control), ts)
+    # The reference at the start is the reactive power at the start.
+    _, q_start = _get_filter_power(res, name, nothing, unique_timestamps)
+    q_ref = _get_reference_series(res, name, :Q_ref, first(q_start), ts)
+    ω_ref = _get_speed_reference_series(res, name, ts)
     ω_oc =
-        ω_sys .+
+        ω_ref .+
         (k1 ./ E_oc .^ 2) .*
         (cos(γ) .* (p_ref .- p_elec_out) .+ sin(γ) .* (q_ref .- q_elec_out))
     return ts, ω_oc
@@ -179,7 +192,7 @@ Function to obtain the frequency time series of a grid-following inverter with R
 
 """
 function _frequency(
-    ::PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+    ::OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
     freq_estimator::PSY.ReducedOrderPLL,
     name::String,
     res::SimulationResults,
@@ -201,7 +214,7 @@ Function to obtain the frequency time series of a grid-following inverter with K
 
 """
 function _frequency(
-    ::PSY.OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+    ::OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
     freq_estimator::PSY.KauraPLL,
     name::String,
     res::SimulationResults,
@@ -218,23 +231,6 @@ function _frequency(
         [pi_block(x, y, kp_pll, ki_pll)[1] for (x, y) in zip(atan.(vpll_q, vpll_d), ε_pll)]
     ω_pll = pi_output .+ 1.0 #See Hug ISGT-EUROPE2018 eqn. 9
     return ts, ω_pll
-end
-
-function _system_frequency_series(
-    res::SimulationResults,
-    dt::Union{Nothing, Float64, Vector{Float64}},
-    unique_timestamps::Bool,
-)
-    if get_global_vars_update_pointers(res)[GLOBAL_VAR_SYS_FREQ_INDEX] == 0
-        ω_sys = 1.0
-    else
-        ω_sys_state = get_state_from_ix(
-            get_global_index(res),
-            get_global_vars_update_pointers(res)[GLOBAL_VAR_SYS_FREQ_INDEX],
-        )
-        ω_sys = post_proc_state_series(res, ω_sys_state, dt, unique_timestamps)[2]
-    end
-    return ω_sys
 end
 
 """
@@ -302,7 +298,7 @@ function _output_current(
     Ip_sat = Ip
     if Lvpl_sw == 1
         LVPL = get_LVPL_gain.(Vmeas, Zerox, Brkpt, Lvpl1)
-        Ip_sat = Ip <= LVPL ? Ip : LVPL
+        Ip_sat = min.(Ip, LVPL)
     end
     Id_cnv = G_lv .* Ip_sat
     Iq_cnv = -Iq - Iq_extra

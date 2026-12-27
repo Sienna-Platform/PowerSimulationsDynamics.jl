@@ -17,7 +17,7 @@ dyr_file = joinpath(TEST_FILES_DIR, "benchmarks/psse/ST6B/ThreeBus_ST6B.dyr")
     !isdir(path) && mkdir(path)
     try
         # Define system
-        sys = System(raw_file, dyr_file)
+        sys = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end
@@ -89,7 +89,7 @@ end
     !isdir(path) && mkdir(path)
     try
         # Define system
-        sys = System(raw_file, dyr_file)
+        sys = load_case(raw_file, dyr_file)
         for l in get_components(PSY.StandardLoad, sys)
             transform_load_to_constant_impedance(l)
         end

@@ -70,8 +70,8 @@ show(df; allrows = true, allcols = true)
 
 ## Update load coefficients to 2.0
 load = first(get_components(PSY.ExponentialLoad, sys));
-PSY.set_α!(load, 2.0);
-PSY.set_β!(load, 2.0);
+PSY.set_alpha!(load, 2.0);
+PSY.set_beta!(load, 2.0);
 
 # We then re-run the small-signal analysis:
 
@@ -149,6 +149,11 @@ function active_cpl(load)
         kiv = 150.0 * (Vb_dc / Ib_dc),
         kpc = 15.0 * (Ib / Vb),
         kic = 30000.0 * (Ib / Vb),
+        P_ref = 1.0,
+        Q_ref = 0.0,
+        V_ref = 1.0,
+        frequency_ref = 60.0,
+        is_filter_differential = true,
         base_power = 100.0,
     )
 end
