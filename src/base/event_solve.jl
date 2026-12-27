@@ -18,6 +18,15 @@ _evaluate_model!(f, x, model::SystemModel{MassMatrixModel}, integrator) =
 _evaluate_model!(f, x, model::SystemModel{ResidualModel}, integrator) =
     model(f, zeros(length(x)), x, integrator.p, integrator.t)
 
+_report_new_entries(::Matrix, ::Matrix, t) = nothing
+function _report_new_entries(J, structure::SparseArrays.SparseMatrixCSC, t)
+    count = SparseArrays.nnz(J) - SparseArrays.nnz(structure)
+    iszero(count) && return
+    @warn "The network after the event at t = $t s adds $count entries to the sparse Jacobian, which the build did not know. The Jacobian is correct, but it is slower, and `IDA` with KLU stops. To avoid this, give the `NetworkSwitch` as a planned perturbation, or use the dense Jacobian." maxlog =
+        1
+    return
+end
+
 # Two solutions of the network differ by more than this in the sum of their voltages.
 const VOLTAGE_SUM_TOLERANCE = 1e-6
 
@@ -60,6 +69,7 @@ function _solve_algebraic_states!(
     residual!(residual, guess)
     J_algebraic = J[ix, ix]
     jacobian!(J_algebraic, guess)
+    _report_new_entries(J, jacobian.Jv, integrator.t)
     if maximum(abs, residual; init = 0.0) < STRICT_NLSOLVE_F_TOLERANCE
         _solve_index_2_states!(integrator, model, jacobian, ix, J_algebraic)
         return

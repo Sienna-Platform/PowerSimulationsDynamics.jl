@@ -57,7 +57,8 @@ get_inner_vars(jc::JacobianCache, ::Type{T}) where {T <: ForwardDiff.Dual} =
 get_global_vars(jc::JacobianCache, ::Type{T}) where {T <: ForwardDiff.Dual} =
     reinterpret(T, jc.global_vars_dual)
 
-struct SimCache{F} <: Cache
+# Mutable for the same reason as `SimulationInputs`
+mutable struct SimCache{F} <: Cache
     f!::F
     ode_output::Vector{Float64}
     branches_ode::Vector{Float64}

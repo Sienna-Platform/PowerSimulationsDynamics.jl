@@ -1,20 +1,22 @@
+struct JacobianTag end
+
+# One type for all systems and both models, so the Jacobian of a model compiles once.
+_get_jacobian_dual() =
+    ForwardDiff.Dual{typeof(ForwardDiff.Tag(JacobianTag(), Float64)), Float64, 12}
+
 """
 Instantiate an ResidualModel for ForwardDiff calculations
 """
 function ResidualModel(
     inputs::SimulationInputs,
-    x0_init::Vector{T},
+    ::Vector{Float64},
     ::Type{Ctype},
-) where {T <: Float64, Ctype <: JacobianCache}
-    U = ForwardDiff.Dual{
-        typeof(ForwardDiff.Tag(system_residual!, T)),
-        T,
-        ForwardDiff.pickchunksize(length(x0_init)),
-    }
+) where {Ctype <: JacobianCache}
+    U = _get_jacobian_dual()
     if isempty(inputs.delays)
         return SystemModel{ResidualModel, NoDelays}(
             inputs,
-            Ctype{U}(system_residual!, inputs),
+            Ctype{U}(system_mass_matrix!, inputs),
         )
     else
         error(
@@ -61,104 +63,8 @@ function system_residual!(
     cache::Cache,
     t::Float64,
 ) where {T <: ACCEPTED_REAL_TYPES, U <: ACCEPTED_REAL_TYPES, V <: ACCEPTED_REAL_TYPES}
-    update_global_vars!(cache, inputs, x)
-    M = get_mass_matrix(inputs)
-
-    # Global quantities
-    system_ode_output = get_ode_output(cache, V)
-    current_balance = get_current_balance(cache, V)
-    fill!(current_balance, zero(V))
-    bus_counts = get_bus_count(inputs)
-    bus_range = get_bus_range(inputs)
-    voltage_r = @view x[1:bus_counts]
-    voltage_i = @view x[(bus_counts + 1):bus_range[end]]
-    current_r = @view current_balance[1:bus_counts]
-    current_i = @view current_balance[(bus_counts + 1):bus_range[end]]
-    global_vars = get_global_vars(cache, V)
-    inner_vars = get_inner_vars(cache, V)
-
-    for dynamic_device in get_dynamic_injectors(inputs)
-        ix_range = get_ix_range(dynamic_device)
-        device_ode_output = @view system_ode_output[get_ode_ouput_range(dynamic_device)]
-        device_inner_vars = @view inner_vars[get_inner_vars_index(dynamic_device)]
-        device_states = @view x[ix_range]
-        bus_ix = get_bus_ix(dynamic_device)
-
-        device!(
-            device_states,
-            device_ode_output,
-            voltage_r[bus_ix],
-            voltage_i[bus_ix],
-            view(current_r, bus_ix),
-            view(current_i, bus_ix),
-            global_vars,
-            device_inner_vars,
-            dynamic_device,
-            nothing,
-            t,
-        )
-        M_ = @view M[ix_range, ix_range]
-        out[ix_range] .= device_ode_output .- M_ * dx[ix_range]
-    end
-
-    for static_load in get_static_loads(inputs)
-        bus_ix = get_bus_ix(static_load)
-        device!(
-            voltage_r[bus_ix],
-            voltage_i[bus_ix],
-            view(current_r, bus_ix),
-            view(current_i, bus_ix),
-            global_vars,
-            inner_vars,
-            static_load,
-            t,
-        )
-    end
-
-    for static_device in get_static_injectors(inputs)
-        bus_ix = get_bus_ix(static_device)
-        device!(
-            voltage_r[bus_ix],
-            voltage_i[bus_ix],
-            view(current_r, bus_ix),
-            view(current_i, bus_ix),
-            global_vars,
-            inner_vars,
-            static_device,
-            t,
-        )
-    end
-
-    if has_dyn_lines(inputs)
-        branches_ode = get_branches_ode(cache, T)
-        for dynamic_branch in get_dynamic_branches(inputs)
-            ix_range = get_ix_range(dynamic_branch)
-            branch_output_ode = @view branches_ode[get_ode_ouput_range(dynamic_branch)]
-            branch_states = @view x[ix_range]
-            bus_ix_from = get_bus_ix_from(dynamic_branch)
-            bus_ix_to = get_bus_ix_to(dynamic_branch)
-            mdl_branch_ode!(
-                branch_states,
-                branch_output_ode,
-                #Get Voltage data
-                voltage_r[bus_ix_from],
-                voltage_i[bus_ix_from],
-                voltage_r[bus_ix_to],
-                voltage_i[bus_ix_to],
-                #Get Current data
-                view(current_r, bus_ix_from),
-                view(current_i, bus_ix_from),
-                view(current_r, bus_ix_to),
-                view(current_i, bus_ix_to),
-                dynamic_branch,
-            )
-            M_ = @view M[ix_range, ix_range]
-            out[ix_range] .= branch_output_ode .- M_ * dx[ix_range]
-        end
-    end
-    voltages = @view x[bus_range]
-    M_ = @view M[bus_range, bus_range]
-    out[bus_range] .= network_model(inputs, current_balance, voltages) .- M_ * dx[bus_range]
+    system_mass_matrix!(out, x, nothing, inputs, cache, t)
+    out .-= get_mass_matrix(inputs).diag .* dx
     return
 end
 
@@ -184,14 +90,10 @@ Instantiate a MassMatrixModel for ForwardDiff calculations
 """
 function MassMatrixModel(
     inputs::SimulationInputs,
-    x0_init::Vector{T},
+    ::Vector{Float64},
     ::Type{Ctype},
-) where {T <: Float64, Ctype <: JacobianCache}
-    U = ForwardDiff.Dual{
-        typeof(ForwardDiff.Tag(system_mass_matrix!, T)),
-        T,
-        ForwardDiff.pickchunksize(length(x0_init)),
-    }
+) where {Ctype <: JacobianCache}
+    U = _get_jacobian_dual()
     if isempty(inputs.delays)
         return SystemModel{MassMatrixModel, NoDelays}(
             inputs,
@@ -259,107 +161,107 @@ function _add_signal_slopes!(du, m::SystemModel{MassMatrixModel, HasDelays}, u, 
     return
 end
 
+"""
+Add one element of the system: the balance of its states in `output`, and its currents in the
+current balance of the cache.
+"""
+function mdl_element!(output, x, device::DynamicWrapper, inputs, cache, h, t)
+    V = eltype(x)
+    ix_r, ix_i = _get_voltage_ix(inputs, get_bus_ix(device))
+    current_balance = get_current_balance(cache, V)
+    device_ode_output = @view get_ode_output(cache, V)[get_ode_ouput_range(device)]
+    device!(
+        view(x, get_ix_range(device)),
+        device_ode_output,
+        x[ix_r],
+        x[ix_i],
+        view(current_balance, ix_r),
+        view(current_balance, ix_i),
+        get_global_vars(cache, V),
+        view(get_inner_vars(cache, V), get_inner_vars_index(device)),
+        device,
+        h,
+        t,
+    )
+    output[get_ix_range(device)] .= device_ode_output
+    return
+end
+
+function mdl_element!(
+    output,
+    x,
+    device::Union{StaticWrapper, StaticLoadWrapper},
+    inputs,
+    cache,
+    h,
+    t,
+)
+    V = eltype(x)
+    ix_r, ix_i = _get_voltage_ix(inputs, get_bus_ix(device))
+    current_balance = get_current_balance(cache, V)
+    device!(
+        x[ix_r],
+        x[ix_i],
+        view(current_balance, ix_r),
+        view(current_balance, ix_i),
+        get_global_vars(cache, V),
+        get_inner_vars(cache, V),
+        device,
+        t,
+    )
+    return
+end
+
+function mdl_element!(output, x, branch::BranchWrapper, inputs, cache, h, t)
+    V = eltype(x)
+    from_r, from_i = _get_voltage_ix(inputs, get_bus_ix_from(branch))
+    to_r, to_i = _get_voltage_ix(inputs, get_bus_ix_to(branch))
+    current_balance = get_current_balance(cache, V)
+    branch_output_ode = @view get_branches_ode(cache, V)[get_ode_ouput_range(branch)]
+    mdl_branch_ode!(
+        view(x, get_ix_range(branch)),
+        branch_output_ode,
+        #Get Voltage data
+        x[from_r],
+        x[from_i],
+        x[to_r],
+        x[to_i],
+        #Get Current data
+        view(current_balance, from_r),
+        view(current_balance, from_i),
+        view(current_balance, to_r),
+        view(current_balance, to_i),
+        branch,
+    )
+    output[get_ix_range(branch)] .= branch_output_ode
+    return
+end
+
 function system_mass_matrix!(
-    dx::Vector{T},
-    x::Vector{V},
+    dx::AbstractVector{T},
+    x::AbstractVector{V},
     h,
     inputs::SimulationInputs,
     cache::Cache,
     t,
 ) where {T <: ACCEPTED_REAL_TYPES, V <: ACCEPTED_REAL_TYPES}
     update_global_vars!(cache, inputs, x)
-
-    # Global quantities
-    system_ode_output = get_ode_output(cache, V)
     current_balance = get_current_balance(cache, V)
     fill!(current_balance, zero(V))
-    bus_counts = get_bus_count(inputs)
+
+    for device in get_dynamic_injectors(inputs)
+        mdl_element!(dx, x, device, inputs, cache, h, t)
+    end
+    for load in get_static_loads(inputs)
+        mdl_element!(dx, x, load, inputs, cache, h, t)
+    end
+    for device in get_static_injectors(inputs)
+        mdl_element!(dx, x, device, inputs, cache, h, t)
+    end
+    for branch in get_dynamic_branches(inputs)
+        mdl_element!(dx, x, branch, inputs, cache, h, t)
+    end
     bus_range = get_bus_range(inputs)
-    voltage_r = @view x[1:bus_counts]
-    voltage_i = @view x[(bus_counts + 1):bus_range[end]]
-    current_r = @view current_balance[1:bus_counts]
-    current_i = @view current_balance[(bus_counts + 1):bus_range[end]]
-    global_vars = get_global_vars(cache, V)
-    inner_vars = get_inner_vars(cache, V)
-
-    for dynamic_device in get_dynamic_injectors(inputs)
-        ix_range = get_ix_range(dynamic_device)
-        device_ode_output = @view system_ode_output[get_ode_ouput_range(dynamic_device)]
-        device_inner_vars = @view inner_vars[get_inner_vars_index(dynamic_device)]
-        device_states = @view x[ix_range]
-        bus_ix = get_bus_ix(dynamic_device)
-
-        device!(
-            device_states,
-            device_ode_output,
-            voltage_r[bus_ix],
-            voltage_i[bus_ix],
-            view(current_r, bus_ix),
-            view(current_i, bus_ix),
-            global_vars,
-            device_inner_vars,
-            dynamic_device,
-            h,
-            t,
-        )
-        dx[ix_range] .= device_ode_output
-    end
-
-    for static_load in get_static_loads(inputs)
-        bus_ix = get_bus_ix(static_load)
-        device!(
-            voltage_r[bus_ix],
-            voltage_i[bus_ix],
-            view(current_r, bus_ix),
-            view(current_i, bus_ix),
-            global_vars,
-            inner_vars,
-            static_load,
-            t,
-        )
-    end
-
-    for static_device in get_static_injectors(inputs)
-        bus_ix = get_bus_ix(static_device)
-        device!(
-            voltage_r[bus_ix],
-            voltage_i[bus_ix],
-            view(current_r, bus_ix),
-            view(current_i, bus_ix),
-            global_vars,
-            inner_vars,
-            static_device,
-            t,
-        )
-    end
-
-    if has_dyn_lines(inputs)
-        branches_ode = get_branches_ode(cache, T)
-        for dynamic_branch in get_dynamic_branches(inputs)
-            ix_range = get_ix_range(dynamic_branch)
-            branch_output_ode = @view branches_ode[get_ode_ouput_range(dynamic_branch)]
-            branch_states = @view x[ix_range]
-            bus_ix_from = get_bus_ix_from(dynamic_branch)
-            bus_ix_to = get_bus_ix_to(dynamic_branch)
-            mdl_branch_ode!(
-                branch_states,
-                branch_output_ode,
-                #Get Voltage data
-                voltage_r[bus_ix_from],
-                voltage_i[bus_ix_from],
-                voltage_r[bus_ix_to],
-                voltage_i[bus_ix_to],
-                #Get Current data
-                view(current_r, bus_ix_from),
-                view(current_i, bus_ix_from),
-                view(current_r, bus_ix_to),
-                view(current_i, bus_ix_to),
-                dynamic_branch,
-            )
-            dx[ix_range] .= branch_output_ode
-        end
-    end
-    voltages = @view x[bus_range]
-    dx[bus_range] .= network_model(inputs, current_balance, voltages)
+    dx[bus_range] .= network_model(inputs, current_balance, view(x, bus_range))
     return
 end

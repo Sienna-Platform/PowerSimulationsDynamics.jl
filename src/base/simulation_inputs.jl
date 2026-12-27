@@ -37,7 +37,8 @@ function _get_admittance(element::NetworkElement, entries, row::Int, col::Int)
     return sum(entries .* (positions .== Ref((row, col))))
 end
 
-struct SimulationInputs
+# Mutable, so that each call with a device passes a reference and does not copy it.
+mutable struct SimulationInputs
     dynamic_injectors::Vector{DynamicWrapper{<:PSY.DynamicInjection}}
     static_injectors::Vector
     static_loads::Vector
@@ -204,6 +205,10 @@ get_inner_vars_count(inputs::SimulationInputs) = inputs.inner_vars_count
 get_ode_ouput_range(inputs::SimulationInputs) = inputs.ode_range
 get_bus_count(inputs::SimulationInputs) = inputs.bus_count
 get_bus_range(inputs::SimulationInputs) = 1:(2 * inputs.bus_count)
+
+# Indexes of the two axes of the voltage of a bus, which are also those of its current balance
+_get_voltage_ix(inputs::SimulationInputs, bus_ix::Int) =
+    (bus_ix, bus_ix + get_bus_count(inputs))
 
 """
 Set the offset of every [`InputSignal`](@ref) to its value at time `t`.

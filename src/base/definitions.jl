@@ -126,6 +126,7 @@ const SIMULATION_ACCEPTED_KWARGS = [
     :dynamic_branches,
     :all_lines_dynamic,
     :all_branches_dynamic,
+    :sparse_jacobian,
     :disable_timer_outputs,
 ]
 # Location of the global vars in the Caches

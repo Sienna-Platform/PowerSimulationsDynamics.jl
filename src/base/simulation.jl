@@ -24,6 +24,7 @@ mutable struct Simulation{T <: SimulationModel}
     power_flow::Union{Nothing, PF.PowerFlowData, String}
     use_constant_power_loads_in_pf::Bool
     dynamic_branches::Vector{PSY.Line}
+    sparse_jacobian::Bool
     event_queue::EventQueue
 end
 
@@ -46,6 +47,7 @@ function Simulation(
     power_flow,
     use_constant_power_loads_in_pf,
     dynamic_branches,
+    sparse_jacobian,
 ) where {T <: SimulationModel}
     _check_power_flow(power_flow)
     _check_loads_in_pf(sys, use_constant_power_loads_in_pf)
@@ -73,6 +75,7 @@ function Simulation(
         power_flow,
         use_constant_power_loads_in_pf,
         dynamic_branches,
+        sparse_jacobian,
         EventQueue(),
     )
 end
@@ -140,6 +143,7 @@ Builds the simulation object and conducts the indexing process.
 - `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. See [Dynamic Branches](@ref). The `System` does not change.
 - `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
 - `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them is not a line.
+- `sparse_jacobian::Bool` : Default `true` for a [`ResidualModel`](@ref) and `false` for a [`MassMatrixModel`](@ref). Selects a sparse or a dense matrix for the Jacobian. The results are the same, and a large system is faster with a sparse one: see [Large Systems](@ref).
 - `system_to_file::Bool` : Default `false`. Serializes the initialized system
 - `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`. With `Logging.Error` the simulation prints only errors, for example in many parallel runs.
 - `file_level::Logging` : Default `Logging.Info`. Sets the level of logging output to file. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
@@ -173,6 +177,7 @@ function Simulation!(
             get(kwargs, :all_lines_dynamic, false),
             get(kwargs, :all_branches_dynamic, false),
         ),
+        sparse_jacobian = get(kwargs, :sparse_jacobian, _is_sparse_by_default(T)),
     )
 
     build!(sim; kwargs...)
@@ -215,6 +220,7 @@ Builds the simulation object and conducts the indexing process. The original sys
 - `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. See [Dynamic Branches](@ref). The `System` does not change.
 - `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
 - `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them is not a line.
+- `sparse_jacobian::Bool` : Default `true` for a [`ResidualModel`](@ref) and `false` for a [`MassMatrixModel`](@ref). Selects a sparse or a dense matrix for the Jacobian. The results are the same, and a large system is faster with a sparse one: see [Large Systems](@ref).
 - `system_to_file::Bool` : Default `false`. Serializes the initialized system
 - `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`. With `Logging.Error` the simulation prints only errors, for example in many parallel runs.
 - `file_level::Logging` : Default `Logging.Info`. Sets the level of logging output to file. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
@@ -249,6 +255,7 @@ function Simulation(
             get(kwargs, :all_lines_dynamic, false),
             get(kwargs, :all_branches_dynamic, false),
         ),
+        sparse_jacobian = get(kwargs, :sparse_jacobian, _is_sparse_by_default(T)),
     )
     build!(sim; kwargs...)
     if get(kwargs, :system_to_file, false)
@@ -421,22 +428,18 @@ function _pre_initialize_simulation!(sim::Simulation)
     return
 end
 
-function _get_jacobian(sim::Simulation{ResidualModel})
-    inputs = get_simulation_inputs(sim)
-    x0_init = get_initial_conditions(sim)
-    return JacobianFunctionWrapper(
-        ResidualModel(inputs, x0_init, JacobianCache),
-        x0_init,
-        # sparse_retrieve_loop = 0,
-    )
-end
+# `IDA` factorizes a dense matrix unless the user selects KLU, which needs a sparse Jacobian. The
+# solvers of a mass matrix model select their linear solver from the type of the matrix.
+_is_sparse_by_default(::Type{ResidualModel}) = true
+_is_sparse_by_default(::Type{MassMatrixModel}) = false
 
-function _get_jacobian(sim::Simulation{MassMatrixModel})
-    inputs = get_simulation_inputs(sim)
+function _get_jacobian(sim::Simulation{T}) where {T <: SimulationModel}
     x0_init = get_initial_conditions(sim)
     return JacobianFunctionWrapper(
-        MassMatrixModel(inputs, x0_init, JacobianCache),
-        x0_init,
+        T(get_simulation_inputs(sim), x0_init, JacobianCache),
+        x0_init;
+        is_sparse = sim.sparse_jacobian,
+        perturbations = _get_possible_perturbations(sim),
     )
 end
 
