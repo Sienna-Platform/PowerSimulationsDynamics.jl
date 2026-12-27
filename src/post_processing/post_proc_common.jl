@@ -23,25 +23,28 @@ function make_global_state_map(inputs::SimulationInputs)
     return dic
 end
 
-function _get_inner_vars_map(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicGenerator}
-    index = get_inner_vars_index(wrapper)
-    inner_vars_enums = instances(generator_inner_vars)
-    return Dict(inner_vars_enums .=> index)
-end
+"""
+    get_state_index(sim::Simulation, name::String, state::Symbol)
 
-function _get_inner_vars_map(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter}
-    index = get_inner_vars_index(wrapper)
-    inner_vars_enums = instances(inverter_inner_vars)
-    return Dict(inner_vars_enums .=> index)
-end
+Index of a state in the vector of all the states, which the action of a [`StateEvent`](@ref) receives, and which `get_solution` gives at each time.
+Another simulation of the same system with the same options has the same index.
 
-function make_inner_vars_map(inputs::SimulationInputs)
-    map = inputs.global_inner_var_map
-    device_wrappers = get_dynamic_injectors(inputs)
-    for d in device_wrappers
-        map[PSY.get_name(d.device)] = _get_inner_vars_map(d)
+# Arguments
+
+- `sim::Simulation` : Simulation object
+- `name::String` : Name of the device or of the dynamic branch
+- `state::Symbol` : Symbol of the state, such as `:ω`
+"""
+get_state_index(sim::Simulation, name::String, state::Symbol) =
+    get_state_index(get_simulation_inputs(sim), name, state)
+
+function get_state_index(inputs::SimulationInputs, name::String, state::Symbol)
+    states = get(make_global_state_map(inputs), name, OrderedDict{Symbol, Int}())
+    return get(states, state) do
+        throw(
+            IS.ConflictingInputsError("The simulation has no state $state of $name."),
+        )
     end
-    return map
 end
 
 function get_state_from_ix(global_index::MAPPING_DICT, idx::Int)

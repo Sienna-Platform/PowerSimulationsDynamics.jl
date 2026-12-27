@@ -771,7 +771,6 @@ function mdl_pss_ode!(
     Vst_min, Vst_max = PSY.get_Vst_lim(pss)
     T12 = PSY.get_T12(pss)
     T13 = PSY.get_T13(pss)
-    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
 
     # TODO: Washout Block for compensated frequency is not implemented yet
     # Xcomp = PSY.get_Xcomp
@@ -843,16 +842,8 @@ function mdl_pss_ode!(
 
     VPSS = clamp(yll_4, Vst_min, Vst_max)
 
-    # To enable PSS output logic set PSSON >= 0
-    # To disable PSS output logic set PSSON < 0
-    if PSSON >= 0 && _has_output_switch(pss)
-        hysteresis_binary_logic = PSY.get_hysteresis_binary_logic(pss)
-    elseif PSSON >= 0
-        # Without a band between the limits, the output has no memory.
-        hysteresis_binary_logic = inner_vars[Pe_var] >= PSSON ? 1.0 : 0.0
-    else
-        hysteresis_binary_logic = 1.0
-    end
+    # The callbacks of the simulation turn the output on and off with the electric power
+    is_on = !_has_sides(pss) || _is_output_on(pss)
 
     #Compute 19 states PSS ODE
     output_ode[local_ix[1]] = dxp1_dt
@@ -878,7 +869,7 @@ function mdl_pss_ode!(
     output_ode[local_ix[19]] = 0.0
 
     #Compute PSS output signal and update inner vars
-    inner_vars[V_pss_var] = VPSS * hysteresis_binary_logic
+    inner_vars[V_pss_var] = VPSS * is_on
     return
 end
 

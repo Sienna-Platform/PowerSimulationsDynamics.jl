@@ -48,6 +48,7 @@ function (m::SystemModel{ResidualModel, NoDelays, C})(
     U <: ACCEPTED_REAL_TYPES,
     V <: ACCEPTED_REAL_TYPES,
 }
+    update_input_signals!(m.cache, m.inputs, t)
     system_residual!(out, du, u, m.inputs, m.cache, t)
     return
 end
@@ -210,6 +211,7 @@ function (m::SystemModel{MassMatrixModel, NoDelays, C})(
     p,
     t,
 ) where {C <: Cache, U <: ACCEPTED_REAL_TYPES, T <: ACCEPTED_REAL_TYPES}
+    update_input_signals!(m.cache, m.inputs, t)
     system_mass_matrix!(du, u, nothing, m.inputs, m.cache, t)
 end
 
@@ -220,6 +222,7 @@ function (m::SystemModel{MassMatrixModel, HasDelays, C})(
     p,
     t,
 ) where {C <: Cache, U <: ACCEPTED_REAL_TYPES, T <: ACCEPTED_REAL_TYPES}
+    update_input_signals!(m.cache, m.inputs, t)
     system_mass_matrix!(du, u, h, m.inputs, m.cache, t)
 end
 
@@ -232,8 +235,28 @@ function (m::SystemModel{MassMatrixModel, HasDelays, C})(
     p,
     t,
 ) where {C <: Cache, T <: ForwardDiff.Dual}
+    update_input_signals!(m.inputs, ForwardDiff.value(t))
     cache = JacobianCache{T}(system_mass_matrix!, m.inputs)
     system_mass_matrix!(du, convert(Vector{T}, u), h, m.inputs, cache, t)
+    _add_signal_slopes!(du, m, u, h, t)
+    return
+end
+
+# Step of the forward difference with respect to time
+_get_time_step(t::Float64) = 1e-6 * max(1.0, abs(t))
+
+# The offsets of the signals hold no dual numbers, so their slopes come from a difference.
+function _add_signal_slopes!(du, m::SystemModel{MassMatrixModel, HasDelays}, u, h, t)
+    isempty(m.inputs.input_signals) && return
+    t0 = ForwardDiff.value(t)
+    step = _get_time_step(t0)
+    before, after = similar(u), similar(u)
+    system_mass_matrix!(before, u, h, m.inputs, m.cache, t0)
+    update_input_signals!(m.inputs, t0 + step)
+    system_mass_matrix!(after, u, h, m.inputs, m.cache, t0)
+    update_input_signals!(m.inputs, t0)
+    du .+= (after .- before) ./ step .* (t - t0)
+    return
 end
 
 function system_mass_matrix!(

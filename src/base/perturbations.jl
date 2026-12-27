@@ -1,266 +1,71 @@
-abstract type Perturbation end
-
 """
-    mutable struct BranchTrip <: Perturbation
-        time::Float64
-        branch_type::Type{<:[`PowerSystems.ACBranch`](@extref)}
-        branch_name::String
-    end
+    BusFault(time::Float64, clearing_time::Float64, bus::Int; r::Float64 = 0.0, x::Float64 = 0.0)
 
-A BranchTrip completely disconnects a static branch from the system: a line, a transformer with two windings, a series compensator or a closed breaker. A branch in `dynamic_branches` or a `PowerSystems.ThreeWindingTransformer` gives an error.
-A second trip of the same branch changes nothing, and a [`BranchImpedanceChange`](@ref) with multiplier 1.0 connects a line again.
-**Note:** Islanding is currently not supported in `PowerSimulationsDynamics.jl`. If a [`BranchTrip`](@ref) isolates a generation unit, the system may diverge due to the isolated generator.
+A three-phase fault: a shunt of impedance `r + jx` from a bus to ground, removed at the clearing time.
+Use a [`BranchTrip`](@ref) at the clearing time to clear the fault with the trip of a line.
+
+The impedance cannot be zero, because a bolted fault has no finite admittance. An impedance of 1e-4 per unit gives almost the same currents.
+A [`NetworkSwitch`](@ref) during the fault does not clear it.
+The fault is an event between phasors, so its current stops at the clearing time.
 
 # Arguments:
 
-- `time::Float64` : Defines when the Branch Trip will happen. This time should be inside the time span considered in the Simulation
-- `branch_tipe::Type{<:PowerSystems.ACBranch}` : Branch type (subtype of [`PowerSystems.ACBranch`](@extref))
-- `branch_name::String` : User defined name for identifying the branch
+- `time::Float64` : Defines when the fault starts. It must be later than the start of the simulation
+- `clearing_time::Float64` : Defines when the fault ends. It must be later than `time`
+- `bus::Int` : Number of the bus in the `System`
+- `r::Float64` : Fault resistance in per unit on the system base
+- `x::Float64` : Fault reactance in per unit on the system base
 """
-mutable struct BranchTrip <: Perturbation
+struct BusFault <: Perturbation
     time::Float64
-    branch_type::Type{<:PSY.ACBranch}
-    branch_name::String
-end
-
-"""
-    mutable struct BranchImpedanceChange <: Perturbation
-        time::Float64
-        branch_type::Type{<:PSY.ACBranch}
-        branch_name::String
-        multiplier::Float64
-    end
-
-A BranchImpedanceChange multiplies the series impedance of a line, `r` and `x`, by a user defined multiplier. The shunts of the line, such as line charging, do not change. Currently there is only support for static lines, [`PowerSystems.Line`](@extref).
-Future releases will provide support for a Dynamic Line.
-The multiplier always refers to the impedance in the `System`, also after other changes of the same line. After a [`BranchTrip`](@ref), the change connects the line again with the new impedance and its shunts.
-
-# Arguments:
-
-- `time::Float64` : Defines when the Branch Impedance Change will happen. This time should be inside the time span considered in the Simulation
-- `branch_tipe::Type{<:PowerSystems.ACBranch}` : Branch type (subtype of [`PowerSystems.ACBranch`](@extref))
-- `branch_name::String` : User defined name for identifying the branch
-- `multiplier::Float64` : Factor on the series impedance of the line. It must be larger than zero. For example, 2.0 doubles the impedance, and 0.5 represents two equal circuits in parallel.
-"""
-mutable struct BranchImpedanceChange <: Perturbation
-    time::Float64
-    branch_type::Type{<:PSY.ACBranch}
-    branch_name::String
-    multiplier::Float64
-end
-
-function _get_branch_for_perturbation(
-    inputs::SimulationInputs,
-    sys::PSY.System,
-    perturbation::T,
-) where {T <: Perturbation}
-    branch = PSY.get_component(perturbation.branch_type, sys, perturbation.branch_name)
-    if isnothing(branch) || !_is_connected(branch)
-        throw(
-            IS.ConflictingInputsError(
-                "Branch $(perturbation.branch_type) $(perturbation.branch_name) not existent or unavailable in the system. Use PSY.show_components(system, $(perturbation.branch_type)) to check valid component names",
-            ),
-        )
-    end
-    if any(wrapper -> get_branch(wrapper) === branch, get_dynamic_branches(inputs))
-        throw(
-            IS.ConflictingInputsError(
-                "$T supports only static branches, and $(perturbation.branch_name) is a dynamic branch. Take it out of `dynamic_branches`.",
-            ),
-        )
-    end
-    return branch
-end
-
-function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::BranchImpedanceChange)
-    if !(pert.multiplier > 0.0)
-        throw(
-            IS.ConflictingInputsError(
-                "The multiplier of a BranchImpedanceChange must be larger than zero, and it is $(pert.multiplier). Use a BranchTrip to disconnect the branch.",
-            ),
-        )
-    end
-    branch = _get_branch_for_perturbation(inputs, sys, pert)
-    if !isa(branch, PSY.Line)
-        throw(
-            IS.ConflictingInputsError(
-                "BranchImpedanceChange supports only static lines, and $(PSY.get_name(branch)) is a $(typeof(branch)).",
-            ),
-        )
-    end
-    # The series admittance goes from y to y / multiplier.
-    z = complex(PSY.get_r(branch, u"SU"), PSY.get_x(branch, u"SU"))
-    Δy = (1.0 / pert.multiplier - 1.0) / z
-    entries =
-        _branch_entries(branch, get_network_reduction_data(inputs)) .+ (Δy, -Δy, -Δy, Δy)
-    return _branch_affect(branch, entries)
-end
-
-function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::BranchTrip)
-    branch = _get_branch_for_perturbation(inputs, sys, pert)
-    return _branch_affect(branch, ntuple(_ -> zero(ComplexF64), 4))
-end
-
-function _branch_affect(branch::PSY.ACBranch, entries::NTuple{4, ComplexF64})
-    return (integrator) -> begin
-        @debug "Changing the entries of branch $(PSY.get_name(branch)) in the Ybus" entries
-        ybus_update!(integrator.p, branch, entries)
+    clearing_time::Float64
+    bus::Int
+    r::Float64
+    x::Float64
+    function BusFault(time, clearing_time, bus; r = 0.0, x = 0.0)
+        if !(clearing_time > time)
+            throw(
+                IS.ConflictingInputsError(
+                    "The clearing time of a BusFault must be later than its time, and they are $clearing_time and $time.",
+                ),
+            )
+        end
+        if !(0.0 <= r < Inf && 0.0 <= x < Inf)
+            throw(
+                IS.ConflictingInputsError(
+                    "The impedance of a BusFault cannot be negative or infinite, and it is r = $r, x = $x.",
+                ),
+            )
+        end
+        if iszero(r) && iszero(x)
+            throw(
+                IS.ConflictingInputsError(
+                    "The impedance of a BusFault cannot be zero. For a bolted fault, use a small value such as r = 1e-4.",
+                ),
+            )
+        end
+        return new(time, clearing_time, bus, r, x)
     end
 end
 
-_branch_affect(branch::PSY.ThreeWindingTransformer, ::NTuple{4, ComplexF64}) = throw(
-    IS.ConflictingInputsError(
-        "BranchTrip does not support a ThreeWindingTransformer, and $(PSY.get_name(branch)) is one.",
-    ),
-)
-
-"""
-Entries `(Y11, Y12, Y21, Y22)` that `branch` adds to the Ybus.
-"""
-_branch_entries(branch::PSY.ACBranch, nr::PNM.NetworkReductionData) =
-    ComplexF64.(PNM.ybus_branch_entries(branch, nr))
-
-# `ybus` holds the transpose of the admittance matrix. See `transform_ybus_to_rectangular`.
-function ybus_update!(
-    ybus::SparseArrays.SparseMatrixCSC{Float32, Int},
-    branch::PSY.ACBranch,
+function _get_fault_bus_ix(
+    fault::BusFault,
     lookup::Dict{Int, Int},
-    (Y11, Y12, Y21, Y22)::NTuple{4, ComplexF64},
+    network_reduction_data::PNM.NetworkReductionData,
 )
-    arc = PSY.get_arc(branch)
-    from = lookup[PSY.get_number(PSY.get_from(arc))]
-    to = lookup[PSY.get_number(PSY.get_to(arc))]
-    n = length(lookup)
-    for (row, col, Y) in
-        ((from, from, Y11), (to, from, Y12), (from, to, Y21), (to, to, Y22))
-        ybus[row, col] += real(Y)
-        ybus[row, col + n] += imag(Y)
-        ybus[row + n, col] -= imag(Y)
-        ybus[row + n, col + n] += real(Y)
+    haskey(lookup, fault.bus) && return lookup[fault.bus]
+    buses = sort!(collect(keys(lookup)))
+    kept = PNM.get_mapped_bus_number(network_reduction_data, fault.bus)
+    advice = if kept == fault.bus
+        ""
+    else
+        " A network reduction merged it into the bus $kept, so put the fault there."
     end
-    return
-end
-
-# NOTE: A FixedAdmittance ybus_update! method intentionally does not exist.
-# FixedAdmittance is folded into the static Ybus by PNM.Ybus(sys) at build time
-# (see _wrap_static_injectors / _wrap_loads in simulation_inputs.jl) and is
-# never updated dynamically. If a FixedAdmittance perturbation is added in the
-# future, the new ybus_update! method must mirror the rectangular four-entry
-# pattern used for ACBranch above, since ybus_rectangular is real-valued Float32.
-
-# Set the entries of `branch` in the Ybus, whatever earlier perturbations did to it.
-function ybus_update!(
-    inputs::SimulationInputs,
-    branch::PSY.ACBranch,
-    entries::NTuple{4, ComplexF64},
-)
-    key = (typeof(branch), PSY.get_name(branch))
-    current = get(inputs.changed_branches, key) do
-        return _branch_entries(branch, get_network_reduction_data(inputs))
-    end
-    ybus_update!(get_ybus(inputs), branch, get_lookup(inputs), entries .- current)
-    inputs.changed_branches[key] = entries
-    return
-end
-
-"""
-    function NetworkSwitch(
-        time::Float64,
-        ybus::SparseArrays.SparseMatrixCSC{Complex{Float64}, Int},
+    throw(
+        IS.ConflictingInputsError(
+            "The bus $(fault.bus) of a BusFault is not in the network of the simulation, which has $(length(buses)) buses, such as $(join(first(buses, 3), ", ")).$advice",
+        ),
     )
-
-Allows to modify directly the admittance matrix, Ybus, used in the Simulation.
-This allows the user to perform branch modifications, three phase faults (with impedance larger than zero) or branch trips, as long as the new Ybus provided captures that perturbation.
-The new Ybus replaces all earlier changes. A later [`BranchTrip`](@ref) or [`BranchImpedanceChange`](@ref) takes the line as it is in the `System`, so the new Ybus must contain that line without changes.
-
-# Arguments:
-
-- `time::Float64` : Defines when the Network Switch will happen. This time should be inside the time span considered in the Simulation
-- `ybus` : Complex admittance matrix, as a `PowerNetworkMatrices.Ybus` or a `SparseMatrixCSC{Complex{Float32}, Int}`. It must not have the dynamic branches and the constant impedance loads (`include_constant_impedance_loads = false`), because the simulation has its own model of them. A warning tells if it has them, but not for a branch if the switch also changes a static branch between the same buses, and not for a load if the switch also adds a shunt, such as a fault, at its bus
-"""
-mutable struct NetworkSwitch <: Perturbation
-    time::Float64
-    ybus_rectangular::SparseArrays.SparseMatrixCSC{Float32, Int}
-    function NetworkSwitch(
-        time::Float64,
-        ybus::SparseArrays.SparseMatrixCSC{Complex{Float32}, Int},
-    )
-        n_bus = size(ybus)[1]
-        sub_nets = PNM.find_subnetworks(ybus, collect(1:n_bus))
-        length(sub_nets) > 1 && throw(IS.DataFormatError("Network not connected"))
-        # TODO: Improve performance here
-        ybus_rect = transform_ybus_to_rectangular(ybus)
-        new(time, ybus_rect)
-    end
-end
-
-function NetworkSwitch(time::Float64, ybus::PNM.Ybus)
-    return NetworkSwitch(time, ybus.data)
-end
-
-# The simulation has its own model of the dynamic branches. If the new Ybus has them too, its change
-# between their buses is their admittance.
-function _warn_double_branches(change, inputs::SimulationInputs)
-    n_buses = get_bus_count(inputs)
-    branches = get_dynamic_branches(inputs)
-    ybus = zero(change)
-    for wrapper in branches
-        branch = get_branch(wrapper)
-        entries = _branch_entries(branch, get_network_reduction_data(inputs))
-        ybus_update!(ybus, branch, get_lookup(inputs), entries)
-    end
-    names = String[]
-    for wrapper in branches
-        from, to = get_bus_ix_from(wrapper), get_bus_ix_to(wrapper)
-        entries = [to, to + n_buses]
-        if isapprox(change[from, entries], ybus[from, entries]; rtol = 1e-3)
-            push!(names, PSY.get_name(wrapper))
-        end
-    end
-    isempty(names) && return
-    @warn "The Ybus of a NetworkSwitch has the dynamic branches $(join(names, ", ")), so they act twice after the switch. Build the Ybus from a System without them."
-    return
-end
-
-# The simulation has its own model of the loads. A line without a tap changes the sum of a row of
-# the Ybus only by its shunts, so the sum tells if the new Ybus has the loads of the bus too.
-function _warn_double_loads(change, inputs::SimulationInputs, sys::PSY.System)
-    n_buses = get_bus_count(inputs)
-    loads = zeros(ComplexF64, n_buses)
-    names = fill("", n_buses)
-    for load in PSY.get_available_components(PSY.StandardLoad, sys)
-        P = PSY.get_impedance_active_power(load, u"SU")
-        Q = PSY.get_impedance_reactive_power(load, u"SU")
-        ix = get_lookup(inputs)[PSY.get_number(PSY.get_bus(load))]
-        loads[ix] += complex(P, -Q)
-        names[ix] = PSY.get_name(PSY.get_bus(load))
-    end
-    # The matrix is transposed: the columns of a bus are the real and the imaginary part of its row
-    sums = vec(sum(change[1:n_buses, :]; dims = 1))
-    is_double = map(enumerate(loads)) do (ix, load)
-        G, B = sums[ix], sums[ix + n_buses]
-        iszero(real(load)) &&
-            return !iszero(load) && isapprox(B, imag(load); rtol = 1e-3)
-        return isapprox(G, real(load); rtol = 1e-3)
-    end
-    any(is_double) || return
-    @warn "The Ybus of a NetworkSwitch has the constant impedance loads of $(join(names[is_double], ", ")), so they act twice after the switch. Build the PowerNetworkMatrices.Ybus with include_constant_impedance_loads = false."
-    return
-end
-
-function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::NetworkSwitch)
-    change = pert.ybus_rectangular - get_ybus(inputs)
-    _warn_double_branches(change, inputs)
-    _warn_double_loads(change, inputs, sys)
-    return (integrator) -> begin
-        # TODO: This code can be more performant using SparseMatrix methods
-        for (i, v) in enumerate(pert.ybus_rectangular)
-            @debug "Changing Ybus network"
-            integrator.p.ybus_rectangular[i] = v
-        end
-        empty!(integrator.p.changed_branches)
-        return
-    end
 end
 
 """
@@ -273,6 +78,8 @@ end
 
 A ControlReferenceChange allows to change the reference setpoint provided by a generator/inverter.
 
+The value replaces the setpoint, and the signal of a stabilizer is added to the new `V_ref`. For a step, start from the setpoint of the initial equilibrium, such as `get_V_ref(avr) + 0.01`. [`Simulation!`](@ref) writes this setpoint in the `System`.
+
 # Arguments:
 
 - `time::Float64` : Defines when the Control Reference Change will happen. This time should be inside the time span considered in the Simulation
@@ -281,8 +88,9 @@ A ControlReferenceChange allows to change the reference setpoint provided by a g
     - `:P_ref`: Modifies the active power reference setpoint.
     - `:V_ref`: Modifies the voltage magnitude reference setpoint (if used).
     - `:Q_ref`: Modifies the reactive power reference setpoint (if used).
-    - `:ω_ref`: Modifies the frequency setpoint.
-- `ref_value::Float64` : User defined value for setpoint reference.
+    - `:ω_ref`: Modifies the frequency setpoint (if used).
+  The build gives a warning for a signal that has no effect at the start of the simulation.
+- `ref_value::Float64` : New value, in per unit. A power is on the base power of the dynamic device.
 """
 mutable struct ControlReferenceChange <: Perturbation
     time::Float64
@@ -355,6 +163,43 @@ function _find_device_index(inputs::SimulationInputs, device::PSY.StaticInjectio
     return wrapped_device_ixs[1]
 end
 
+# `warned` has the names of the devices that already have this warning, `NetworkSwitch`,
+# `ReferenceBus` and the references that `_warn_reference_use` looked at.
+_check_reference_change(::Perturbation, inputs, x0, warned) = nothing
+function _check_reference_change(pert::ControlReferenceChange, inputs, x0, warned)
+    wrapper = get_dynamic_injectors(inputs)[_find_device_index(inputs, pert.device)]
+    # A device uses no reference after its trip.
+    get_connection_status(wrapper) < 1.0 ||
+        _with_idle_sides(inputs) do
+            _warn_reference_use(wrapper, inputs, x0, pert, warned)
+        end
+    return _check_reference_change(pert.device, pert, warned)
+end
+_check_reference_change(::PSY.DynamicInjection, pert, warned) = nothing
+_check_reference_change(inverter::PSY.DynamicInverter, pert, warned) =
+    _check_reference_change(PSY.get_inner_control(inverter), pert, warned)
+_check_reference_change(::PSY.InnerControl, pert, warned) = nothing
+function _check_reference_change(::PSY.RECurrentControlB, pert, warned)
+    name = PSY.get_name(pert.device)
+    pert.signal == :P_ref && pert.ref_value < 0.0 && name ∉ warned || return
+    push!(warned, name)
+    @warn "Device $name: the ControlReferenceChange at $(pert.time) s sets `P_ref` = $(pert.ref_value), and RECurrentControlB cannot take active power from the network. The lower limit of its active current is zero."
+    return
+end
+
+# A warning and not an error, because a limit that hides a reference at the start can release it.
+function _warn_reference_use(wrapper, inputs, x0, pert, warned)
+    name = PSY.get_name(wrapper)
+    label = "$name $(repr(pert.signal))"
+    label in warned && return
+    push!(warned, label)
+    acts(signal) = !isnothing(_first_effective_step(wrapper, inputs, x0, signal))
+    acts(pert.signal) && return
+    acting = filter(acts, ACCEPTED_CONTROL_REFS)
+    @warn "Device $name: the ControlReferenceChange at $(pert.time) s sets $(repr(pert.signal)), which has no effect at the start of the simulation. The references that act at the start: $(isempty(acting) ? "none" : join(repr.(acting), ", "))."
+    return
+end
+
 function get_affect(inputs::SimulationInputs, ::PSY.System, pert::ControlReferenceChange)
     wrapped_device_ix = _find_device_index(inputs, pert.device)
     return (integrator) -> begin
@@ -393,14 +238,19 @@ end
 
 function get_affect(inputs::SimulationInputs, ::PSY.System, pert::SourceBusVoltageChange)
     wrapped_device_ix = _find_device_index(inputs, pert.device)
+    if !(pert.signal in (:V_ref, :θ_ref))
+        throw(
+            IS.ConflictingInputsError(
+                "A SourceBusVoltageChange accepts the signals :V_ref and :θ_ref, and not $(repr(pert.signal)).",
+            ),
+        )
+    end
     return (integrator) -> begin
         wrapped_device = get_static_injectors(integrator.p)[wrapped_device_ix]
         if pert.signal == :V_ref
             set_V_ref(wrapped_device, pert.ref_value)
-        elseif pert.signal == :θ_ref
-            set_θ_ref(wrapped_device, pert.ref_value)
         else
-            error("Signal $signal not accepted as a control reference change in SourceBus")
+            set_θ_ref(wrapped_device, pert.ref_value)
         end
         return
     end
@@ -424,280 +274,191 @@ mutable struct GeneratorTrip <: Perturbation
     device::PSY.DynamicInjection
 end
 
+# After the trip the speed of the unit is zero, so all the phasors turn in a frame that stands still.
+_warn_reference_trip(::Perturbation, ::SimulationInputs, warned) = nothing
+function _warn_reference_trip(pert::GeneratorTrip, inputs::SimulationInputs, warned)
+    device = get_dynamic_injectors(inputs)[_find_device_index(inputs, pert.device)]
+    frame_ix = get_global_vars_update_pointers(inputs)[GLOBAL_VAR_SYS_FREQ_INDEX]
+    frame_ix in get_ix_range(device) && "ReferenceBus" ∉ warned || return
+    push!(warned, "ReferenceBus")
+    @warn "The network frame has the speed of $(PSY.get_name(device)), which a GeneratorTrip disconnects. The results stay correct, but the solver can need some hundred times more steps after the trip. Use `frequency_reference = ConstantFrequency()` in the Simulation."
+    return
+end
+
 function get_affect(inputs::SimulationInputs, ::PSY.System, pert::GeneratorTrip)
     wrapped_device_ix = _find_device_index(inputs, pert.device)
     return (integrator) -> begin
         wrapped_device = get_dynamic_injectors(integrator.p)[wrapped_device_ix]
         ix_range = get_ix_range(wrapped_device)
         @debug "Changing connection status $(PSY.get_name(wrapped_device)), setting states $ix_range to 0.0"
-        if integrator.du !== nothing
-            @debug "setting du $ix_range to 0.0"
-            integrator.du[ix_range] .= 0.0
-        end
         integrator.u[ix_range] .= 0.0
         set_connection_status(wrapped_device, 0)
     end
 end
 
 """
-    mutable struct LoadChange <: Perturbation
-        time::Float64
-        device::[`PowerSystems.ElectricLoad`](@extref)
-        signal::Symbol
-        ref_value::Float64
-    end
+    PerturbState(time::Float64, state::Tuple{String, Symbol}, value::Float64; is_absolute = false)
+    PerturbState(time::Float64, state::Int, value::Float64; is_absolute = false)
 
-A LoadChange allows to change the active or reactive power setpoint from a load.
+Allows the user to change the value of a differential state. An algebraic state gives an error, because the solver computes the algebraic states again after each perturbation.
 
 # Arguments:
 
-- `time::Float64` : Defines when the Load Change will happen. This time should be inside the time span considered in the Simulation
-- `device::Type{<:PowerSystems.ElectricLoad}` : Load device ([`PowerSystems.ElectricLoad`](@extref))
-- `signal::Symbol` : determines which reference setpoint will be modified. The accepted signals are:
-    - `:P_ref`: Modifies the active power reference setpoint.
-    - `:Q_ref`: Modifies the reactive power reference setpoint.
-- `ref_value::Float64` : User defined value for setpoint reference. It is in per unit of the base power of the load.
-"""
-mutable struct LoadChange <: Perturbation
-    time::Float64
-    device::PSY.ElectricLoad
-    signal::Symbol
-    ref_value::Float64
-
-    function LoadChange(
-        time::Float64,
-        device::PSY.ElectricLoad,
-        signal::Symbol,
-        ref_value::Float64,
-    )
-        # Currently I'm assumming P_ref and Q_ref are constant impedance to
-        if signal ∈ [:P_ref, :Q_ref]
-            @warn(
-                "P_ref and Q_ref signals will be deprecated. It will be assumed as a change in constant impedance for StandardLoads and a change in constant power for PowerLoads. Allowed signals are $(ACCEPTED_LOADCHANGE_REFS)"
-            )
-        end
-        if signal ∉ ACCEPTED_LOADCHANGE_REFS
-            error("Signal $signal not accepted as a control reference change in Loads")
-        end
-        new(time, device, signal, ref_value)
-    end
-end
-
-function _find_device_index(inputs::SimulationInputs, device::PSY.ElectricLoad)
-    wrapped_devices = get_static_loads(inputs)
-    wrapped_device_ixs = findall(x -> _is_same_device(x, device), wrapped_devices)
-    if isempty(wrapped_device_ixs)
-        error(
-            "Device $(typeof(device))-$(PSY.get_name(device)) not found in the simulation inputs",
-        )
-    end
-    return wrapped_device_ixs[1]
-end
-
-# Term of the load model that each signal of a LoadChange sets
-_load_signals(::Union{ConstantPowerLoads, PSY.ExponentialLoad}) =
-    (P_ref = :P_power, P_ref_power = :P_power, Q_ref = :Q_power, Q_ref_power = :Q_power)
-_load_signals(::ZIPLoads) = (
-    P_ref = :P_impedance,
-    P_ref_impedance = :P_impedance,
-    P_ref_power = :P_power,
-    P_ref_current = :P_current,
-    Q_ref = :Q_impedance,
-    Q_ref_impedance = :Q_impedance,
-    Q_ref_power = :Q_power,
-    Q_ref_current = :Q_current,
-)
-_load_signals(ld::PSY.ElectricLoad) = error(
-    "The load type of load $(PSY.get_name(ld)) is not supported for a LoadChange perturbation",
-)
-
-# Terms of a load in the data of the System, on the base of the load
-_load_terms(ld::Union{ConstantPowerLoads, PSY.ExponentialLoad}) =
-    Dict(
-        :P_power => PSY.get_active_power(ld, u"CU"),
-        :Q_power => PSY.get_reactive_power(ld, u"CU"),
-    )
-_load_terms(ld::ZIPLoads) = Dict(
-    :P_power => PSY.get_constant_active_power(ld, u"CU"),
-    :P_current => PSY.get_current_active_power(ld, u"CU"),
-    :P_impedance => PSY.get_impedance_active_power(ld, u"CU"),
-    :Q_power => PSY.get_constant_reactive_power(ld, u"CU"),
-    :Q_current => PSY.get_current_reactive_power(ld, u"CU"),
-    :Q_impedance => PSY.get_impedance_reactive_power(ld, u"CU"),
-)
-
-_load_key(ld::PSY.ElectricLoad) = (typeof(ld), PSY.get_name(ld))
-
-# The load of the perturbation can be in the System of the user, and the simulation has a copy.
-_get_simulation_load(sys::PSY.System, ld::PSY.ElectricLoad) =
-    PSY.get_component(typeof(ld), sys, PSY.get_name(ld))
-
-# Set a term of a load, on the base of the load. The wrapper has the sum of the loads at the bus,
-# and `changed_loads` the present terms of each load that a perturbation changed.
-function _set_load_term!(
-    inputs::SimulationInputs,
-    wrapper::StaticLoadWrapper,
-    ld::PSY.ElectricLoad,
-    term::Symbol,
-    value::Float64,
-    base_power_conversion::Float64,
-)
-    terms = get!(() -> _load_terms(ld), inputs.changed_loads, _load_key(ld))
-    change = (value - terms[term]) * base_power_conversion
-    setproperty!(wrapper, term, getproperty(wrapper, term) + change)
-    terms[term] = value
-    return
-end
-
-function _set_load_term!(
-    ::SimulationInputs,
-    wrapper::StaticLoadWrapper,
-    ld::PSY.ExponentialLoad,
-    term::Symbol,
-    value::Float64,
-    base_power_conversion::Float64,
-)
-    params = get_exp_params(wrapper)[get_exp_names(wrapper)[PSY.get_name(ld)]]
-    field = term == :P_power ? :P_exp : :Q_exp
-    setproperty!(params, field, value * base_power_conversion)
-    return
-end
-
-function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadChange)
-    ld = _get_simulation_load(sys, pert.device)
-    if !PSY.get_available(ld)
-        @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
-        return Returns(nothing)
-    end
-    wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
-    term = get(_load_signals(ld), pert.signal, nothing)
-    if isnothing(term)
-        error(
-            "Signal $(pert.signal) is not accepted for $(typeof(ld)) $(PSY.get_name(ld)). Use one of $(keys(_load_signals(ld))).",
-        )
-    end
-    base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(sys)
-    return (integrator) -> begin
-        wrapper = get_static_loads(integrator.p)[wrapped_device_ix]
-        @debug "Changing load $(PSY.get_name(ld)) $(pert.signal) to $(pert.ref_value)"
-        _set_load_term!(
-            integrator.p,
-            wrapper,
-            ld,
-            term,
-            pert.ref_value,
-            base_power_conversion,
-        )
-        return
-    end
-end
-
-"""
-    mutable struct LoadTrip <: Perturbation
-        time::Float64
-        device::[`PowerSystems.ElectricLoad`](@extref)
-    end
-
-A `LoadTrip` allows the user to disconnect a load from the system.
-
-# Arguments:
-
-- `time::Float64` : Defines when the Generator Trip will happen. This time should be inside the time span considered in the Simulation
-- `device::Type{<:PowerSystems.ElectricLoad}` : Load to disconnect ([`PowerSystems.ElectricLoad`](@extref))
-"""
-mutable struct LoadTrip <: Perturbation
-    time::Float64
-    device::PSY.ElectricLoad
-end
-
-function _trip_load!(
-    inputs::SimulationInputs,
-    wrapper::StaticLoadWrapper,
-    ld::PSY.ElectricLoad,
-    base_power_conversion::Float64,
-)
-    for term in keys(_load_terms(ld))
-        _set_load_term!(inputs, wrapper, ld, term, 0.0, base_power_conversion)
-    end
-    return
-end
-
-function _trip_load!(
-    ::SimulationInputs,
-    wrapper::StaticLoadWrapper,
-    ld::PSY.ExponentialLoad,
-    ::Float64,
-)
-    exp_names = get_exp_names(wrapper)
-    tripped_ix = pop!(exp_names, PSY.get_name(ld))
-    deleteat!(get_exp_params(wrapper), tripped_ix)
-    map!(ix -> ix > tripped_ix ? ix - 1 : ix, values(exp_names))
-    return
-end
-
-function get_affect(inputs::SimulationInputs, sys::PSY.System, pert::LoadTrip)
-    ld = _get_simulation_load(sys, pert.device)
-    if !PSY.get_available(ld)
-        @error("Load $(PSY.get_name(ld)) is unavailable. Perturbation ignored")
-        return Returns(nothing)
-    end
-    wrapped_device_ix = _find_zip_load_ix(inputs, pert.device)
-    base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(sys)
-    return (integrator) -> begin
-        wrapper = get_static_loads(integrator.p)[wrapped_device_ix]
-        @debug "Removing load $(PSY.get_name(ld))"
-        _trip_load!(integrator.p, wrapper, ld, base_power_conversion)
-        return
-    end
-end
-
-function _find_zip_load_ix(
-    inputs::SimulationInputs,
-    device::U,
-) where {U <: Union{ConstantPowerLoads, ZIPLoads, PSY.ExponentialLoad}}
-    if !isnothing(PSY.get_dynamic_injector(device))
-        throw(
-            IS.ConflictingInputsError(
-                "$(typeof(device)) $(PSY.get_name(device)) has a dynamic model, so a LoadChange or a LoadTrip cannot change it. Use a GeneratorTrip of its dynamic model to disconnect it.",
-            ),
-        )
-    end
-    wrapped_devices = get_static_loads(inputs)
-    bus_affected = PSY.get_bus(device)
-    wrapped_device_ixs =
-        findall(x -> PSY.get_name(x) == PSY.get_name(bus_affected), wrapped_devices)
-    if isempty(wrapped_device_ixs)
-        error(
-            "Device $(typeof(device))-$(PSY.get_name(device)) not found in the simulation inputs",
-        )
-    else
-        IS.@assert_op length(wrapped_device_ixs) == 1
-    end
-    return wrapped_device_ixs[1]
-end
-
-"""
-    function PerturbState(
-        time::Float64,
-        index::Int,
-        value::Float64,
-    )
-Allows the user to modify the state `index` by adding `value`. The user should modify dynamic states only, since algebraic state may require to do a reinitialization.
-# Arguments:
 - `time::Float64` : Defines when the modification of the state will happen. This time should be inside the time span considered in the Simulation.
-- `index::Int` : Defines which state index you want to modify
-- `value::Float64` : Defines how much the state will increase in value
+- `state` : The name of the device and the symbol of its state, such as `("generator-102-1", :ω)`, or the index of the state.
+- `value::Float64` : The value to add to the state, or its new value if `is_absolute` is true.
+- `is_absolute::Bool` : Default `false`.
 """
 mutable struct PerturbState <: Perturbation
     time::Float64
-    index::Int
+    state::Union{Int, Tuple{String, Symbol}}
     value::Float64
+    is_absolute::Bool
 end
 
-function get_affect(::SimulationInputs, ::PSY.System, pert::PerturbState)
+PerturbState(time, state, value; is_absolute::Bool = false) =
+    PerturbState(time, state, value, is_absolute)
+
+_get_state_index(::SimulationInputs, index::Int) = index
+
+_get_state_index(inputs::SimulationInputs, (name, state)::Tuple{String, Symbol}) =
+    get_state_index(inputs, name, state)
+
+function get_affect(inputs::SimulationInputs, ::PSY.System, pert::PerturbState)
+    index = _get_state_index(inputs, pert.state)
+    if !get(get_DAE_vector(inputs), index, false)
+        throw(
+            IS.ConflictingInputsError(
+                "PerturbState cannot change the state $(pert.state), because it is not a differential state. The solver computes the algebraic states again after each perturbation.",
+            ),
+        )
+    end
     return (integrator) -> begin
         @debug "Modifying state"
-        integrator.u[pert.index] += pert.value
+        integrator.u[index] =
+            pert.value + (pert.is_absolute ? 0.0 : integrator.u[index])
         return
     end
+end
+
+"""
+    struct InputSignal <: Perturbation
+        input::ControlInput
+        f::Function
+        times::Vector{Float64}
+    end
+
+    InputSignal(input::ControlInput, f::Function)
+
+Adds `f(t)` to a control signal during the whole simulation, with `t` in seconds.
+[`ControlReferenceChange`](@ref) on the same signal changes the value to which `f(t)` is added.
+
+The simulation starts from the steady state without the signal, so `f(0)` should be zero.
+If `f` jumps, give the times of the jumps, so the solver stops there. A step at 1 s is
+`InputSignal(input, t -> t >= 1.0 ? 0.01 : 0.0, [1.0])`.
+
+# Arguments:
+
+- `input::ControlInput` : Signal that changes. See [`ControlInput`](@ref) for the signals and units.
+- `f::Function` : Function of time that returns the value to add
+- `times::Vector{Float64}` : Default empty. Times where `f` jumps
+"""
+struct InputSignal <: Perturbation
+    input::ControlInput
+    f::Function
+    times::Vector{Float64}
+end
+
+InputSignal(input::ControlInput, f::Function) = InputSignal(input, f, Float64[])
+
+"""
+    StateEvent(output::ControlOutput, action::Function; below::Float64, delay::Float64 = 0.0)
+    StateEvent(output::ControlOutput, action::Function; above::Float64, delay::Float64 = 0.0)
+
+A perturbation that acts when a condition becomes true during the simulation, such as an undervoltage trip:
+
+```julia
+StateEvent(ControlOutput("BUS 3", :Vm), t -> GeneratorTrip(t, generator); below = 0.8, delay = 0.2)
+```
+
+The condition is true while `output` is below or above the limit. It can become true in three ways: it crosses the
+limit, it jumps over the limit at another perturbation, or it is true at the start of the simulation.
+When it has been true for `delay` seconds without a break, the action runs. If it ends earlier, the timer goes back to zero.
+
+A state event acts once. It does not act again if the condition ends and comes back.
+The condition of a device is not true after the trip of this device.
+[`get_state_event_times`](@ref) gives the events that acted and their times.
+A perturbation after the end of the simulation gives a warning and does not act.
+
+# Arguments:
+
+- `output::ControlOutput` : Quantity of the condition. See [`ControlOutput`](@ref) for the signals and units
+- `action::Function` : Function that receives the time when the event acts and returns a perturbation for this time, or a vector of them. With two arguments, `(t, x) -> ...`, it also receives the state vector before the action, in the order of the solver. See [State Events](@ref) for the index of a state. A later time models a delay of the trip, such as `t -> GeneratorTrip(t + 0.05, generator)`. A perturbation cannot be an [`InputSignal`](@ref) or a `StateEvent`. The build of the simulation also calls the function, with the initial state, so it must not change anything
+- `below::Float64` or `above::Float64` : Limit of the output, in its units. Give one of them. It should not be the steady state value of the output, because rounding errors then cross it
+- `delay::Float64` : Default 0. Time in seconds that the condition must hold before the action runs
+"""
+struct StateEvent <: Perturbation
+    output::ControlOutput
+    action::Function
+    is_above::Bool
+    limit::Float64
+    delay::Float64
+    function StateEvent(
+        output::ControlOutput,
+        action::Function;
+        below = nothing,
+        above = nothing,
+        delay = 0.0,
+    )
+        if isnothing(below) == isnothing(above)
+            throw(
+                IS.ConflictingInputsError(
+                    "A StateEvent needs one limit: give `below` or `above`, and not both.",
+                ),
+            )
+        end
+        limit = something(below, above)
+        if !isfinite(limit)
+            throw(
+                IS.ConflictingInputsError(
+                    "The limit of a StateEvent must be a finite number, and it is $limit.",
+                ),
+            )
+        end
+        if !(0.0 <= delay < Inf)
+            throw(
+                IS.ConflictingInputsError(
+                    "The delay of a StateEvent cannot be negative or infinite, and it is $delay.",
+                ),
+            )
+        end
+        return new(output, action, !isnothing(above), limit, delay)
+    end
+end
+
+StateEvent(::ControlOutput, action::Perturbation; kwargs...) = throw(
+    IS.ConflictingInputsError(
+        "The action of a StateEvent is a function of the time, such as `t -> $(nameof(typeof(action)))(t, ...)`, because the time is not known before the run.",
+    ),
+)
+
+function _add_input_signal!(
+    inputs::SimulationInputs,
+    x::Vector{Float64},
+    pert::InputSignal,
+    t_start::Float64,
+)
+    signal = pert.input.signal
+    offsets = get_input_offsets(_get_input_device(inputs, x, pert.input))
+    if any(s -> s.offsets === offsets && s.signal == signal, inputs.input_signals)
+        throw(
+            IS.ConflictingInputsError(
+                "Two InputSignal perturbations use $(repr(signal)) of $(pert.input.device). Add their functions into one.",
+            ),
+        )
+    end
+    times = sort(pert.times)
+    active = ActiveSignal(offsets, signal, pert.f, times, count(<=(t_start), times))
+    push!(inputs.input_signals, active)
+    return active
 end

@@ -27,16 +27,15 @@ end
 
 ### Inner Controllers ###
 
+#Q_Flag = 0
 # As in PSS/E, a V_ref0 of zero in the data means the voltage at the start of the simulation.
 _start_voltage(dynamic_device::DynamicWrapper, inner_control::PSY.RECurrentControlB) =
     get(get_ext(dynamic_device), "V_ref0", PSY.get_V_ref0(inner_control))::Float64
 
 # Reactive current that the error of the terminal voltage adds
 function _get_reactive_injection(inner_control::PSY.RECurrentControlB, V_ref0, Vt_filt)
-    dbd1, dbd2 = PSY.get_dbd_pnts(inner_control)
-    I_ql1, I_qh1 = PSY.get_Iqinj_lim(inner_control)
-    V_err = deadband_function(V_ref0 - Vt_filt, dbd1, dbd2)
-    return clamp(PSY.get_K_qv(inner_control) * V_err, I_ql1, I_qh1)
+    V_err = deadband_function(V_ref0 - Vt_filt, PSY.get_dbd_pnts(inner_control)...)
+    return clamp(PSY.get_K_qv(inner_control) * V_err, PSY.get_Iqinj_lim(inner_control)...)
 end
 
 function _set_start_voltage!(
@@ -51,18 +50,17 @@ end
 """
 Set the values of `device` that the data leaves to the start, from the initial conditions `x0`.
 """
-_set_start_values!(::DynamicWrapper, x0) = nothing
-_set_start_values!(device::DynamicWrapper{<:PSY.DynamicInverter}, x0) =
-    _set_start_values!(device, PSY.get_inner_control(device), x0)
-_set_start_values!(device::DynamicWrapper{<:PSY.DynamicGenerator}, x0) =
-    _set_start_values!(device, PSY.get_excitation_system_dynamics(device), x0)
-_set_start_values!(::DynamicWrapper, ::PSY.DynamicComponent, x0) = nothing
-_set_start_values!(device::DynamicWrapper, control::PSY.RECurrentControlB, x0) =
+_set_start_values!(::DynamicWrapper, inputs, x0) = nothing
+_set_start_values!(device::DynamicWrapper{<:PSY.DynamicInverter}, inputs, x0) =
+    _set_start_values!(device, PSY.get_inner_control(device), inputs, x0)
+_set_start_values!(device::DynamicWrapper{<:PSY.DynamicGenerator}, inputs, x0) =
+    _set_start_values!(device, PSY.get_excitation_system_dynamics(device), inputs, x0)
+_set_start_values!(::DynamicWrapper, ::PSY.DynamicComponent, inputs, x0) = nothing
+_set_start_values!(device::DynamicWrapper, control::PSY.RECurrentControlB, inputs, x0) =
     _set_start_voltage!(device, control, x0[get_global_index(device)[:Vt_filt]])
-
-#Q_Flag = 0
 function _set_start_values!(
     device::DynamicWrapper{PSY.AggregateDistributedGenerationA},
+    inputs,
     x0,
 )
     V_data = PSY.get_V_ref(get_device(device))

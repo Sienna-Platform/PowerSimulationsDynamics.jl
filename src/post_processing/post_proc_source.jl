@@ -1,6 +1,21 @@
-_is_source_change(::Perturbation, ::String) = false
-_is_source_change(pert::SourceBusVoltageChange, name::String) =
-    PSY.get_name(pert.device) == name
+_check_source(::PSY.Source, ::String) = nothing
+_check_source(::PSY.StaticInjection, name::String) =
+    error("Device $(name) is not a Source.")
+_check_source(::Nothing, name::String) = error("Device $(name) not found in the system")
+
+_new_source_value(::Perturbation, ::String, ::Symbol) = nothing
+_new_source_value(pert::SourceBusVoltageChange, name::String, signal::Symbol) =
+    PSY.get_name(pert.device) == name && pert.signal === signal ? pert.ref_value : nothing
+
+# `initial_value`, then the value of each SourceBusVoltageChange of the source
+function _source_reference_series(res::SimulationResults, name, signal, initial_value, ts)
+    series = fill(initial_value, length(ts))
+    for (time, pert) in get_changes(res)
+        value = _new_source_value(pert, name, signal)
+        isnothing(value) || (series[_first_index_after(ts, time):end] .= value)
+    end
+    return series
+end
 
 """
 Function to obtain voltage and output currents for a source. It receives the simulation resutls and 
@@ -17,31 +32,28 @@ function post_proc_source_voltage_current_series(
     n_buses = length(bus_lookup)
     solution = res.solution
     device = PSY.get_component(PSY.StaticInjection, system, name)
-    if isnothing(device)
-        error("Device $(name) not found in the system")
-    end
-    if typeof(device) != PSY.Source
-        error("Device $(name) is not a Source.")
-    end
+    _check_source(device, name)
 
     base_conversion = PSY.get_base_power(system) / PSY.get_base_power(device)
     R_th = PSY.get_R_th(device, u"CU") * base_conversion
     X_th = PSY.get_X_th(device, u"CU") * base_conversion
     Z_sq = R_th^2 + X_th^2
 
-    bus_ix = get(bus_lookup, PSY.get_number(PSY.get_bus(device)), -1)
+    bus_ix = _get_bus_index(res, PSY.get_number(PSY.get_bus(device)))
 
     ts, Vb_R, Vb_I =
-        post_proc_voltage_series(solution, bus_ix, n_buses, dt, unique_timestamps)
+        post_proc_voltage_series(
+            solution,
+            bus_ix,
+            n_buses,
+            _sample_times(dt),
+            unique_timestamps,
+        )
 
-    Vt_sim = fill(PSY.get_internal_voltage(device, u"CU"), length(ts))
-    θt_sim = fill(PSY.get_internal_angle(device), length(ts))
-    for change in _get_events(pert -> _is_source_change(pert, name), res)
-        setpoint = change.signal == :V_ref ? Vt_sim : θt_sim
-        setpoint[_first_index_after(ts, change.time):end] .= change.ref_value
-    end
-    Vs_R = Vt_sim .* cos.(θt_sim)
-    Vs_I = Vt_sim .* sin.(θt_sim)
+    V0, θ0 = PSY.get_internal_voltage(device, u"CU"), PSY.get_internal_angle(device)
+    Vt = _source_reference_series(res, name, :V_ref, V0, ts)
+    θt = _source_reference_series(res, name, :θ_ref, θ0, ts)
+    Vs_R, Vs_I = Vt .* cos.(θt), Vt .* sin.(θt)
 
     I_R = R_th * (Vs_R .- Vb_R) / Z_sq + X_th * (Vs_I .- Vb_I) / Z_sq
     I_I = R_th * (Vs_I .- Vb_I) / Z_sq - X_th * (Vs_R .- Vb_R) / Z_sq

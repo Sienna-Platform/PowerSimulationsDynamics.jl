@@ -322,7 +322,7 @@ function _check_state_names(device::PSY.DynamicInjection)
 end
 
 """
-Throw an error when a unit has no dynamic model or a model that it cannot use, and when two dynamic
+Throw an error when a unit has no dynamic model or a model that it cannot use, or when two dynamic
 models, or two states of one model, have the same name.
 """
 function _check_dynamic_models(sys::PSY.System)

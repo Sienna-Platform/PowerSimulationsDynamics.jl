@@ -791,8 +791,16 @@ function initialize_avr!(
     end
 end
 
-function _set_start_values!(device::DynamicWrapper, avr::PSY.ST6B, x0)
-    _restore_parameter!(device, avr, "I_lr", PSY.get_I_lr(avr))
+# The limiter can act in a transient, so this is not an error.
+function _set_start_values!(device::DynamicWrapper, avr::PSY.ST6B, inputs, x0)
+    I_lr = PSY.get_I_lr(avr)
+    _restore_parameter!(device, avr, "I_lr", I_lr) && return
+    inner_vars = _evaluate_device(device, inputs, x0).inner_vars
+    ceiling = (I_lr * PSY.get_K_ci(avr) - inner_vars[Xad_Ifd_var]) * PSY.get_K_lr(avr)
+    Vr = inner_vars[Vf_var] / x0[get_global_index(device)[:Vm]]
+    Vr < ceiling - BOUNDS_TOLERANCE && return
+    name = PSY.get_name(device)
+    @warn "The field current limiter of the ST6B in $name acts at the given states, with I_lr = $I_lr. If the first simulation used another I_lr, build it with `Simulation!`, which keeps the value in the System, or set the I_lr that `get_setpoints` of the first simulation gives."
     return
 end
 

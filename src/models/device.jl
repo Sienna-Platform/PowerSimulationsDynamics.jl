@@ -45,7 +45,7 @@ function device!(
     t,
 ) where {DynG <: PSY.DynamicGenerator, T <: ACCEPTED_REAL_TYPES}
     if get_connection_status(dynamic_device) < 1.0
-        output_ode .= zero(T)
+        output_ode .= .-device_states
         return
     end
 
@@ -53,18 +53,22 @@ function device!(
     inner_vars[VI_gen_var] = voltage_i
 
     sys_ω = global_vars[GLOBAL_VAR_SYS_FREQ_INDEX]
+    input_offsets = get_input_offsets(dynamic_device)
 
     #Update Inner Vars
     _update_inner_vars!(device_states, output_ode, sys_ω, inner_vars, dynamic_device)
 
     #Obtain ODEs and Mechanical Power for Turbine Governor
     mdl_tg_ode!(device_states, output_ode, inner_vars, sys_ω, dynamic_device, h, t)
+    inner_vars[τm_var] += input_offsets.τm
 
     #Obtain ODEs for PSS
     mdl_pss_ode!(device_states, output_ode, inner_vars, sys_ω, dynamic_device, h, t)
+    inner_vars[V_pss_var] += input_offsets.V_pss
 
     #Obtain ODEs for AVR
     mdl_avr_ode!(device_states, output_ode, inner_vars, dynamic_device, h, t)
+    inner_vars[Vf_var] += input_offsets.Vf
 
     #Obtain ODEs for Machine
     mdl_machine_ode!(
@@ -165,7 +169,7 @@ function device!(
     t,
 ) where {DynI <: PSY.DynamicInverter, T <: ACCEPTED_REAL_TYPES}
     if get_connection_status(dynamic_device) < 1.0
-        output_ode .= zero(T)
+        output_ode .= .-device_states
         return
     end
 
@@ -253,7 +257,7 @@ function device!(
     t,
 ) where {T <: ACCEPTED_REAL_TYPES}
     if get_connection_status(dynamic_device) < 1.0
-        output_ode .= zero(T)
+        output_ode .= .-device_states
         return
     end
 
@@ -693,7 +697,7 @@ function device!(
     Sbase = get_system_base_power(dynamic_wrapper)
     f0 = get_system_base_frequency(dynamic_wrapper)
     if get_connection_status(dynamic_wrapper) < 1.0
-        output_ode .= zero(T)
+        output_ode .= .-device_states
         return
     end
 
@@ -777,7 +781,7 @@ function device!(
     Sbase = get_system_base_power(dynamic_wrapper)
     f0 = get_system_base_frequency(dynamic_wrapper)
     if get_connection_status(dynamic_wrapper) < 1.0
-        output_ode .= zero(T)
+        output_ode .= .-device_states
         return
     end
 
@@ -877,7 +881,7 @@ function device!(
     V_abs = sqrt(voltage_r^2 + voltage_i^2)
 
     if get_connection_status(dynamic_wrapper) < 1.0
-        output_ode .= zero(T)
+        output_ode .= .-device_states
         return
     end
 
@@ -984,7 +988,7 @@ function device!(
     f0 = get_system_base_frequency(dynamic_wrapper)
     V_ref = get_V_ref(dynamic_wrapper)
     if get_connection_status(dynamic_wrapper) < 1.0
-        output_ode .= zero(T)
+        output_ode .= .-device_states
         return
     end
 
@@ -1129,7 +1133,7 @@ function device!(
     t,
 ) where {T <: ACCEPTED_REAL_TYPES}
     if get_connection_status(dynamic_device) < 1.0
-        output_ode .= zero(T)
+        output_ode .= .-device_states
         return
     end
 

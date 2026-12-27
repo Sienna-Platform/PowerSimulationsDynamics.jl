@@ -1,3 +1,42 @@
+"""
+Static branch or shunt with entries in the Ybus. A shunt has the same bus at its two ends.
+"""
+struct NetworkElement
+    key::Tuple{DataType, String}
+    from_ix::Int
+    to_ix::Int
+    entries::NTuple{4, ComplexF64}
+end
+
+function NetworkElement(
+    branch::PSY.ACBranch,
+    lookup::Dict{Int, Int},
+    nr::PNM.NetworkReductionData,
+)
+    from, to = PNM.get_arc_tuple(branch, nr)
+    key = (typeof(branch), PNM.get_name(branch))
+    return NetworkElement(key, lookup[from], lookup[to], _branch_entries(branch, nr))
+end
+
+function NetworkElement(
+    shunt::PSY.FixedAdmittance,
+    lookup::Dict{Int, Int},
+    ::PNM.NetworkReductionData,
+)
+    ix = lookup[PSY.get_number(PSY.get_bus(shunt))]
+    key = (typeof(shunt), PSY.get_name(shunt))
+    return NetworkElement(key, ix, ix, (PSY.get_Y(shunt), 0.0im, 0.0im, 0.0im))
+end
+
+"""
+Part of the `entries` of an element that is at `row` and `col` of the admittance matrix.
+"""
+function _get_admittance(element::NetworkElement, entries, row::Int, col::Int)
+    from, to = element.from_ix, element.to_ix
+    positions = ((from, from), (from, to), (to, from), (to, to))
+    return sum(entries .* (positions .== Ref((row, col))))
+end
+
 struct SimulationInputs
     dynamic_injectors::Vector{DynamicWrapper{<:PSY.DynamicInjection}}
     static_injectors::Vector
@@ -11,29 +50,44 @@ struct SimulationInputs
     ode_range::UnitRange{Int}
     ybus_rectangular::SparseArrays.SparseMatrixCSC{Float32, Int}
     network_reduction_data::PNM.NetworkReductionData
-    # Ybus entries of the branches that perturbations changed in this run
+    # Entries in the Ybus of each branch that a perturbation changed, by type and name.
     changed_branches::Dict{Tuple{DataType, String}, NTuple{4, ComplexF64}}
-    # Terms of the loads that perturbations changed in this run, on the base of the load
+    # Sum of these changes, with the rounding of each branch in the Ybus.
+    ybus_changes::SparseArrays.SparseMatrixCSC{Float64, Int}
+    # The Ybus before these changes, and its elements by bus. A NetworkSwitch has no elements.
+    original_ybus::SparseArrays.SparseMatrixCSC{Float32, Int}
+    network_elements::Dict{Int, Vector{NetworkElement}}
+    # Perturbations that changed the static network, in the order of the run
+    network_changes::Vector{Perturbation}
+    # Terms of each load that a perturbation changed, by type and name.
     changed_loads::Dict{Tuple{DataType, String}, Dict{Symbol, Float64}}
+    # Terms of each disconnected load before its trip, by type and name.
+    tripped_loads::Dict{Tuple{DataType, String}, Dict{Symbol, Float64}}
     dyn_lines::Bool
+    # Shunts of the dynamic branches and of the active faults, in double precision.
     total_shunts::SparseArrays.SparseMatrixCSC{Float64, Int}
     lookup::Dict{Int, Int}
     DAE_vector::Vector{Bool}
     mass_matrix::LinearAlgebra.Diagonal{Float64}
     global_vars_update_pointers::Dict{Int, Int}
     global_state_map::MAPPING_DICT
-    global_inner_var_map::Dict{String, Dict}
     delays::Vector
     operating_point::OperatingPoint
+    input_signals::Vector{ActiveSignal}
 
     function SimulationInputs(
         sys::PSY.System,
-        ::T,
+        frequency_reference::T,
         op::OperatingPoint,
         dynamic_branches::Vector{PSY.Line},
     ) where {T <: Union{ConstantFrequency, ReferenceBus}}
         n_buses = get_n_buses(sys)
-        Ybus, lookup, network_reduction_data = _get_ybus(sys, dynamic_branches)
+        Ybus, lookup, network_reduction_data, static_elements =
+            _get_ybus(sys, dynamic_branches)
+        network_elements = Dict(
+            ix => [NetworkElement(e, lookup, network_reduction_data) for e in elements]
+            for (ix, elements) in static_elements
+        )
 
         TimerOutputs.@timeit BUILD_TIMER "Wrap Branches" begin
             wrapped_branches = _wrap_dynamic_branches(sys, dynamic_branches, lookup)
@@ -71,7 +125,6 @@ struct SimulationInputs
             n_buses,
             PSY.get_frequency(sys),
         )
-        _add_switched_admittances!(total_shunts, sys, lookup)
 
         global_vars =
             _make_global_variable_index(wrapped_injectors, wrapped_static_injectors, T)
@@ -102,6 +155,11 @@ struct SimulationInputs
             Ybus,
             network_reduction_data,
             Dict{Tuple{DataType, String}, NTuple{4, ComplexF64}}(),
+            SparseArrays.spzeros(2 * n_buses, 2 * n_buses),
+            copy(Ybus),
+            network_elements,
+            Perturbation[],
+            Dict{Tuple{DataType, String}, Dict{Symbol, Float64}}(),
             Dict{Tuple{DataType, String}, Dict{Symbol, Float64}}(),
             has_dyn_lines,
             total_shunts,
@@ -110,9 +168,9 @@ struct SimulationInputs
             mass_matrix,
             global_vars,
             MAPPING_DICT(),
-            Dict{String, Dict}(),
             delays,
             op,
+            ActiveSignal[],
         )
     end
 end
@@ -124,6 +182,13 @@ get_static_injectors(inputs::SimulationInputs) = inputs.static_injectors
 get_static_loads(inputs::SimulationInputs) = inputs.static_loads
 get_ybus(inputs::SimulationInputs) = inputs.ybus_rectangular
 get_network_reduction_data(inputs::SimulationInputs) = inputs.network_reduction_data
+get_changed_branches(inputs::SimulationInputs) = inputs.changed_branches
+get_ybus_changes(inputs::SimulationInputs) = inputs.ybus_changes
+get_original_ybus(inputs::SimulationInputs) = inputs.original_ybus
+get_network_elements(inputs::SimulationInputs) = inputs.network_elements
+get_network_changes(inputs::SimulationInputs) = inputs.network_changes
+get_changed_loads(inputs::SimulationInputs) = inputs.changed_loads
+get_tripped_loads(inputs::SimulationInputs) = inputs.tripped_loads
 get_total_shunts(inputs::SimulationInputs) = inputs.total_shunts
 get_lookup(inputs::SimulationInputs) = inputs.lookup
 get_DAE_vector(inputs::SimulationInputs) = inputs.DAE_vector
@@ -139,6 +204,19 @@ get_inner_vars_count(inputs::SimulationInputs) = inputs.inner_vars_count
 get_ode_ouput_range(inputs::SimulationInputs) = inputs.ode_range
 get_bus_count(inputs::SimulationInputs) = inputs.bus_count
 get_bus_range(inputs::SimulationInputs) = 1:(2 * inputs.bus_count)
+
+"""
+Set the offset of every [`InputSignal`](@ref) to its value at time `t`.
+"""
+function update_input_signals!(inputs::SimulationInputs, t)
+    for active in inputs.input_signals
+        setproperty!(active.offsets, active.signal, _signal_value(active, t))
+    end
+    return
+end
+
+# The Jacobian can be called with any parameter object
+update_input_signals!(::Any, t) = nothing
 
 # Utility function not to be used for performance sensitive operations
 function get_voltage_buses_ix(inputs::SimulationInputs)
@@ -162,7 +240,12 @@ function SimulationInputs(
     op::OperatingPoint,
     dynamic_branches::Vector{PSY.Line} = PSY.Line[],
 )
-    return SimulationInputs(sys, frequency_reference, op, dynamic_branches)
+    return SimulationInputs(
+        sys,
+        frequency_reference,
+        op,
+        dynamic_branches,
+    )
 end
 
 """
@@ -175,7 +258,12 @@ function SimulationInputs(
     op::OperatingPoint,
     dynamic_branches::Vector{PSY.Line} = PSY.Line[],
 )
-    return SimulationInputs(sys, frequency_reference, op, dynamic_branches)
+    return SimulationInputs(
+        sys,
+        frequency_reference,
+        op,
+        dynamic_branches,
+    )
 end
 
 """
@@ -211,7 +299,7 @@ function _wrap_dynamic_injector_data(
     for (ix, device) in enumerate(injector_data)
         @debug "Wrapping $(PSY.get_name(device))"
         dynamic_device = PSY.get_dynamic_injector(device)
-        n_states = PSY.get_n_states(dynamic_device)
+        n_states = length(PSY.get_states(dynamic_device))
         ix_range = range(injection_start; length = n_states)
         ode_range = range(injection_count; length = n_states)
         bus_n = PSY.get_number(PSY.get_bus(device))
@@ -296,10 +384,11 @@ function _wrap_static_injectors(
 )
     static_injection_data = get_injection_without_dynamics(sys)
     container = Vector{StaticWrapper}(undef, length(static_injection_data))
+    sys_base_power = PSY.get_base_power(sys)
     for (ix, ld) in enumerate(static_injection_data)
         bus_n = PSY.get_number(PSY.get_bus(ld))
         bus_ix = lookup[bus_n]
-        container[ix] = StaticWrapper(ld, op, bus_ix, PSY.get_base_power(sys))
+        container[ix] = StaticWrapper(ld, op, bus_ix, sys_base_power)
     end
     return container
 end
@@ -338,23 +427,48 @@ function _construct_load_wrapper(
     return container
 end
 
+"""
+Static branches and shunts with entries in the Ybus, by the index of each of their buses.
+"""
+function _get_static_elements(
+    sys::PSY.System,
+    dynamic_branches::Vector{PSY.Line},
+    lookup::Dict{Int, Int},
+    nr::PNM.NetworkReductionData,
+)
+    elements = Dict{Int, Vector{Any}}()
+    add!(element, number) = push!(get!(Vector{Any}, elements, lookup[number]), element)
+    dynamic = Set(dynamic_branches)
+    arcs = (PNM.get_reverse_direct_branch_map(nr), PNM.get_reverse_parallel_branch_map(nr))
+    for (branch, arc) in Iterators.flatten(arcs)
+        branch in dynamic || foreach(number -> add!(branch, number), arc)
+    end
+    for shunt in PSY.get_components(PSY.get_available, PSY.FixedAdmittance, sys)
+        number = PSY.get_number(PSY.get_bus(shunt))
+        haskey(lookup, number) && !iszero(PSY.get_Y(shunt)) && add!(shunt, number)
+    end
+    return elements
+end
+
+# Dynamic branches leave the static Ybus here, and nowhere else.
 function _get_ybus(sys::PSY.System, dynamic_branches::Vector{PSY.Line})
-    n_buses = get_n_buses(sys)
     Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
     lookup = Ybus_.lookup[1]
     network_reduction_data = PNM.get_network_reduction_data(Ybus_)
-    if !isempty(PSY.get_components(PSY.ACBranch, sys))
-        ybus = Ybus_[:, :]
-        ybus_rectangular = transform_ybus_to_rectangular(ybus)
+    static_elements =
+        _get_static_elements(sys, dynamic_branches, lookup, network_reduction_data)
+    if isempty(PSY.get_components(PSY.ACBranch, sys))
+        n_buses = get_n_buses(sys)
+        ybus_rectangular =
+            SparseArrays.SparseMatrixCSC{Float32, Int}(zeros(2 * n_buses, 2 * n_buses))
+    else
+        ybus_rectangular = transform_ybus_to_rectangular(Ybus_[:, :])
         for br in dynamic_branches
             entries = _branch_entries(br, network_reduction_data)
             ybus_update!(ybus_rectangular, br, lookup, .-entries)
         end
-    else
-        ybus_rectangular =
-            SparseArrays.SparseMatrixCSC{Float32, Int}(zeros(2 * n_buses, 2 * n_buses))
     end
-    return ybus_rectangular, lookup, network_reduction_data
+    return ybus_rectangular, lookup, network_reduction_data, static_elements
 end
 
 function _make_mass_matrix(wrapped_injectors, var_count::Int, n_buses::Int)
@@ -401,25 +515,6 @@ function _make_total_shunts(wrapped_branches, n_buses::Int)
         end
     end
     return shunts
-end
-
-# `PNM.Ybus` leaves out the switched shunts. Added after `_adjust_states!`, they give the bus no
-# differential states, as the fixed shunts.
-function _add_switched_admittances!(
-    total_shunts::SparseArrays.SparseMatrixCSC{Float64, Int},
-    sys::PSY.System,
-    lookup::Dict{Int, Int},
-)
-    n_buses = get_n_buses(sys)
-    for shunt in PSY.get_available_components(PSY.SwitchedAdmittance, sys)
-        ix = lookup[PSY.get_number(PSY.get_bus(shunt))]
-        Y = conj(complex(_get_shunt_power(shunt)...))
-        total_shunts[ix, ix] += real(Y)
-        total_shunts[ix, ix + n_buses] += imag(Y)
-        total_shunts[ix + n_buses, ix] -= imag(Y)
-        total_shunts[ix + n_buses, ix + n_buses] += real(Y)
-    end
-    return
 end
 
 function _adjust_states!(
@@ -472,10 +567,11 @@ function get_setpoints(inputs::SimulationInputs)
     dic = Dict{String, Dict{String, Float64}}()
     for w in get_dynamic_injectors(inputs)
         dic_w = Dict{String, Float64}()
-        dic_w["P_ref"] = get_P_ref(w)
-        dic_w["Q_ref"] = get_Q_ref(w)
-        dic_w["ω_ref"] = get_ω_ref(w)
-        dic_w["V_ref"] = get_V_ref(w)
+        # Without the offset of an InputSignal, which changes with time
+        dic_w["P_ref"] = w.P_ref[]
+        dic_w["Q_ref"] = w.Q_ref[]
+        dic_w["ω_ref"] = w.ω_ref[]
+        dic_w["V_ref"] = w.V_ref[]
         haskey(get_ext(w), "I_lr") && (dic_w["I_lr"] = get_ext(w)["I_lr"])
         dic[PSY.get_name(w)] = dic_w
     end

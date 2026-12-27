@@ -133,20 +133,20 @@ function _frequency(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 ) where {F <: PSY.ReferenceFrameRotation, G <: PSY.DynamicInverter}
-    active_power_control = get_active_power_control(outer_control)
+    P_ref0 = PSY.get_P_ref(get_active_power_control(outer_control))
+    ω_ref0 = _frequency_ref_pu(dynamic_device, PSY.get_frequency(res.system))
     ts, p_oc = post_proc_state_series(res, (name, :p_oc), dt, unique_timestamps)
-    P_ref =
-        _get_reference_series(res, name, :P_ref, PSY.get_P_ref(active_power_control), ts)
-    ω_ref = _get_speed_reference_series(res, name, ts)
-    Rp = PSY.get_Rp(active_power_control)
+    Rp = PSY.get_Rp(outer_control.active_power_control)
+    P_ref = _reference_series(res, name, :P_ref, P_ref0, ts)
+    ω_ref = _reference_series(res, name, :ω_ref, ω_ref0, ts)
     ω_oc = ω_ref .+ Rp .* (P_ref .- p_oc)
     return ts, ω_oc
 end
 
-# Active and reactive power at the capacitor of the filter, on the base of the unit
-function _get_filter_power(res::SimulationResults, name::String, dt, unique_timestamps)
+# Active and reactive power at the capacitor of the filter, on the base of the device
+function _filter_power_series(res::SimulationResults, name::String, dt, unique_timestamps)
     V_R, V_I, I_R, I_I = (
-        post_proc_state_series(res, (name, state), dt, unique_timestamps)[2] for
+        last(post_proc_state_series(res, (name, state), dt, unique_timestamps)) for
         state in (:vr_filter, :vi_filter, :ir_filter, :ii_filter)
     )
     return V_R .* I_R .+ V_I .* I_I, V_I .* I_R .- V_R .* I_I
@@ -168,22 +168,23 @@ function _frequency(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 ) where {F <: PSY.ReferenceFrameRotation, G <: PSY.DynamicInverter}
+    P_ref0 = PSY.get_P_ref(get_active_power_control(outer_control))
     active_power_control = get_active_power_control(outer_control)
     k1 = PSY.get_k1(active_power_control)
     ψ = PSY.get_psi(active_power_control)
     γ = ψ - pi / 2
     ts, E_oc = post_proc_state_series(res, (name, :E_oc), dt, unique_timestamps)
-    p_elec_out, q_elec_out = _get_filter_power(res, name, dt, unique_timestamps)
-    p_ref =
-        _get_reference_series(res, name, :P_ref, PSY.get_P_ref(active_power_control), ts)
+    p_elec_out, q_elec_out = _filter_power_series(res, name, dt, unique_timestamps)
+    P_ref = _reference_series(res, name, :P_ref, P_ref0, ts)
     # The reference at the start is the reactive power at the start.
-    _, q_start = _get_filter_power(res, name, nothing, unique_timestamps)
-    q_ref = _get_reference_series(res, name, :Q_ref, first(q_start), ts)
-    ω_ref = _get_speed_reference_series(res, name, ts)
+    _, Q_ref0 = _filter_power_series(res, name, [first(get_solution(res).t)], true)
+    Q_ref = _reference_series(res, name, :Q_ref, only(Q_ref0), ts)
+    ω_ref0 = _frequency_ref_pu(dynamic_device, PSY.get_frequency(res.system))
+    ω_ref = _reference_series(res, name, :ω_ref, ω_ref0, ts)
     ω_oc =
         ω_ref .+
         (k1 ./ E_oc .^ 2) .*
-        (cos(γ) .* (p_ref .- p_elec_out) .+ sin(γ) .* (q_ref .- q_elec_out))
+        (cos(γ) .* (P_ref .- p_elec_out) .+ sin(γ) .* (Q_ref .- q_elec_out))
     return ts, ω_oc
 end
 

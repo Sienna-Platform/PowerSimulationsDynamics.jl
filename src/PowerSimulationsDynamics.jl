@@ -23,11 +23,15 @@ export NetworkSwitch
 export ControlReferenceChange
 export BranchTrip
 export BranchImpedanceChange
+export BusFault
 export SourceBusVoltageChange
 export GeneratorTrip
 export LoadTrip
 export LoadChange
 export PerturbState
+export ControlInput
+export InputSignal
+export StateEvent
 # export BusTrip
 
 # Export for routines
@@ -35,7 +39,9 @@ export get_jacobian
 export small_signal_analysis
 export summary_participation_factors
 export summary_eigenvalues
+export ControlOutput
 export get_state_series
+export get_state_index
 export get_voltage_magnitude_series
 export get_voltage_angle_series
 export show_states_initial_value
@@ -55,6 +61,7 @@ export get_imaginary_current_branch_flow
 export get_activepower_branch_flow
 export get_reactivepower_branch_flow
 export get_frequency_series
+export get_state_event_times
 export get_setpoints
 export get_solution
 export is_valid
@@ -99,7 +106,6 @@ using DocStringExtensions
 #Structs for General Devices and System
 include("base/definitions.jl")
 include("base/ports.jl")
-include("base/auto_abstol.jl")
 include("base/bus_categories.jl")
 include("base/operating_point.jl")
 include("base/device_wrapper.jl")
@@ -107,7 +113,13 @@ include("base/branch_wrapper.jl")
 include("base/frequency_reference.jl")
 include("base/simulation_model.jl")
 include("base/simulation_inputs.jl")
+include("base/auto_abstol.jl")
+include("base/device_evaluation.jl")
 include("base/perturbations.jl")
+include("base/network_perturbations.jl")
+include("base/load_perturbations.jl")
+include("base/event_queue.jl")
+include("base/branch_state.jl")
 include("base/caches.jl")
 include("base/system_model.jl")
 include("base/jacobian.jl")
@@ -115,6 +127,12 @@ include("base/simulation_results.jl")
 include("base/simulation.jl")
 include("base/global_variables.jl")
 include("base/nlsolve_wrapper.jl")
+include("base/events.jl")
+include("base/state_events.jl")
+include("base/event_solve.jl")
+include("base/failure_diagnosis.jl")
+include("base/output_functions.jl")
+include("base/switched_blocks.jl")
 include("base/simulation_initialization.jl")
 include("base/small_signal.jl")
 include("base/model_validation.jl")
@@ -172,6 +190,7 @@ include("models/system.jl")
 
 #PostProcessing
 include("post_processing/post_proc_common.jl")
+include("post_processing/post_proc_branches.jl")
 include("post_processing/post_proc_generator.jl")
 include("post_processing/post_proc_inverter.jl")
 include("post_processing/post_proc_results.jl")

@@ -32,7 +32,7 @@ function (J::JacobianFunctionWrapper{HasDelays})(
     JM::U,
     x::AbstractVector{Float64},
 ) where {U <: Union{Matrix{Float64}, SparseArrays.SparseMatrixCSC{Float64, Int64}}}
-    h(p, t; idxs = nothing) = typeof(idxs) <: Number ? x[idxs] : x
+    h(p, t; idxs = nothing) = _get_past_states(x, idxs)
     J.x .= x
     J.Jf(JM, x, h, REST_TIME)
     return
@@ -44,6 +44,7 @@ function (J::JacobianFunctionWrapper{NoDelays})(
     p,
     t,
 ) where {U <: Union{Matrix{Float64}, SparseArrays.SparseMatrixCSC{Float64, Int64}}}
+    update_input_signals!(p, t)
     J(JM, x)
     return
 end
@@ -55,6 +56,7 @@ function (J::JacobianFunctionWrapper{HasDelays})(
     p,
     t,
 ) where {U <: Union{Matrix{Float64}, SparseArrays.SparseMatrixCSC{Float64, Int64}}}
+    update_input_signals!(p, t)
     J.Jf(JM, x, h, t)
     return
 end
@@ -66,6 +68,7 @@ function (J::JacobianFunctionWrapper{NoDelays})(
     p,
     t,
 ) where {U <: Union{Matrix{Float64}, SparseArrays.SparseMatrixCSC{Float64, Int64}}}
+    update_input_signals!(p, t)
     J.Jf(JM, x, h, t)
     return
 end
@@ -78,6 +81,7 @@ function (J::JacobianFunctionWrapper{NoDelays})(
     gamma::Float64,
     t,
 ) where {U <: Union{Matrix{Float64}, SparseArrays.SparseMatrixCSC{Float64, Int64}}}
+    update_input_signals!(p, t)
     J(JM, x)
     for i in 1:length(x)
         JM[i, i] -= gamma * J.mass_matrix[i, i]
@@ -185,7 +189,7 @@ function JacobianFunctionWrapper(
         end
     jac = zeros(n, n)
     if sparse_retrieve_loop > 0
-        h(p, t; idxs = nothing) = typeof(idxs) <: Number ? x0[idxs] : x0
+        h(p, t; idxs = nothing) = _get_past_states(x0, idxs)
         for _ in 1:sparse_retrieve_loop
             temp = zeros(n, n)
             rng_state = copy(Random.default_rng())

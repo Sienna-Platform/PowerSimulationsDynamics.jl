@@ -1,12 +1,15 @@
+# Name, type and state indexes of each part of the model, to check the given states in a new build
+const StateLayout = Tuple{String, DataType, Base.ImmutableDict{Symbol, Int}}
+
 mutable struct Simulation{T <: SimulationModel}
     status::BUILD_STATUS
     problem::Union{Nothing, SciMLBase.AbstractDEProblem}
     tspan::NTuple{2, Float64}
     sys::PSY.System
     perturbations::Vector{<:Perturbation}
-    # States and option of the user, for each new run
     initial_conditions::Vector{Float64}
     initialize_simulation::Bool
+    state_layout::Vector{StateLayout}
     x0_init::Vector{Float64}
     initialized::Bool
     tstops::Vector{Float64}
@@ -21,6 +24,7 @@ mutable struct Simulation{T <: SimulationModel}
     power_flow::Union{Nothing, PF.PowerFlowData, String}
     use_constant_power_loads_in_pf::Bool
     dynamic_branches::Vector{PSY.Line}
+    event_queue::EventQueue
 end
 
 get_system(sim::Simulation) = sim.sys
@@ -54,6 +58,7 @@ function Simulation(
         perturbations,
         copy(initial_conditions),
         initialize_simulation,
+        StateLayout[],
         copy(initial_conditions),
         !initialize_simulation,
         Vector{Float64}(),
@@ -68,6 +73,7 @@ function Simulation(
         power_flow,
         use_constant_power_loads_in_pf,
         dynamic_branches,
+        EventQueue(),
     )
 end
 
@@ -121,9 +127,6 @@ Builds the simulation object and conducts the indexing process.
 - `perturbations::Vector{<:Perturbation}` : Vector of Perturbations for the Simulation. Default: No Perturbations
 - `initialize_simulation::Bool` : Default `true`. Runs the initialization routine. If false, the simulation starts from `initial_conditions` and does not calculate the set points of the devices: `P_ref` and `V_ref` are the values in the components of the system, and `Q_ref` comes from the operating point. A `CSVGN1` gets its `V_ref` from the operating point, and so does an `AggregateDistributedGenerationA` if its `V_ref` is zero, or outside its dead band at the start.
 - `initial_conditions::Vector{Float64}` : Allows the user to pass a vector with the initial condition values desired in the simulation. If initialize_simulation = true, these values are used as a first guess and overwritten.
-- `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. Currently there are two options available:
-    - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
-    - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a Voltage Source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
 - `power_flow` : Default `nothing`. Gives the operating point to initialize from. There are three options available:
     - `nothing` solves an AC power flow of the system, with KLU as the linear solver.
     - A solved `PowerFlows.PowerFlowData` of the system is used without a new solve, and keeps its own linear solver. On macOS the default solver of PowerFlows does not always repeat its last bit; `PowerFlows.SolutionParameters(; linear_solver = "KLU")` does. The simulation starts from its first time step. The build fails if its voltages do not satisfy the network equations of the simulation, because the data then belongs to another system. The power flow must have the loads as `use_constant_power_loads_in_pf` gives them. By default, data with loads that depend on the voltage is solved again at constant power, with a warning. With `false`, data with these loads at constant power gives an error.
@@ -131,11 +134,14 @@ Builds the simulation object and conducts the indexing process.
 - `use_constant_power_loads_in_pf::Bool` : Default `true`. Sets how the power flow holds the loads that depend on the voltage. See [Loads in the power flow](@ref).
     - `true` holds them at constant power, with a warning. The dynamics use the model of each load, with its rated power at the solved voltage.
     - `false` uses the model of each load, with its rated power at 1.0 per unit, in the power flow and in the dynamics. The build fails if PowerFlows has no such model: it supports only the exponents 0, 1 and 2 of an `ExponentialLoad`, and it has no model of an induction machine.
-- `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. The system does not change.
+- `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. There are two options:
+    - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
+    - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a voltage source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
+- `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. See [Dynamic Branches](@ref). The `System` does not change.
 - `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
 - `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them is not a line.
 - `system_to_file::Bool` : Default `false`. Serializes the initialized system
-- `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
+- `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`. With `Logging.Error` the simulation prints only errors, for example in many parallel runs.
 - `file_level::Logging` : Default `Logging.Info`. Sets the level of logging output to file. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
 - `disable_timer_outputs::Bool` : Default `false`. Allows the user to display timer information about the construction and initilization of the Simulation.
 """
@@ -196,9 +202,6 @@ Builds the simulation object and conducts the indexing process. The original sys
 - `perturbations::Vector{<:Perturbation}` : Vector of Perturbations for the Simulation. Default: No Perturbations
 - `initialize_simulation::Bool` : Default `true`. Runs the initialization routine. If false, the simulation starts from `initial_conditions` and does not calculate the set points of the devices: `P_ref` and `V_ref` are the values in the components of the system, and `Q_ref` comes from the operating point. A `CSVGN1` gets its `V_ref` from the operating point, and so does an `AggregateDistributedGenerationA` if its `V_ref` is zero, or outside its dead band at the start.
 - `initial_conditions::Vector{Float64}` : Allows the user to pass a vector with the initial condition values desired in the simulation. If initialize_simulation = true, these values are used as a first guess and overwritten.
-- `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. Currently there are two options available:
-    - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
-    - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a Voltage Source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
 - `power_flow` : Default `nothing`. Gives the operating point to initialize from. There are three options available:
     - `nothing` solves an AC power flow of the system, with KLU as the linear solver.
     - A solved `PowerFlows.PowerFlowData` of the system is used without a new solve, and keeps its own linear solver. On macOS the default solver of PowerFlows does not always repeat its last bit; `PowerFlows.SolutionParameters(; linear_solver = "KLU")` does. The simulation starts from its first time step. The build fails if its voltages do not satisfy the network equations of the simulation, because the data then belongs to another system. The power flow must have the loads as `use_constant_power_loads_in_pf` gives them. By default, data with loads that depend on the voltage is solved again at constant power, with a warning. With `false`, data with these loads at constant power gives an error.
@@ -206,11 +209,14 @@ Builds the simulation object and conducts the indexing process. The original sys
 - `use_constant_power_loads_in_pf::Bool` : Default `true`. Sets how the power flow holds the loads that depend on the voltage. See [Loads in the power flow](@ref).
     - `true` holds them at constant power, with a warning. The dynamics use the model of each load, with its rated power at the solved voltage.
     - `false` uses the model of each load, with its rated power at 1.0 per unit, in the power flow and in the dynamics. The build fails if PowerFlows has no such model: it supports only the exponents 0, 1 and 2 of an `ExponentialLoad`, and it has no model of an induction machine.
-- `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. The system does not change.
+- `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. There are two options:
+    - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
+    - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a voltage source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
+- `dynamic_branches::Vector{String}` : Default empty. Names of the lines that the simulation models with differential equations instead of the admittance matrix. See [Dynamic Branches](@ref). The `System` does not change.
 - `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
 - `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them is not a line.
 - `system_to_file::Bool` : Default `false`. Serializes the initialized system
-- `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
+- `console_level::Logging` : Default `Logging.Warn`. Sets the level of logging output to the console. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`. With `Logging.Error` the simulation prints only errors, for example in many parallel runs.
 - `file_level::Logging` : Default `Logging.Info`. Sets the level of logging output to file. Can be set to `Logging.Error`, `Logging.Warn`, `Logging.Info` or `Logging.Debug`
 - `disable_timer_outputs::Bool` : Default `false`. Allows the user to display timer information about the construction and initilization of the Simulation.
 """
@@ -273,6 +279,7 @@ function reset!(
     # The next run starts as the first one, from the same states.
     sim.x0_init = copy(sim.initial_conditions)
     sim.initialized = !sim.initialize_simulation
+    isnothing(sim.inputs) || _return_to_start_sides!(sim.inputs)
     build!(sim; console_level, file_level)
     @info "Simulation reset to status $(sim.status)"
     return
@@ -357,6 +364,42 @@ function _initialize_state_space(sim::Simulation{T}) where {T <: SimulationModel
     return
 end
 
+_get_state_layout(inputs::SimulationInputs) = StateLayout[
+    [
+        (PSY.get_name(w), typeof(get_device(w)), get_global_index(w)) for
+        w in get_dynamic_injectors(inputs)
+    ]
+    [
+        (PSY.get_name(w), typeof(get_branch(w)), get_global_index(w)) for
+        w in get_dynamic_branches(inputs)
+    ]
+    [
+        ("bus $number", PSY.ACBus, Base.ImmutableDict(:V => ix)) for
+        (number, ix) in get_lookup(inputs)
+    ]
+]
+
+# A change of one part moves the states of the parts after it.
+function _drop_position((name, type, index)::StateLayout)
+    start = minimum(values(index); init = typemax(Int))
+    return name, type, Dict(state => ix - start for (state, ix) in index)
+end
+
+# The states that the user gave have no names, so they fit only the devices of the first build.
+function _check_given_states(sim::Simulation)
+    isempty(sim.state_layout) && return
+    layout = _get_state_layout(get_simulation_inputs(sim))
+    moved = symdiff(sim.state_layout, layout)
+    isempty(moved) && return
+    changed = symdiff(_drop_position.(sim.state_layout), _drop_position.(layout))
+    name = first(first(isempty(changed) ? moved : changed))
+    throw(
+        IS.ConflictingInputsError(
+            "The given states do not fit $name after the change: it is new or not there any more, or its type or its states are not the same as in the first build. Make a new `Simulation` with the states of the new system.",
+        ),
+    )
+end
+
 function _pre_initialize_simulation!(sim::Simulation)
     _initialize_state_space(sim)
     if sim.initialized != true
@@ -369,8 +412,9 @@ function _pre_initialize_simulation!(sim::Simulation)
         end
     else
         @warn("Using existing initial conditions value for simulation initialization")
-        for device in get_dynamic_injectors(get_simulation_inputs(sim))
-            _set_start_values!(device, sim.x0_init)
+        inputs = get_simulation_inputs(sim)
+        for device in get_dynamic_injectors(inputs)
+            _set_start_values!(device, inputs, sim.x0_init)
         end
         sim.status = SIMULATION_INITIALIZED
     end
@@ -396,104 +440,100 @@ function _get_jacobian(sim::Simulation{MassMatrixModel})
     )
 end
 
-function _build_perturbations!(sim::Simulation)
+function _build_perturbations!(
+    sim::Simulation,
+    model::SystemModel,
+    jacobian::JacobianFunctionWrapper,
+)
     @info "Attaching Perturbations"
-    inputs = get_simulation_inputs(sim)
-    perturbations = sim.perturbations
-    perturbations_count = length(perturbations)
-    callback_vector = Vector{SciMLBase.DiscreteCallback}(undef, perturbations_count)
-    tstops = Float64[]
-    for (ix, pert) in enumerate(perturbations)
-        _add_callback!(tstops, callback_vector, ix, pert, sim, inputs)
+    sim.event_queue = EventQueue()
+    blocks = _get_switched_blocks(get_simulation_inputs(sim))
+    if isempty(sim.perturbations) && isempty(blocks)
+        @debug "The simulation has no perturbations"
+        empty!(sim.tstops)
+        empty!(sim.callbacks)
+        return
     end
-    sim.tstops = tstops
-    sim.callbacks = callback_vector
-    for wrapper in get_dynamic_injectors(inputs)
-        _has_output_switch(get_device(wrapper)) || continue
-        push!(sim.callbacks, _get_output_switch_callback(wrapper, inputs))
+    events = [
+        (time, affect, pert) for pert in sim.perturbations for
+        (time, affect) in get_events(sim, pert)
+    ]
+    # Here and not in the affect, which a StateEvent makes more than once
+    (; warned) = sim.event_queue
+    for pert in _get_possible_perturbations(sim)
+        _warn_double_elements(pert, get_simulation_inputs(sim), get_system(sim), warned)
+        _warn_reference_trip(pert, get_simulation_inputs(sim), warned)
+        _check_reference_change(
+            pert,
+            get_simulation_inputs(sim),
+            get_initial_conditions(sim),
+            warned,
+        )
+    end
+    # A perturbation of an unavailable load has no affect function.
+    filter!(((_, affect, _),) -> !isnothing(affect), events)
+    sim.tstops = _get_event_times(Float64[first(e) for e in events], get_tspan(sim))
+    # Events at almost the same time act together, in the order of the perturbations.
+    for time in sim.tstops, (t, affect, pert) in events
+        if _acts_at(t, time)
+            push!(sim.event_queue.changes, (time, affect, pert))
+        end
+    end
+    _check_branch_states(sim)
+    crossing_callbacks = [
+        _get_crossing_callback(sim, active, model, jacobian) for
+        active in sim.event_queue.state_events
+    ]
+    sim.callbacks = [
+        _get_event_callback(sim, model, jacobian)
+        crossing_callbacks
+        [_get_side_callback(sim, block, model, jacobian) for block in blocks]
+    ]
+    return
+end
+
+_has_action(::Perturbation) = false
+_has_action(::StateEvent) = true
+
+function _check_branch_states(sim::Simulation)
+    # An action can change the network between the planned events, so only the run can tell.
+    any(_has_action, sim.perturbations) && return
+    perts = last.(sim.event_queue.changes)
+    for (ix, pert) in enumerate(perts)
+        earlier = view(perts, 1:(ix - 1))
+        _check_branch_state(pert, earlier, get_simulation_inputs(sim), get_system(sim))
     end
     return
 end
 
-# State of the output of a PSS2C: on from a power of PSSON, off from a power of PSSOFF, and the
-# present state between them
-function _get_output_switch(pss::PSY.PSS2C, power::Float64, present::Int)
-    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
-    power >= PSSON && return 1
-    power <= PSSOFF && return 0
-    return present
-end
+"""
+Whether the equations of a dynamic device contain the time. Add a method for a new device that
+reads the time, or the Rosenbrock solvers get a time derivative of zero.
+"""
+_depends_on_time(::PSY.DynamicInjection) = false
+_depends_on_time(::PSY.PeriodicVariableSource) = true
+_depends_on_time(inputs::SimulationInputs) =
+    !isempty(inputs.input_signals) ||
+    any(d -> _depends_on_time(get_device(d)), get_dynamic_injectors(inputs))
 
-_has_output_switch(::PSY.DynamicInjection) = false
-_has_output_switch(generator::PSY.DynamicGenerator) =
-    _has_output_switch(PSY.get_power_system_stabilizer_dynamics(generator))
-_has_output_switch(::PSY.PowerSystemStabilizerDynamics) = false
-# A negative PSSON disables the switch. It needs its state only between two different limits.
-function _has_output_switch(pss::PSY.PSS2C)
-    PSSOFF, PSSON = PSY.get_PSS_Hysteresis_param(pss)
-    return PSSON >= 0.0 && PSSOFF < PSSON
-end
-
-function _get_electric_power(wrapper::DynamicWrapper, inputs::SimulationInputs, x)
-    states = x[get_ix_range(wrapper)]
-    bus_ix = get_bus_ix(wrapper)
-    inner_vars = zeros(GEN_INNER_VARS_SIZE)
-    inner_vars[VR_gen_var] = x[bus_ix]
-    inner_vars[VI_gen_var] = x[bus_ix + get_bus_count(inputs)]
-    _update_inner_vars!(states, states, 1.0, inner_vars, wrapper)
-    return inner_vars[Pe_var]
-end
-
-# Turn the output after an accepted step, so a trial step of the solver cannot turn it.
-function _get_output_switch_callback(wrapper::DynamicWrapper, inputs::SimulationInputs)
-    pss = PSY.get_power_system_stabilizer_dynamics(wrapper)
-    present() = PSY.get_hysteresis_binary_logic(pss)
-    get_switch(x) =
-        _get_output_switch(pss, _get_electric_power(wrapper, inputs, x), present())
-    must_turn(x, t, integrator) =
-        get_connection_status(wrapper) == 1 && get_switch(x) != present()
-    turn!(integrator) = PSY.set_hysteresis_binary_logic!(pss, 1 - present())
-    return SciMLBase.DiscreteCallback(must_turn, turn!; save_positions = (false, false))
-end
-
-# Call `f` with the output of each PSS2C as the power at `x` asks. Between the limits it is on, as
-# at the start of a simulation.
-function _with_output_switches(f, inputs::SimulationInputs, x::Vector{Float64})
-    wrappers = filter(_has_output_switch ∘ get_device, get_dynamic_injectors(inputs))
-    stabilizers = PSY.get_power_system_stabilizer_dynamics.(wrappers)
-    present = PSY.get_hysteresis_binary_logic.(stabilizers)
-    try
-        for (wrapper, pss) in zip(wrappers, stabilizers)
-            power = _get_electric_power(wrapper, inputs, x)
-            PSY.set_hysteresis_binary_logic!(pss, _get_output_switch(pss, power, 1))
-        end
-        return f()
-    finally
-        PSY.set_hysteresis_binary_logic!.(stabilizers, present)
-    end
-end
-
-function _add_callback!(
-    tstops::Vector{Float64},
-    callback_vector::Vector{SciMLBase.DiscreteCallback},
-    ix::Int,
-    pert::T,
-    sim::Simulation,
-    inputs::SimulationInputs,
-) where {T <: Perturbation}
-    @debug pert
-    t_start = first(get_tspan(sim))
-    if !(pert.time > t_start)
-        throw(
-            IS.ConflictingInputsError(
-                "The time of a perturbation is $(pert.time), and it must be later than the start of the simulation at $t_start.",
-            ),
-        )
-    end
-    condition = (x, t, integrator) -> t in [pert.time]
-    affect = get_affect(inputs, get_system(sim), pert)
-    callback_vector[ix] = SciMLBase.DiscreteCallback(condition, affect)
-    push!(tstops, pert.time)
+"""
+Derivative of the model with respect to time. The [`InputSignal`](@ref) functions and the devices
+of `_depends_on_time` change with time, and a forward difference ignores a step that happened at `t`.
+"""
+function _time_gradient!(
+    dT,
+    model::SystemModel{MassMatrixModel, NoDelays},
+    x,
+    t,
+    depends_on_time::Bool,
+)
+    fill!(dT, 0.0)
+    depends_on_time || return
+    h = _get_time_step(t)
+    f0 = similar(dT)
+    model(dT, x, nothing, t + h)
+    model(f0, x, nothing, t)
+    dT .= (dT .- f0) ./ h
     return
 end
 
@@ -503,8 +543,17 @@ function _get_diffeq_problem(
     jacobian::JacobianFunctionWrapper,
 )
     x0 = get_initial_conditions(sim)
-    dx0 = zeros(length(x0))
     simulation_inputs = get_simulation_inputs(sim)
+    # The start can have states that move, such as the angle of the network frame. A start at rest
+    # has a residual below the tolerance of the initialization.
+    dx0 = _with_start_sides(simulation_inputs, x0) do
+        _get_derivatives(
+            model,
+            x0,
+            first(get_tspan(sim));
+            tol = STRICT_NLSOLVE_F_TOLERANCE,
+        )
+    end
     sim.problem = SciMLBase.DAEProblem(
         SciMLBase.DAEFunction{true}(
             model;
@@ -519,35 +568,6 @@ function _get_diffeq_problem(
         differential_vars = get_DAE_vector(simulation_inputs),
     )
     sim.status = BUILT
-    return
-end
-
-"""
-Whether the model reads the time. A model with an equation that does must be here, or the
-Rosenbrock solvers get a time derivative of zero.
-"""
-_depends_on_time(::PSY.DynamicInjection) = false
-_depends_on_time(::PSY.PeriodicVariableSource) = true
-_depends_on_time(inputs::SimulationInputs) =
-    any(d -> _depends_on_time(get_device(d)), get_dynamic_injectors(inputs))
-
-"""
-Derivative of the model with respect to time, by a forward difference.
-"""
-function _time_gradient!(
-    dT,
-    model::SystemModel{MassMatrixModel, NoDelays},
-    x,
-    t,
-    depends_on_time::Bool,
-)
-    fill!(dT, 0.0)
-    depends_on_time || return
-    h = 1e-6 * max(1.0, abs(t))
-    f0 = similar(dT)
-    model(dT, x, nothing, t + h)
-    model(f0, x, nothing, t)
-    dT .= (dT .- f0) ./ h
     return
 end
 
@@ -577,7 +597,7 @@ end
 
 function get_history_function(simulation_inputs::Simulation{MassMatrixModel})
     x0 = get_initial_conditions(simulation_inputs)
-    h(p, t; idxs = nothing) = typeof(idxs) <: Number ? x0[idxs] : x0
+    h(p, t; idxs = nothing) = _get_past_states(x0, idxs)
     return h
 end
 
@@ -616,8 +636,9 @@ _rethrow_interrupt(_) = nothing
 
 function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
     check_kwargs(kwargs, SIMULATION_ACCEPTED_KWARGS, "Simulation")
-    # A run that fails must not leave the results of the run before it.
+    # The results and the problem belong to the build before.
     sim.results = nothing
+    sim.problem = nothing
     if get(kwargs, :disable_timer_outputs, false)
         TimerOutputs.disable_timer!(BUILD_TIMER)
     else
@@ -630,6 +651,7 @@ function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
         try
             TimerOutputs.@timeit BUILD_TIMER "Build Simulation Inputs" begin
                 _build_inputs!(sim)
+                _check_given_states(sim)
                 sim.multimachine =
                     get_global_vars_update_pointers(sim.inputs)[GLOBAL_VAR_SYS_FREQ_INDEX] !=
                     0
@@ -646,10 +668,12 @@ function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
                     model = T(simulation_inputs, get_initial_conditions(sim), SimCache)
                 end
                 TimerOutputs.@timeit BUILD_TIMER "Initial Condition NLsolve refinement" begin
-                    refine_initial_condition!(sim, model, jacobian)
+                    _with_idle_sides(simulation_inputs) do
+                        refine_initial_condition!(sim, model, jacobian)
+                    end
                 end
                 TimerOutputs.@timeit BUILD_TIMER "Build Perturbations" begin
-                    _build_perturbations!(sim)
+                    _build_perturbations!(sim, model, jacobian)
                 end
                 if has_given_states
                     _warn_zero_states(sim)
@@ -657,6 +681,9 @@ function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
                 end
                 TimerOutputs.@timeit BUILD_TIMER "Make DiffEq Problem" begin
                     _get_diffeq_problem(sim, model, jacobian)
+                end
+                if !sim.initialize_simulation && !isempty(sim.initial_conditions)
+                    sim.state_layout = _get_state_layout(simulation_inputs)
                 end
                 @info "Simulations status = $(sim.status)"
             else
@@ -734,10 +761,8 @@ function _execute!(sim::Simulation, solver; kwargs...)
         pop!(solver_kwargs, :callback, nothing),
     )
 
-    solution,
-    time_log[:timed_solve_time],
-    time_log[:solve_bytes_alloc],
-    time_log[:sec_in_gc] = @timed SciMLBase.solve(
+    _hold_start_sides!(get_simulation_inputs(sim))
+    start = @timed SciMLBase.init(
         sim.problem,
         solver;
         callback = callbacks,
@@ -745,22 +770,66 @@ function _execute!(sim::Simulation, solver; kwargs...)
         progress = get(kwargs, :enable_progress_bar, _prog_meter_enabled()),
         progress_steps = 1,
         advance_to_tstop = !isempty(sim.tstops),
+        # The start is a solution already, and each event restarts the solver.
         initializealg = SciMLBase.NoInit(),
+        # A state can leave its limit late at the default tolerances of the solvers.
+        abstol = 1e-6,
+        reltol = 1e-6,
         solver_kwargs...,
     )
-    sim.results = SimulationResults(
-        get_simulation_inputs(sim),
-        get_system(sim),
-        time_log,
-        solution,
-        sim.perturbations,
-    )
-    if SciMLBase.successful_retcode(solution)
+    integrator = start.value
+    missed = nothing
+    try
+        run = @timed SciMLBase.solve!(integrator)
+        time_log[:timed_solve_time] = start.time + run.time
+        time_log[:solve_bytes_alloc] = start.bytes + run.bytes
+        time_log[:sec_in_gc] = start.gctime + run.gctime
+        missed = _get_missed_times(sim.event_queue, integrator.t)
+    finally
+        # The results before an error help to find its cause.
+        sim.results = SimulationResults(
+            get_simulation_inputs(sim),
+            get_system(sim),
+            time_log,
+            _mark_failure(integrator.sol, missed),
+            sim.perturbations,
+            sim.event_queue.made,
+            sim.event_queue.acted,
+        )
+    end
+    if SciMLBase.successful_retcode(integrator.sol) && !isempty(missed)
+        @error(
+            "The solver did not stop at the perturbation times $missed, so they did not act"
+        )
+        sim.status = SIMULATION_FAILED
+    elseif SciMLBase.successful_retcode(integrator.sol)
         sim.status = SIMULATION_FINALIZED
     else
-        @error("The simulation failed with return code $(solution.retcode)")
+        @error(
+            "The simulation failed with return code $(integrator.sol.retcode)$(_explain_failure(sim, integrator))"
+        )
         sim.status = SIMULATION_FAILED
     end
+end
+
+"""
+Solution with the return code `Failure` if an error stopped the run, so `missed` is `nothing`, or
+if it missed perturbations. The solver has no code for these. Its own failure codes stay.
+"""
+function _mark_failure(solution, missed)
+    has_failed = isnothing(missed) || !isempty(missed)
+    has_code =
+        !(solution.retcode in (SciMLBase.ReturnCode.Success, SciMLBase.ReturnCode.Default))
+    (!has_failed || has_code) && return solution
+    return SciMLBase.solution_new_retcode(solution, SciMLBase.ReturnCode.Failure)
+end
+
+"""
+What to do after an error of the KLU linear solver in Sundials.
+"""
+function _explain_error(e::Exception)
+    startswith(sprint(showerror, e), "Sparsity Pattern") || return ""
+    return ". An event added an entry to the Jacobian, and the KLU linear solver needs the same entries in the whole run. Use the dense solver, `IDA()`."
 end
 
 """
@@ -778,7 +847,7 @@ Solves the time-domain dynamic simulation model.
 - `enable_progress_bar::Bool` : Default: `true`. Enables progress bar for the integration routine.
 - `console_level::Logging` : Default: the level of the [`Simulation`](@ref). Sets the level of logging output to the console.
 - `auto_abstol::Bool` : Default: `false`. Scales `abstol` with the largest state during the run; it has no effect on the error control of `IDA`.
-- `abstol`, `reltol` : Default: the values of the solver. At loose tolerances, a state can leave its limit late and give a large error.
+- `abstol`, `reltol` : Default: `1e-6` each. At looser tolerances, a state can leave its limit late and give a large error.
 - The options that all the solvers have in common, except `maxtime`, which the solvers ignore, and `save_idxs`, because the results need all the states. See [Common Solver Options](https://diffeq.sciml.ai/stable/basics/common_solver_opts/) in the `DifferentialEquations.jl` documentation for more details. Other options throw an `ArgumentError`.
 """
 function execute!(sim::Simulation, solver; kwargs...)
@@ -790,7 +859,8 @@ function execute!(sim::Simulation, solver; kwargs...)
         sim.status = SIMULATION_FAILED
         _rethrow_interrupt(e)
         Logging.with_logger(logger) do
-            @error "Execution failed" exception = (e, catch_backtrace())
+            @error "Execution failed$(_explain_error(e))" exception =
+                (e, catch_backtrace())
         end
     finally
         close(logger)
@@ -801,7 +871,7 @@ end
 """
     read_results(sim::Simulation)
 
-Return the [`SimulationResults`](@ref) stored in `sim` after [`execute!`](@ref) completes, or `nothing` before it.
+Return the [`SimulationResults`](@ref) stored in `sim` after [`execute!`](@ref) completes. A run that fails has the results up to the error, or `nothing` if it fails at its start.
 
 # Arguments
 
@@ -820,7 +890,7 @@ end
 
 Function that returns the references `P_ref`, `Q_ref`, `V_ref` and `ω_ref` of all the dynamic devices, in per unit, by the name of the device.
 
-They are the values that the simulation has now: the setpoints of the start before a run, and those after each [`ControlReferenceChange`](@ref) after it.
+They are the values that the simulation has now: the setpoints of the start before a run, and those after each [`ControlReferenceChange`](@ref) after it. An [`InputSignal`](@ref) is not in them.
 A device also has `I_lr` if the initialization replaced this parameter of its exciter: see [`Simulation!`](@ref).
 
 # Arguments

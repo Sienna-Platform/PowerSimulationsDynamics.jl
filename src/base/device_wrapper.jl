@@ -44,6 +44,44 @@ function get_delays(
 end
 
 """
+Values added to the control signals of a device. One field for each entry of `CONTROL_SIGNALS`.
+"""
+Base.@kwdef mutable struct InputOffsets
+    V_ref::Float64 = 0.0
+    ω_ref::Float64 = 0.0
+    P_ref::Float64 = 0.0
+    Q_ref::Float64 = 0.0
+    τm::Float64 = 0.0
+    V_pss::Float64 = 0.0
+    Vf::Float64 = 0.0
+end
+
+"""
+An [`InputSignal`](@ref) of the simulation, with the offset that it sets and the number of its
+jumps that already happened.
+"""
+mutable struct ActiveSignal
+    const offsets::InputOffsets
+    const signal::Symbol
+    const f::Function
+    const times::Vector{Float64}
+    n_jumps::Int
+end
+
+# Until its event, a jump keeps the value before it, also when a solver step ends at its time
+function _signal_value(active::ActiveSignal, t)
+    next = active.n_jumps + 1
+    if next <= length(active.times) && t >= active.times[next]
+        return active.f(prevfloat(active.times[next]))
+    end
+    # The event of a jump can come earlier by a rounding error
+    if next > 1 && 0.0 < active.times[next - 1] - t <= EVENT_TIME_TOLERANCE
+        return active.f(active.times[next - 1])
+    end
+    return active.f(t)
+end
+
+"""
 Wraps [`PowerSystems.DynamicInjection`](@extref) devices from [`PowerSystems.jl`](https://sienna-platform.github.io/PowerSystems.jl/stable/) to handle changes in controls and connection
 status, and allocate the required indexes of the state space.
 """
@@ -58,6 +96,7 @@ struct DynamicWrapper{T <: PSY.DynamicInjection}
     ω_ref::Base.RefValue{Float64}
     P_ref::Base.RefValue{Float64}
     Q_ref::Base.RefValue{Float64}
+    input_offsets::InputOffsets
     inner_vars_index::Vector{Int}
     ix_range::Vector{Int}
     ode_range::Vector{Int}
@@ -101,6 +140,7 @@ struct DynamicWrapper{T <: PSY.DynamicInjection}
             ω_ref,
             P_ref,
             Q_ref,
+            InputOffsets(),
             Vector{Int}(inner_vars_index),
             Vector{Int}(ix_range),
             Vector{Int}(ode_range),
@@ -146,6 +186,30 @@ function state_port_mappings(dynamic_device::PSY.DynamicInjection, device_states
     input_port_mapping = Dict{Int, Vector{Int}}()
     return (component_state_mapping, input_port_mapping)
 end
+
+"""
+Wrapper of the same device with set points of its own, without input signals and not tripped.
+"""
+_copy_with_connection(wrapper::DynamicWrapper) = DynamicWrapper(
+    wrapper.device,
+    wrapper.system_base_power,
+    wrapper.system_base_frequency,
+    wrapper.static_type,
+    wrapper.bus_category,
+    Ref(1.0),
+    Ref(wrapper.V_ref[]),
+    Ref(wrapper.ω_ref[]),
+    Ref(wrapper.P_ref[]),
+    Ref(wrapper.Q_ref[]),
+    wrapper.inner_vars_index,
+    wrapper.ix_range,
+    wrapper.ode_range,
+    wrapper.bus_ix,
+    wrapper.global_index,
+    wrapper.component_state_mapping,
+    wrapper.input_port_mapping,
+    wrapper.ext,
+)
 
 function DynamicWrapper(
     device::T,
@@ -311,24 +375,22 @@ function _index_port_mapping!(
 end
 
 get_device(wrapper::DynamicWrapper) = wrapper.device
-get_device_type(::DynamicWrapper{T}) where {T <: PSY.DynamicInjection} = T
 get_bus_category(wrapper::DynamicWrapper) = wrapper.bus_category
 get_inner_vars_index(wrapper::DynamicWrapper) = wrapper.inner_vars_index
 get_ix_range(wrapper::DynamicWrapper) = wrapper.ix_range
 get_ode_ouput_range(wrapper::DynamicWrapper) = wrapper.ode_range
 get_bus_ix(wrapper::DynamicWrapper) = wrapper.bus_ix
 get_global_index(wrapper::DynamicWrapper) = wrapper.global_index
-get_component_state_mapping(wrapper::DynamicWrapper) = wrapper.component_state_mapping
-get_input_port_mapping(wrapper::DynamicWrapper) = wrapper.input_port_mapping
 get_ext(wrapper::DynamicWrapper) = wrapper.ext
+get_input_offsets(wrapper::DynamicWrapper) = wrapper.input_offsets
 
 get_system_base_power(wrapper::DynamicWrapper) = wrapper.system_base_power
 get_system_base_frequency(wrapper::DynamicWrapper) = wrapper.system_base_frequency
 
-get_P_ref(wrapper::DynamicWrapper) = wrapper.P_ref[]
-get_Q_ref(wrapper::DynamicWrapper) = wrapper.Q_ref[]
-get_V_ref(wrapper::DynamicWrapper) = wrapper.V_ref[]
-get_ω_ref(wrapper::DynamicWrapper) = wrapper.ω_ref[]
+get_P_ref(wrapper::DynamicWrapper) = wrapper.P_ref[] + wrapper.input_offsets.P_ref
+get_Q_ref(wrapper::DynamicWrapper) = wrapper.Q_ref[] + wrapper.input_offsets.Q_ref
+get_V_ref(wrapper::DynamicWrapper) = wrapper.V_ref[] + wrapper.input_offsets.V_ref
+get_ω_ref(wrapper::DynamicWrapper) = wrapper.ω_ref[] + wrapper.input_offsets.ω_ref
 
 set_P_ref(wrapper::DynamicWrapper, val::Float64) = wrapper.P_ref[] = val
 set_Q_ref(wrapper::DynamicWrapper, val::Float64) = wrapper.Q_ref[] = val
@@ -550,8 +612,8 @@ get_bus_category(::StaticWrapper{<:PSY.StaticInjection, U}) where {U} = U
 
 # TODO: something smart to forward fields
 get_device(wrapper::StaticWrapper) = wrapper.device
-get_system_base_power(wrapper::StaticWrapper) = wrapper.system_base_power
 get_bus_ix(wrapper::StaticWrapper) = wrapper.bus_ix
+get_system_base_power(wrapper::StaticWrapper) = wrapper.system_base_power
 get_ext(wrapper::StaticWrapper) = wrapper.ext
 
 get_P_ref(wrapper::StaticWrapper) = wrapper.P_ref[]
@@ -587,18 +649,19 @@ mutable struct StaticLoadWrapper
     Q_impedance::Float64
     exp_params::Vector{ExpLoadParams}
     exp_names::Dict{String, Int}
+    loads::Vector{PSY.ElectricLoad}
     bus_ix::Int
 end
 
-_zip_load_terms(ld::PSY.ElectricLoad) = throw(
+# Terms of a load at its reference voltage magnitude, in per unit on the system base.
+_zip_load_terms(ld::PSY.ElectricLoad, V_ref::Float64) = throw(
     IS.ConflictingInputsError(
         "The simulation has no model for $(typeof(ld)) $(PSY.get_name(ld)). Replace it by another load, or make it unavailable.",
     ),
 )
 
-# The wrapper keeps the terms of an exponential load apart, and the switched shunts are in the
-# shunts of the network.
-function _zip_load_terms(::Union{PSY.ExponentialLoad, PSY.SwitchedAdmittance})
+# The wrapper keeps the terms of an exponential load apart.
+function _zip_load_terms(::PSY.ExponentialLoad, V_ref::Float64)
     return (
         P_power = 0.0,
         P_current = 0.0,
@@ -609,7 +672,7 @@ function _zip_load_terms(::Union{PSY.ExponentialLoad, PSY.SwitchedAdmittance})
     )
 end
 
-function _zip_load_terms(ld::ConstantPowerLoads)
+function _zip_load_terms(ld::ConstantPowerLoads, V_ref::Float64)
     return (
         P_power = PSY.get_active_power(ld, u"SU"),
         P_current = 0.0,
@@ -620,7 +683,7 @@ function _zip_load_terms(ld::ConstantPowerLoads)
     )
 end
 
-function _zip_load_terms(ld::ZIPLoads)
+function _zip_load_terms(ld::ZIPLoads, V_ref::Float64)
     return (
         P_power = PSY.get_constant_active_power(ld, u"SU"),
         P_current = PSY.get_current_active_power(ld, u"SU"),
@@ -628,6 +691,18 @@ function _zip_load_terms(ld::ZIPLoads)
         Q_power = PSY.get_constant_reactive_power(ld, u"SU"),
         Q_current = PSY.get_current_reactive_power(ld, u"SU"),
         Q_impedance = PSY.get_impedance_reactive_power(ld, u"SU"),
+    )
+end
+
+function _zip_load_terms(ld::PSY.SwitchedAdmittance, V_ref::Float64)
+    active_power, reactive_power = _get_shunt_power(ld)
+    return (
+        P_power = 0.0,
+        P_current = 0.0,
+        P_impedance = active_power * V_ref^2,
+        Q_power = 0.0,
+        Q_current = 0.0,
+        Q_impedance = reactive_power * V_ref^2,
     )
 end
 
@@ -646,10 +721,12 @@ function StaticLoadWrapper(
     Q_power = 0.0
     Q_current = 0.0
     Q_impedance = 0.0
+    _, voltage_angle = get_voltage(op, bus)
+    V_ref = get_load_V_ref(op, bus)
 
     # Add ZIP Loads
     for ld in loads
-        terms = _zip_load_terms(ld)
+        terms = _zip_load_terms(ld, V_ref)
         P_power += terms.P_power
         P_current += terms.P_current
         P_impedance += terms.P_impedance
@@ -674,10 +751,9 @@ function StaticLoadWrapper(
         end
     end
 
-    _, voltage_angle = get_voltage(op, bus)
     return StaticLoadWrapper(
         bus,
-        get_load_V_ref(op, bus),
+        V_ref,
         voltage_angle,
         P_power,
         P_current,
@@ -687,6 +763,7 @@ function StaticLoadWrapper(
         Q_impedance,
         exp_params,
         dict_names,
+        loads,
         bus_ix,
     )
 end
@@ -704,16 +781,11 @@ get_Q_current(wrapper::StaticLoadWrapper) = wrapper.Q_current
 get_Q_impedance(wrapper::StaticLoadWrapper) = wrapper.Q_impedance
 get_exp_params(wrapper::StaticLoadWrapper) = wrapper.exp_params
 get_exp_names(wrapper::StaticLoadWrapper) = wrapper.exp_names
+get_loads(wrapper::StaticLoadWrapper) = wrapper.loads
 get_bus_ix(wrapper::StaticLoadWrapper) = wrapper.bus_ix
 
 set_V_ref!(wrapper::StaticLoadWrapper, val::Float64) = wrapper.V_ref = val
 set_θ_ref!(wrapper::StaticLoadWrapper, val::Float64) = wrapper.θ_ref = val
-set_P_power!(wrapper::StaticLoadWrapper, val::Float64) = wrapper.P_power = val
-set_P_current!(wrapper::StaticLoadWrapper, val::Float64) = wrapper.P_current = val
-set_P_impedance!(wrapper::StaticLoadWrapper, val::Float64) = wrapper.P_impedance = val
-set_Q_power!(wrapper::StaticLoadWrapper, val::Float64) = wrapper.Q_power = val
-set_Q_current!(wrapper::StaticLoadWrapper, val::Float64) = wrapper.Q_current = val
-set_Q_impedance!(wrapper::StaticLoadWrapper, val::Float64) = wrapper.Q_impedance = val
 
 function set_connection_status(wrapper::Union{StaticWrapper, DynamicWrapper}, val::Int)
     if val == 0

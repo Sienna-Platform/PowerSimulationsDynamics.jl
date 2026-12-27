@@ -147,122 +147,53 @@ _is_load_event(::Perturbation, ::PSY.ElectricLoad) = false
 _is_load_event(pert::Union{LoadChange, LoadTrip}, ld::PSY.ElectricLoad) =
     _load_key(pert.device) == _load_key(ld)
 
-_apply_event!(terms, ::LoadTrip, ixs, ::Float64) =
-    foreach(series -> series[ixs] .= 0.0, values(terms))
-_apply_event!(terms, pert::LoadChange, ixs, base_power_conversion::Float64) =
-    terms[_load_signals(pert.device)[pert.signal]][ixs] .=
-        pert.ref_value * base_power_conversion
+_get_term_container(wrapper::StaticLoadWrapper, ::PSY.ElectricLoad) = wrapper
+_get_term_container(wrapper::StaticLoadWrapper, ::PSY.ExponentialLoad) =
+    only(get_exp_params(wrapper))
 
-# Terms of a load at the times `ts` in per unit on the system base, with its LoadChange and
-# LoadTrip.
-function _get_load_term_series(res::SimulationResults, ld::PSY.ElectricLoad, ts)
-    base_power_conversion = PSY.get_base_power(ld) / PSY.get_base_power(get_system(res))
-    connected = PSY.get_available(ld)
-    terms = Dict(
-        term => fill(connected ? value * base_power_conversion : 0.0, length(ts)) for
-        (term, value) in _load_terms(ld)
-    )
-    for pert in _get_events(pert -> _is_load_event(pert, ld), res)
-        ixs = _first_index_after(ts, pert.time):length(ts)
-        _apply_event!(terms, pert, ixs, base_power_conversion)
+# Apply an event to the wrapper of one load, and return if the load is connected after it.
+_apply_load_event!(::StaticLoadWrapper, ::LoadTrip, ::PSY.System) = false
+function _apply_load_event!(wrapper::StaticLoadWrapper, pert::LoadChange, sys::PSY.System)
+    term = _get_load_signals(pert.device)[pert.signal]
+    container = _get_term_container(wrapper, pert.device)
+    setproperty!(container, term, _get_new_value(pert, sys))
+    return true
+end
+
+"""
+Function to obtain the current time series that a static load takes from its bus. It uses the load
+model of the simulation, with the same reference voltage and the [`LoadChange`](@ref) and
+[`LoadTrip`](@ref) of the load.
+
+"""
+function compute_output_current(
+    res::SimulationResults,
+    device::Union{ConstantPowerLoads, ZIPLoads, PSY.ExponentialLoad},
+    V_R::Vector{Float64},
+    V_I::Vector{Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
+    I_R, I_I = zero(V_R), zero(V_I)
+    bus = PSY.get_bus(device)
+    bus_ix = _get_bus_index(res, PSY.get_number(bus))
+    loads = PSY.ElectricLoad[device]
+    wrapper = StaticLoadWrapper(bus, loads, get_operating_point(res), bus_ix)
+    events = filter(((_, pert),) -> _is_load_event(pert, device), get_changes(res))
+    first_ixs = [1; [_first_index_after(ts, time) for (time, _) in events]; length(ts) + 1]
+    is_connected = true
+    for n in 1:(length(events) + 1)
+        if n > 1
+            is_connected = _apply_load_event!(wrapper, last(events[n - 1]), get_system(res))
+        end
+        is_connected || continue
+        for k in first_ixs[n]:(first_ixs[n + 1] - 1)
+            mdl_zip_load!(V_R[k], V_I[k], view(I_R, k:k), view(I_I, k:k), wrapper)
+        end
     end
-    return terms
-end
-
-"""
-Function to obtain the output current time series of a constant power load.
-
-"""
-function compute_output_current(
-    res::SimulationResults,
-    device::ConstantPowerLoads,
-    V_R::Vector{Float64},
-    V_I::Vector{Float64},
-    dt::Union{Nothing, Float64, Vector{Float64}},
-    unique_timestamps::Bool,
-)
-    #TODO: We should dispatch this using the ZipLoad model that we have, but that would
-    #      require to properly have access to it in the SimResults.
-    ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
-
-    V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
-    terms = _get_load_term_series(res, device, ts)
-    P, Q = terms[:P_power], terms[:Q_power]
-    I_R = similar(V_mag)
-    I_I = similar(V_mag)
-
-    # Constant Power
-    I_R = (P .* V_R + Q .* V_I) ./ V_mag .^ 2
-    I_I = (P .* V_I - Q .* V_R) ./ V_mag .^ 2
-
-    return ts, I_R, I_I
-end
-
-"""
-Function to obtain the output current time series of a ExponentialLoad model. 
-
-"""
-function compute_output_current(
-    res::SimulationResults,
-    device::PSY.ExponentialLoad,
-    V_R::Vector{Float64},
-    V_I::Vector{Float64},
-    dt::Union{Nothing, Float64, Vector{Float64}},
-    unique_timestamps::Bool,
-)
-    #TODO: We should dispatch this using the ZipLoad model that we have, but that would
-    #      require to properly have access to it in the SimResults.
-    ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
-
-    V0 = get_load_V_ref(res.operating_point, PSY.get_bus(device))
-    V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
-    terms = _get_load_term_series(res, device, ts)
-    P, Q = terms[:P_power], terms[:Q_power]
-    α = PSY.get_alpha(device)
-    β = PSY.get_beta(device)
-
-    I_R =
-        P .* V_R .* (V_mag .^ (α - 2.0) ./ V0^α) + Q .* V_I .* (V_mag .^ (β - 2.0) ./ V0^β)
-    I_I =
-        P .* V_I .* (V_mag .^ (α - 2.0) ./ V0^α) - Q .* V_R .* (V_mag .^ (β - 2.0) ./ V0^β)
-
-    return ts, I_R, I_I
-end
-
-"""
-Function to obtain the output current time series of a load with constant power, current and impedance.
-
-"""
-function compute_output_current(
-    res::SimulationResults,
-    device::ZIPLoads,
-    V_R::Vector{Float64},
-    V_I::Vector{Float64},
-    dt::Union{Nothing, Float64, Vector{Float64}},
-    unique_timestamps::Bool,
-)
-    #TODO: We should dispatch this using the ZipLoad model that we have, but that would
-    #      require to properly have access to it in the SimResults.
-    ts, _ = _post_proc_state_series(res.solution, 1, dt, unique_timestamps)
-
-    V0 = get_load_V_ref(res.operating_point, PSY.get_bus(device))
-    V_mag = sqrt.(V_R .^ 2 + V_I .^ 2)
-    terms = _get_load_term_series(res, device, ts)
-    P_power, Q_power = terms[:P_power], terms[:Q_power]
-    P_current, Q_current = terms[:P_current], terms[:Q_current]
-    P_impedance, Q_impedance = terms[:P_impedance], terms[:Q_impedance]
-
-    I_R_impedance = (1.0 / V0)^2 .* (P_impedance .* V_R + Q_impedance .* V_I)
-    I_I_impedance = (1.0 / V0)^2 .* (P_impedance .* V_I - Q_impedance .* V_R)
-    I_R_current = (1.0 / V0) .* (P_current .* V_R + Q_current .* V_I) ./ V_mag
-    I_I_current = (1.0 / V0) .* (P_current .* V_I - Q_current .* V_R) ./ V_mag
-    I_R_power = (P_power .* V_R + Q_power .* V_I) ./ V_mag .^ 2
-    I_I_power = (P_power .* V_I - Q_power .* V_R) ./ V_mag .^ 2
-
-    I_R = I_R_power + I_R_current + I_R_impedance
-    I_I = I_I_power + I_I_current + I_I_impedance
-
-    return ts, I_R, I_I
+    # The model gives the current into the network.
+    return ts, .-I_R, .-I_I
 end
 
 """
@@ -284,7 +215,8 @@ function compute_output_current(
 end
 
 """
-Function to obtain the current time series that a FixedAdmittance takes from its bus.
+Function to obtain the current time series that a FixedAdmittance takes from its bus. After a
+[`NetworkSwitch`](@ref), it counts as it is in the `System`.
 
 """
 function compute_output_current(

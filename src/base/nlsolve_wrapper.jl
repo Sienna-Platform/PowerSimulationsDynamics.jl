@@ -18,7 +18,7 @@ function _get_model_closure(
     x0::Vector{Float64},
     t::Float64 = REST_TIME,
 )
-    h(p, t; idxs = nothing) = typeof(idxs) <: Number ? x0[idxs] : x0
+    h(p, t; idxs = nothing) = _get_past_states(x0, idxs)
     return (residual, x) -> model(residual, x, h, nothing, t)
 end
 
@@ -191,11 +191,13 @@ function _warn_inconsistent_states(sim::Simulation, model::SystemModel)
     inputs = get_simulation_inputs(sim)
     x0 = get_initial_conditions(sim)
     residual = similar(x0)
-    _get_model_closure(model, x0, first(get_tspan(sim)))(residual, x0)
+    _with_start_sides(inputs, x0) do
+        _get_model_closure(model, x0, first(get_tspan(sim)))(residual, x0)
+    end
     residual[get_DAE_vector(inputs)] .= 0.0
     value, ix = findmax(abs, residual)
     value <= MAX_GIVEN_STATES_RESIDUAL && return
-    @warn "The initial conditions do not satisfy the algebraic equations of this simulation. The largest residual is $(round(value; sigdigits = 2)), at $(_describe_equation(inputs, ix)), and the limit is $MAX_GIVEN_STATES_RESIDUAL. The solver can fail or give other results. Check that the states come from the same network, with the same voltages in the power flow. The states of a run with loose tolerances or with very short lines can also give this warning."
+    @warn "The initial conditions do not satisfy the algebraic equations of this simulation. The largest residual is $(round(value; sigdigits = 2)), at $(_describe_equation(inputs, ix)), and the limit is $MAX_GIVEN_STATES_RESIDUAL. The solver can fail or give other results. Check that the states come from the same network, with the same voltages in the power flow. At the time of an event, use `solution(t; continuity = :right)`. The states of a run with loose tolerances or with very short lines can also give this warning."
     return
 end
 

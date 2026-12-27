@@ -9,6 +9,8 @@ also defined as states, but for the sake of generality are also added as inner
 variables, since some models may not treat such variables as states.
 =#
 
+abstract type Perturbation end
+
 """
 Generator Inner Vars:
 *  `τe_var` :: Electric torque
@@ -138,6 +140,9 @@ const MINIMAL_ACCEPTABLE_NLSOLVE_F_TOLERANCE = :1e-4
 # tolerances have about 1e-5, but some have 5e-3 in a network with very short lines. The states of
 # another network have 1e-2 or more.
 const MAX_GIVEN_STATES_RESIDUAL = 1e-3
+# Voltage in per unit that no network reaches. The step at an event refuses a solution above it.
+# The opening of an inductive branch can give some hundreds per unit in a model without capacitance.
+const MAXIMAL_EVENT_VOLTAGE = 1e3
 const MAX_INIT_RESIDUAL = 10.0
 # Time that gives the equilibrium: a `PeriodicVariableSource` is at rest before t = 0
 const REST_TIME = -Inf
@@ -150,6 +155,9 @@ const SIMULATION_LOG_FILENAME = "power-simulations-dynamics.log"
 
 const ACCEPTED_CONTROL_REFS = [:V_ref, :ω_ref, :P_ref, :Q_ref]
 
+# Signals of a device that a ControlInput can name
+const CONTROL_SIGNALS = (:V_ref, :ω_ref, :P_ref, :Q_ref, :τm, :V_pss, :Vf)
+
 # Loads without a dynamic model that the power flow holds at constant power.
 const ConstantPowerLoads = Union{
     PSY.PowerLoad,
@@ -158,17 +166,6 @@ const ConstantPowerLoads = Union{
     PSY.MotorLoad,
 }
 const ZIPLoads = Union{PSY.StandardLoad, PSY.InterruptibleStandardLoad}
-
-const ACCEPTED_LOADCHANGE_REFS = [
-    :P_ref,
-    :Q_ref,
-    :P_ref_impedance,
-    :Q_ref_impedance,
-    :P_ref_power,
-    :Q_ref_power,
-    :P_ref_current,
-    :Q_ref_current,
-]
 
 # `save_idxs` is not here, because the results need all the states, in the order of the model.
 const DIFFEQ_SOLVE_KWARGS = [
@@ -250,3 +247,9 @@ end
 const BUILD_TIMER = TimerOutputs.TimerOutput()
 
 const ACCEPTED_REAL_TYPES = Union{Float64, ForwardDiff.Dual}
+
+# Events closer than this, in seconds, happen together.
+const EVENT_TIME_TOLERANCE = 1e-9
+
+# Rounding error of the condition of a StateEvent at the time when it crosses its limit.
+const CONDITION_TOLERANCE = 1e-12

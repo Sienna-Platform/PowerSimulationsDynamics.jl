@@ -189,9 +189,7 @@ function _small_signal_analysis(
     x_eval::Vector{Float64},
     multimachine = true,
 ) where {T <: SimulationModel}
-    jacwrapper = _with_output_switches(inputs, x_eval) do
-        return get_jacobian(T, inputs, x_eval, 0)
-    end
+    jacwrapper = get_jacobian(T, inputs, x_eval, 0)
     return _small_signal_analysis(jacwrapper.Jv, jacwrapper.x, inputs, multimachine)
 end
 
@@ -211,7 +209,10 @@ function small_signal_analysis(sim::Simulation{T}; kwargs...) where {T <: Simula
         return error("Small signal analysis not compatible with system model with delays")
     end
     x_eval = get(kwargs, :operating_point, get_initial_conditions(sim))
-    return _small_signal_analysis(T, inputs, x_eval, sim.multimachine)
+    with_sides = haskey(kwargs, :operating_point) ? _with_end_sides : _with_start_sides
+    return with_sides(inputs, x_eval) do
+        return _small_signal_analysis(T, inputs, x_eval, sim.multimachine)
+    end
 end
 
 function small_signal_analysis(::Type{T}, system::PSY.System) where {T <: SimulationModel}
@@ -219,7 +220,9 @@ function small_signal_analysis(::Type{T}, system::PSY.System) where {T <: Simula
     inputs = SimulationInputs(T, simulation_system, ReferenceBus())
     x0_init = get_flat_start(inputs)
     set_operating_point!(x0_init, inputs, system)
-    return _small_signal_analysis(T, inputs, x0_init)
+    return _with_start_sides(inputs, x0_init) do
+        return _small_signal_analysis(T, inputs, x0_init)
+    end
 end
 
 function summary_participation_factors(

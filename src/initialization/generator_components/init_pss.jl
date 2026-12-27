@@ -535,11 +535,9 @@ function initialize_pss!(
     # TODO: Washout Block for compensated frequency is not implemented yet, so temporarily its state is kept as zero
     x_p19 = 0.0
 
-    # The output starts on, unless the power is below PSSOFF
-    PSY.set_hysteresis_binary_logic!(
-        pss,
-        _get_output_switch(pss, inner_vars[Pe_var], 1),
-    )
+    # Between PSSOFF and PSSON the output starts on
+    sides = _find_sides(pss, inner_vars[Pe_var], (true,))
+    _hold_sides!(dynamic_device, pss, sides)
 
     #Update Inner Vars
     inner_vars[V_pss_var] = 0.0
@@ -576,7 +574,7 @@ function initialize_pss!(
 ) where {M <: PSY.SynchronousMachineDynamics, S <: PSY.Shaft, A <: PSY.ExcitationSystemDynamics, TG <: PSY.TurbineGovernorDynamics}
 
     ω0 = get_ω_ref(dynamic_device)
-    P0 = PSY.get_active_power(static)
+    P0, _ = get_model_power(op, static)
     τe = get_inner_vars(dynamic_device)[τe_var]
 
     #Get parameters
