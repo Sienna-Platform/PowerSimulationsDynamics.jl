@@ -155,15 +155,3 @@ function difference_jacobian(sim, x; h = 1e-6)
     end
     return reduce(hcat, columns)
 end
-
-# With `T1 = T2 = 0` the first block has index 2, and the solver stops at tight tolerances
-tg_degov(; Td = 0.0) = PSY.DEGOV(;
-    T1 = 0.05,
-    T2 = 0.5,
-    T3 = 0.05,
-    K = 1.0,
-    T4 = 5.0,
-    T5 = 0.2,
-    T6 = 0.1,
-    Td = Td,
-)

@@ -1,13 +1,48 @@
 """
-The sources of the exciter ST8C, which use the voltage and the current of the terminal. The expected
-values come from the block diagram, written without the blocks of the package.
+Static exciters with a compound source, which uses the voltage and the current of the terminal. The
+expected values come from the block diagrams, written without the blocks of the package.
 """
 
+include(joinpath(TEST_FILES_DIR, "aux_models", "ESST3A.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/governor_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams_ac.jl"))
 
+# The current decides the source voltage, or a part of it
+const CURRENT_SOURCE = (Ki = 4.0, Xl = 0.4, thetap = -30.0)
+const ESST4B_WIDE = (Vm_lim = (min = -2.0, max = 2.0),)
+const EXPIC1_WIDE = (Va_lim = (min = -4.0, max = 4.0), Vr_lim = (min = -3.0, max = 3.0))
+
 const COMPOUND_VARIANTS = (
+    (ESST3A_MODEL, (;)),
+    (ESST3A_MODEL, (Tr = 0.0,)),
+    (ESST3A_MODEL, (Tb = 0.0, Tc = 0.0)),
+    (ESST3A_MODEL, (Ta = 0.0,)),
+    (ESST3A_MODEL, (Tr = 0.0, Tb = 0.0, Tc = 0.0, Ta = 0.0)),
+    (ESST3A_MODEL, (Kg = 0.0,)),
+    (ESST3A_MODEL, CURRENT_SOURCE),
+    (ESST3A_MODEL, (Kp = 0.0, Ki = 6.0)),
+    # The feedback of the field voltage at its limit, and the source voltage at its limit
+    (ESST3A_MODEL, (VG_max = 1.5,)),
+    (ESST3A_MODEL, (VB_max = 3.0,)),
+    # The second and the third range of the rectifier
+    (ESST3A_MODEL, (Kc = 2.5,)),
+    (ESST3A_MODEL, (Kc = 4.0, Vm_lim = (min = 0.0, max = 8.0))),
+    (ESST4B_MODEL, (Ki = 0.5, Xl = 0.1, thetap = 20.0)),
+    (ESST4B_MODEL, CURRENT_SOURCE),
+    (ESST4B_MODEL, (Kp = 0.0, Ki = 6.0)),
+    (ESST4B_MODEL, (; CURRENT_SOURCE..., Tr = 0.0, Ta = 0.0)),
+    (ESST4B_MODEL, (; CURRENT_SOURCE..., K_ir = 0.0, K_im = 0.0, K_pr = 20.0, Kg = 0.1)),
+    (ESST4B_MODEL, (; CURRENT_SOURCE..., VB_max = 3.0)),
+    (ESST4B_MODEL, (; Ki = 0.5, Xl = 0.1, Kc = 2.5, ESST4B_WIDE...)),
+    (ESST4B_MODEL, (; Ki = 0.5, Xl = 0.1, Kc = 4.5, ESST4B_WIDE...)),
+    (EXPIC1_MODEL, (Ki = 0.5,)),
+    (EXPIC1_MODEL, (Ki = 4.0,)),
+    (EXPIC1_MODEL, (; Kp = 0.0, Ki = 6.0, EXPIC1_WIDE...)),
+    (EXPIC1_MODEL, (Ki = 4.0, Te = 0.0, Kf = 0.0)),
+    (EXPIC1_MODEL, (; Ki = 0.5, Kc = 2.5, EXPIC1_WIDE...)),
+    (EXPIC1_MODEL, (; Ki = 0.5, Kc = 3.5, EXPIC1_WIDE...)),
     (ST8C_MODEL, (;)),
     (ST8C_MODEL, (K_i2 = 0.0,)),
     (ST8C_MODEL, (Tr = 0.0, T_a = 0.0, T_f = 0.0)),
@@ -129,6 +164,12 @@ function test_event_against_diagram(m, avr, event, stops, model, solver; toleran
 end
 
 @testset "Test $(m.name) with a current in a line trip, $changes" for (m, changes) in (
+    (ESST3A_MODEL, (;)),
+    (ESST3A_MODEL, (Ki = 4.0, Xl = 0.4)),
+    (ESST4B_MODEL, (Ki = 0.5, Xl = 0.1, thetap = 20.0)),
+    (ESST4B_MODEL, CURRENT_SOURCE),
+    (EXPIC1_MODEL, (Ki = 0.5,)),
+    (EXPIC1_MODEL, (Ki = 4.0,)),
     (ST8C_MODEL, (;)),
     (ST8C_MODEL, (K_i2 = 2.0, VB2_max = 1.2)),
 )
@@ -162,12 +203,17 @@ end
 
 @testset "$(m.name) with a current does not allocate memory, $(nameof(typeof(machine)))" for m in
                                                                                              (
+        ESST3A_MODEL,
+        ESST4B_MODEL,
+        EXPIC1_MODEL,
         ST8C_MODEL,
         ST8C_TERMINAL_MODEL,
     ),
     machine in (ac_machine(), machine_genrou(), machine_marconato(), machine_oneDoneQ())
 
-    sim = input_simulation(build_rebased_case(m.build(); machine = machine))
+    # ST8C has its current in the default data
+    avr = m in (ST8C_MODEL, ST8C_TERMINAL_MODEL) ? m.build() : m.build(; Ki = 0.5)
+    sim = input_simulation(build_rebased_case(avr; machine = machine))
     wrapper = only(PSID.get_dynamic_injectors(sim.inputs))
     x0 = sim.x0_init[PSID.get_ix_range(wrapper)]
     dual(x) = PSID.ForwardDiff.Dual{:test}(x, 1.0, 0.0)
@@ -182,6 +228,19 @@ end
         allocated(PSID.mdl_avr_ode!, equations)
         @test allocated(PSID.mdl_avr_ode!, equations) == 0
     end
+end
+
+@testset "The source of $(m.name) follows a change of its angle" for m in
+                                                                     (
+    ESST3A_MODEL,
+    ESST4B_MODEL,
+)
+    avr = m.build(; Ki = 0.5, Xl = 0.1, thetap = 20.0)
+    changed = m.build(; Ki = 0.5, Xl = 0.1, thetap = 0.0)
+    changed.thetap = 20.0
+    V, I = 1.02 + 0.1im, 0.8 - 0.3im
+    voltage = PSID._compound_source_voltage
+    @test voltage(changed, V, I) == voltage(avr, V, I)
 end
 
 st8c_flag_case(flag) = build_rebased_case(ac_st8c(; SW1_Flag = flag))

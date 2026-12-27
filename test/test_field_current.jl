@@ -6,6 +6,7 @@ gives, so it does not use the equation of the field current.
 """
 
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/governor_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams_ac.jl"))
 
@@ -141,6 +142,67 @@ end
         @test PSID._machine_field_current(sauer_pai, states, i_d) ≈
               out.inner_vars[PSID.Xad_Ifd_var] atol = 1e-10
     end
+end
+
+# Two units, an infinite source and three lines. The unit at bus 102 has the machine and the exciter.
+function build_trip_case(machine, avr)
+    sys = build_input_case("psid_test_threebus_marconato")
+    unit = get_component(DynamicGenerator, sys, DC_UNIT)
+    generator = get_component(ThermalStandard, sys, DC_UNIT)
+    remove_component!(sys, unit)
+    new_unit = DynamicGenerator(;
+        name = DC_UNIT,
+        frequency_ref = PSY.get_frequency_ref(unit),
+        synchronous_machine_dynamics = machine,
+        shaft = shaft_damping(),
+        excitation_system_dynamics = avr,
+        turbine_governor_dynamics = tg_none(),
+        power_system_stabilizer_dynamics = pss_none(),
+    )
+    add_component!(sys, new_unit, generator)
+    return sys
+end
+
+# The model of Sauer-Pai is exact, and that of Marconato is approximate
+@testset "A line trip with $name and EXAC1A, $(nameof(typeof(solver)))" for name in (
+        "SauerPaiMachine",
+        "MarconatoMachine",
+    ),
+    (model, solver) in ((MassMatrixModel, Rodas5P()), (ResidualModel, IDA()))
+
+    m, avr = EXAC1A_MODEL, ac_exac1a()
+    sim = input_simulation(
+        build_trip_case(Dict(FIELD_MACHINES)[name](), avr),
+        BranchTrip(1.0, Line, "BUS 1-BUS 3-i_1");
+        model,
+        tspan = (0.0, 5.0),
+    )
+    @test execute!(sim, solver; abstol = 1e-10, reltol = 1e-10) ==
+          PSID.SIMULATION_FINALIZED
+    results = read_results(sim)
+    signals(t) = field_signals(sim, results.solution(t; continuity = :right))
+    times = collect(0.0:0.05:5.0)
+    _, Vf = get_field_voltage_series(results, DC_UNIT; dt = times)
+    _, I_fd = get_field_current_series(results, DC_UNIT; dt = times)
+    x0, V_ref = m.start(avr, signals(0.0).Vt, Vf[1], signals(0.0).Ifd)
+    function inputs(t)
+        (; Vt, Ifd) = signals(t)
+        return (; V_ref, Vt, Ifd)
+    end
+    diagram = solve(
+        ODEProblem(ac_diagram!, x0, (0.0, 5.0), (m, avr, inputs)),
+        Rodas5P();
+        abstol = 1e-9,
+        reltol = 1e-9,
+        tstops = [1.0],
+        saveat = times,
+    )
+    for (k, t) in enumerate(times)
+        t == 1.0 && continue
+        @test Vf[k] ≈ m.signals(diagram(t), avr, inputs(t)).Vf atol = 1e-6
+        @test I_fd[k] ≈ inputs(t).Ifd atol = 1e-6
+    end
+    @test maximum(abs, I_fd .- I_fd[1]) > 0.05
 end
 
 function esac1a_with_field_current()

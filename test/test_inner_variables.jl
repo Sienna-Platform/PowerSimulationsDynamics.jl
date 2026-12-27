@@ -4,6 +4,7 @@ the model depends only on the states and not on the evaluation before it.
 """
 
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/governor_diagrams.jl"))
 
 const TORQUE_MACHINES = Dict(
     "OneDOneQMachine" => machine_oneDoneQ,
@@ -33,6 +34,8 @@ const TORQUE_CONTROLS = Dict(
         () -> (
             tg = psse_controls("WPIDHY/ThreeBus_WPIDHY.dyr").tg,
         ),
+    "GGOV1" => () -> (tg = tg_ggov1(),),
+    "GGOV1 with its acceleration limiter" => () -> (tg = tg_ggov1(; Ka = 10.0),),
     "IEEEST" => () -> (pss = pss_input(; input_code = 3, A1 = 0.05, A3 = 0.05),),
     "PSS2A" => () -> (pss = PSY.PSS2A(; DUAL_INPUT_PSS...),),
     "PSS2B" => () -> (pss = PSY.PSS2B(; DUAL_INPUT_PSS..., PSS2B_DATA...),),
@@ -101,7 +104,7 @@ end
 
 @testset "Test the electric torque of the classic machine" begin
     # The classic machine has no field winding, so it has no AVR and no stabilizer
-    for governor in ("DEGOV1", "PIDGOV", "WPIDHY")
+    for governor in ("DEGOV1", "PIDGOV", "WPIDHY", "GGOV1")
         sys = build_controls_case(;
             machine = machine_classic(),
             avr = avr_none(),

@@ -1,13 +1,18 @@
 """
-Test the sparse Jacobian against the dense one after each type of event, and its use by the KLU solver. `test_equations.jl` has the test for each device.
+Test the sparse Jacobian against the dense one after each type of event and for models outside the
+package, and its use by the KLU solver. `test_equations.jl` has the test for each device.
 """
 
 import LinearAlgebra
 import SparseArrays
 
+# All the models outside the package, so that the test of their Jacobian knows each of them
+foreach(include, readdir(joinpath(TEST_FILES_DIR, "aux_models"); join = true))
 include(joinpath(TEST_FILES_DIR, "utils/event_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/fault_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams_ac.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/jacobian_cases.jl"))
 
 const JACOBIAN_SOLVERS =
@@ -109,21 +114,52 @@ const JACOBIAN_EVENTS = (
           SparseArrays.rowvals(PSID._get_jacobian(sim).Jv)
 end
 
+const OUTSIDE_TYPES = Set{Type}()
+function add_outside_types!(sim)
+    for wrapper in PSID.get_dynamic_injectors(sim.inputs)
+        union!(OUTSIDE_TYPES, component_types(typeof(PSID.get_device(wrapper))))
+    end
+    return
+end
+
+@testset "The sparse Jacobian of an exciter outside the package, $model" for (model, _) in
+                                                                             JACOBIAN_SOLVERS
+    sys = build_controls_case(; machine = ac_machine(), avr = ac_esst3a(; Ki = 0.5))
+    sim = event_simulation(model, sys, PSID.Perturbation[])
+    @test sim.status == PSID.BUILT
+    add_outside_types!(sim)
+    test_jacobians(sim)
+end
+
 # Blocks that change their equations during a run, with the events that make them change
 const SWITCH_CASES = (
     (
-    "output of PSS2C",
-    () -> build_controls_case(;
-        pss = PSS2C(;
-            DUAL_INPUT_PSS...,
-            PSS2B_DATA...,
-            PSS2C_DATA...,
-            PSS_Hysteresis_param = (0.72, 0.85),
+        "limiter of EX4VSA",
+        () -> build_controls_case(;
+            machine = ac_machine(),
+            avr = ac_ex4vsa(; Iflim = 0.6, Spar = 2.0),
+        ),
+        _ -> PSID.Perturbation[],
+        (
+            (true, false, false),
+            (true, true, false),
+            (true, true, true),
+            (true, false, true),
         ),
     ),
-    sys -> event_reference(sys, :P_ref, 0.95),
-    ((false,), (true,)),
-),
+    (
+        "output of PSS2C",
+        () -> build_controls_case(;
+            pss = PSS2C(;
+                DUAL_INPUT_PSS...,
+                PSS2B_DATA...,
+                PSS2C_DATA...,
+                PSS_Hysteresis_param = (0.72, 0.85),
+            ),
+        ),
+        sys -> event_reference(sys, :P_ref, 0.95),
+        ((false,), (true,)),
+    ),
 )
 
 @testset "KLU gives the results of the dense solver when the $name changes, $model" for (
@@ -155,6 +191,14 @@ const SWITCH_CASES = (
     for sides in all_sides
         PSID._with_sides((_...) -> sides, () -> test_jacobians(sparse), sparse.inputs)
     end
+end
+
+@testset "The Jacobian tests have all the models outside the package" begin
+    # A worker process can also have the models of other test files.
+    is_here(method) = parentmodule(method) === @__MODULE__
+    outside = types_with_equations(f -> filter(is_here, collect(methods(f))))
+    @test !isempty(outside)
+    @test isempty(setdiff(outside, OUTSIDE_TYPES))
 end
 
 @testset "KLU gives the results of the dense solver, $name" for name in
@@ -189,6 +233,22 @@ const BLOCKS_AT_A_TIE = (
     "PI control of a measurement at a limit" => (
         x -> PSID.pi_block_nonwindup(1.0 - x[1], x[2], 1.0, 2.0, 0.0, 1.0),
         [0.5, 0.25],
+    ),
+    "lead-lag above the limit, with its target at the limit" => (
+        x -> PSID.lead_lag_mass_matrix_nonwindup(
+            x[1] - x[2],
+            x[3],
+            1.0,
+            0.5,
+            1.0,
+            0.0,
+            1.0,
+        ),
+        [1.5, 0.5, 1.4],
+    ),
+    "lead-lag of a measurement at a limit" => (
+        x -> PSID.lead_lag_mass_matrix_nonwindup(3.0 - x[1], x[2], 1.0, 0.5, 1.0, 0.0, 1.0),
+        [1.0, 0.0],
     ),
 )
 
@@ -240,6 +300,12 @@ end
         "PI control",
         x -> PSID.pi_block_nonwindup(x[1], x[2], 1.0, 2.0, 0.5, 0.5),
         [0.0, 0.25],
+        [0.0, 0.0],
+    ),
+    (
+        "lead-lag",
+        x -> PSID.lead_lag_mass_matrix_nonwindup(x[1], x[2], 1.0, 0.5, 1.0, 0.5, 0.5),
+        [0.5, 0.25],
         [0.0, 0.0],
     ),
 )

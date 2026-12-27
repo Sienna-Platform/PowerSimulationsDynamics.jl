@@ -6,7 +6,7 @@ simulations must then give the same results.
 include(joinpath(TEST_FILES_DIR, "utils", "equation_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "event_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "network_cases.jl"))
-include(joinpath(TEST_FILES_DIR, "utils", "input_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils", "exciter_diagrams_ac.jl"))
 
 const SAVE_TIME = 0.08
 const SAVED_FAULT = BusFault(0.02, 0.05, 102; r = 0.05)
@@ -339,12 +339,11 @@ end
     (ResidualModel, IDA()),
     (MassMatrixModel, Rodas5P()),
 )
-    pss = PSS2C(; DUAL_INPUT_PSS..., PSS2B_DATA..., PSS2C_DATA...)
-    sys = replace_controls!(build_event_threebus(); pss)
+    sys = replace_controls!(build_event_threebus(); avr = ac_ex4vsa())
     sim = saved_simulation(model, sys, PSID.Perturbation[], (0.0, 0.1))
     @test run_saved!(sim, solver) == PSID.SIMULATION_FINALIZED
     @test !isempty(sim.callbacks)
-    replace_controls!(sys; pss = pss_none())
+    replace_controls!(sys; avr = AVRSimple(1.0))
     @test run_saved!(sim, solver) == PSID.SIMULATION_FINALIZED
     @test isempty(sim.callbacks) && isempty(sim.tstops)
 end

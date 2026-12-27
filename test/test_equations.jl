@@ -5,10 +5,12 @@ two reference frames, with two orders of the devices, or with two machine models
 
 using OrdinaryDiffEqRosenbrock: Rodas5P
 
+include(joinpath(TEST_FILES_DIR, "aux_models", "ESST3A.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/equation_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/network_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/governor_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams_ac.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/jacobian_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/event_cases.jl"))
@@ -931,6 +933,11 @@ const FRAME_CASES = Pair{String, Function}[
     "TGTypeII" => () -> frame_generator(; tg = tg_type2()),
     "TGSimple" => () -> frame_generator(; tg = tg_simple()),
     "DEGOV" => () -> frame_generator(; tg = tg_degov()),
+    "IEEETurbineGov1" => () -> frame_generator(; tg = tg_ieeeg1()),
+    "GeneralGovModel" => () -> frame_generator(; tg = tg_ggov1()),
+    "GeneralGovModel with its acceleration limiter" => () -> frame_generator(;
+        tg = tg_ggov1(; Ka = 10.0),
+    ),
     "IEEEST with bus frequency" => () -> frame_generator(;
         pss = pss_input(; input_code = 2, A1 = 0.05),
     ),
@@ -1077,19 +1084,32 @@ for (dyr, raw, name) in (
     push!(FRAME_CASES, dyr => () -> frame_generator(; unit()...))
 end
 
+for m in DC_MODELS
+    push!(FRAME_CASES, m.name => () -> frame_generator(; avr = m.build()))
+end
+
 # Exciters that use the terminal current
 for (name, avr) in (
+    "ESST4B with a current" => () -> ac_esst4b(; Ki = 0.5, Xl = 0.1, thetap = 20.0),
+    "EXPIC1 with a current" => () -> ac_expic1(; Ki = 0.5),
     "ST8C with a current" => ac_st8c,
     "ST8C with the terminal source" => () -> ST8C_TERMINAL_MODEL.build(),
 )
     push!(FRAME_CASES, name => () -> frame_generator(; machine = ac_machine(), avr = avr()))
 end
 
+for m in (AC_MODELS..., ESST3A_MODEL)
+    push!(
+        FRAME_CASES,
+        m.name => () -> frame_generator(; machine = ac_machine(), avr = m.build()),
+    )
+end
+
 # Machines without saturation with exciters that read the field current
 for (machine, avr) in (
-    (machine_sauerpai, ac_st8c),
-    (machine_marconato, ac_st8c),
-    (machine_simple_anderson, ac_st8c),
+    (machine_sauerpai, ac_exac1a),
+    (machine_marconato, ac_esst4b),
+    (machine_simple_anderson, ac_esac6a),
 )
     push!(
         FRAME_CASES,
@@ -1894,7 +1914,7 @@ end
 
 # One case for each type of device that has its own current function
 @testset "The series are those of the model on another base power, $name" for name in (
-    "ST8C with a current",
+    "ESST4B with a current",
     "virtual inertia",
     "renewable",
     "DERA",
@@ -2262,6 +2282,9 @@ const SATURATED_EXCITERS = (
     ),
 )
 
+saturation_at(device, x) = PSID.saturation_function(device, x)
+saturation_at(avr::EXAC1, x) = PSID.dc_exciter_saturation(avr, x) / x
+
 @testset "No saturation below the threshold: $(nameof(typeof(device)))" for device in (
     RoundRotorQuadratic(;
         R = 0.0,
@@ -2294,13 +2317,13 @@ const SATURATED_EXCITERS = (
     A, B = PSY.get_saturation_coeffs(device)
     @test A > 0 && B > 0
     for x in (0.2, 0.5, A)
-        @test PSID.saturation_function(device, x) == 0
+        @test saturation_at(device, x) == 0
     end
-    @test PSID.saturation_function(device, 1.2 * A) ≈ B * (0.2 * A)^2 / (1.2 * A)
+    @test saturation_at(device, 1.2 * A) ≈ B * (0.2 * A)^2 / (1.2 * A)
     # The function and its slope have no jump at the threshold
-    slope(x) = PSID.ForwardDiff.derivative(y -> PSID.saturation_function(device, y), x)
+    slope(x) = PSID.ForwardDiff.derivative(y -> saturation_at(device, y), x)
     @test slope(A) == 0
-    @test PSID.saturation_function(device, A + 1e-8) < 1e-6
+    @test saturation_at(device, A + 1e-8) < 1e-6
     @test abs(slope(A + 1e-8)) < 1e-6
 end
 
@@ -2682,6 +2705,17 @@ const EXCITER_CASES = (
     "ThreeBus_ST8C.dyr",
     "EXAC1/TVC_System.dyr",
     "EXST1/TVC_System.dyr",
+    "IEEET1",
+    "ESDC1A",
+    "ESDC2A",
+    "ESAC6A",
+    "ESAC8B",
+    "ESST4B",
+    "EXAC1A",
+    "EXAC2",
+    "EXPIC1",
+    "EX4VSA",
+    "ESST3A",
 )
 
 # The signal of a PSSFixed only moves the voltage reference, so the run is the same without it
@@ -2714,6 +2748,8 @@ const EXCITER_CASES = (
     accepted = mapreduce(union, package_methods(PSID.mdl_avr_ode!)) do method
         return component_types(method.sig)
     end
+    # The struct and the methods of ESST3A are in the tests
+    push!(accepted, ESST3A)
     @test filter(T -> T <: PSY.ExcitationSystemDynamics, accepted) == exciters
 end
 
@@ -2726,9 +2762,16 @@ const FIELD_CURRENT_EXCITERS = (
     "ThreeBus_ST8C.dyr",
     "EXAC1/TVC_System.dyr",
     "EXST1/TVC_System.dyr",
+    "ESAC6A",
+    "ESST4B",
+    "EXAC1A",
+    "EXAC2",
+    "EXPIC1",
+    "EX4VSA",
+    "ESST3A",
 )
 const TERMINAL_CURRENT_EXCITERS =
-    ("ST8C with a current", "ST8C with the terminal source")
+    ("ESST4B with a current", "EXPIC1 with a current", "ST8C with a current")
 
 function case_exciter(name)
     unit = get_component(DynamicGenerator, Dict(FRAME_CASES)[name](), "generator-102-1")
@@ -2763,7 +2806,7 @@ end
     exciter in (FIELD_CURRENT_EXCITERS..., TERMINAL_CURRENT_EXCITERS...)
 
     # Every exciter with one machine, and every machine with one exciter
-    machine == "SauerPaiMachine" || exciter == "ST8C with a current" || continue
+    machine == "SauerPaiMachine" || exciter == "EXPIC1 with a current" || continue
     unit = get_component(DynamicGenerator, Dict(FRAME_CASES)[machine](), "generator-102-1")
     sys = frame_generator(;
         machine = PSY.get_synchronous_machine_dynamics(unit),
@@ -2887,6 +2930,30 @@ end
     @test first(field(dense)) < first(PSY.get_saturation_coeffs(avr)) <
           maximum(field(dense))
     @test maximum(abs, field(dense) .- field(sparse)) < 1e-5
+end
+
+# At the load limit, with the speed error in its deadband, both controls stay at the same fuel flow.
+@testset "The Jacobian of GGOV1 between its two controls, one state for each chunk" begin
+    tg = tg_ggov1(; db = 0.05)
+    sim = Simulation(MassMatrixModel, frame_generator(; tg), mktempdir(), (0.0, 1.0))
+    device = only(
+        d for d in PSID.get_dynamic_injectors(sim.inputs) if
+        haskey(PSID.get_global_index(d), :x_g6)
+    )
+    ix = PSID.get_global_index(device)
+    x = copy(sim.x0_init)
+    x[ix[:x_g5]] = PSID._load_limit(tg)
+    @test x[ix[:x_g2]] == x[ix[:x_g6]]
+    dual = PSID.ForwardDiff.Dual{
+        typeof(PSID.ForwardDiff.Tag(PSID.system_mass_matrix!, Float64)),
+        Float64,
+        1,
+    }
+    cache = PSID.JacobianCache{dual}(PSID.system_mass_matrix!, sim.inputs)
+    model = PSID.SystemModel{MassMatrixModel, PSID.NoDelays}(sim.inputs, cache)
+    J = PSID.JacobianFunctionWrapper(model, x).Jv
+    # The valve follows the smaller signal, so one of the two has the derivative 1 / T_act
+    @test J[ix[:x_g3], ix[:x_g2]] + J[ix[:x_g3], ix[:x_g6]] ≈ 1 / PSY.get_T_act(tg)
 end
 
 # Equal limits hold a state, so its small changes on both sides have the same derivatives.

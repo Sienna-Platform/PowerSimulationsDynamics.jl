@@ -6,13 +6,69 @@ const DC_VT0 = 1.020000000354169
 const DC_EFD0 = 1.6473033143403975
 const AVR_IFD0 = 1.6473033143403975
 
-# Quadratic saturation of an exciter or a machine
+const DC_DATA = (
+    Tr = 0.02,
+    Ka = 50.0,
+    Ta = 0.05,
+    Vr_lim = (min = -6.0, max = 6.0),
+    Ke = 1.0,
+    Te = 0.5,
+    Kf = 0.05,
+    Tf = 1.0,
+    switch = 0,
+    E_sat = (1.5, 2.5),
+    Se = (0.05, 0.3),
+)
+
+dc_ieeet1(; kwargs...) = PSY.IEEET1(; DC_DATA..., kwargs...)
+dc_esdc1a(; kwargs...) = PSY.ESDC1A(; DC_DATA..., Tb = 1.0, Tc = 0.3, kwargs...)
+dc_esdc2a(; kwargs...) = PSY.ESDC2A(; DC_DATA..., Tb = 1.0, Tc = 0.3, kwargs...)
+
+# `lead_lag`: the model has the lead-lag block. `stop`: the field voltage stops at zero.
+# `scaled`: the regulator limits follow the terminal voltage.
+const DC_MODELS = (
+    (name = "IEEET1", build = dc_ieeet1, lead_lag = false, stop = false, scaled = false),
+    (name = "ESDC1A", build = dc_esdc1a, lead_lag = true, stop = true, scaled = false),
+    (name = "ESDC2A", build = dc_esdc2a, lead_lag = true, stop = true, scaled = true),
+)
+
 dc_saturation(avr, Vf) =
     if Vf > avr.saturation_coeffs[1]
         avr.saturation_coeffs[2] * (Vf - avr.saturation_coeffs[1])^2
     else
         0.0
     end
+
+# Input of the regulator of a DC exciter, before its gain
+function dc_regulator_input(x, (avr, m, V_ref), t)
+    V_in = V_ref(t) - x[1] - x[4] - avr.Kf / avr.Tf * x[3]
+    return m.lead_lag ? x[5] + avr.Tc / avr.Tb * V_in : V_in
+end
+
+# States: measured voltage, regulator, field voltage, rate feedback, lead-lag
+function dc_diagram!(du, x, p, t)
+    avr, m, V_ref, Vt = p
+    Vm, Vr, Vf, Vfb = x[1], x[2], x[3], x[4]
+    V_F = Vfb + avr.Kf / avr.Tf * Vf
+    if m.lead_lag
+        du[5] = ((1 - avr.Tc / avr.Tb) * (V_ref(t) - Vm - V_F) - x[5]) / avr.Tb
+    end
+    du[1] = (Vt(t) - Vm) / avr.Tr
+    # With Ta = 0, the limits set the regulator
+    du[2] = iszero(avr.Ta) ? 0.0 : (avr.Ka * dc_regulator_input(x, p, t) - Vr) / avr.Ta
+    du[3] = (Vr - avr.Ke * Vf - dc_saturation(avr, Vf)) / avr.Te
+    du[4] = -V_F / avr.Tf
+    return
+end
+
+function dc_limits!(x, p, t)
+    avr, m, _, Vt = p
+    scale = m.scaled ? Vt(t) : 1.0
+    Vr = iszero(avr.Ta) ? avr.Ka * dc_regulator_input(x, p, t) : x[2]
+    x[2] = clamp(Vr, scale * avr.Vr_lim.min, scale * avr.Vr_lim.max)
+    m.stop && (x[3] = max(x[3], 0.0))
+    return
+end
 
 # States: measured voltage, regulator, exciter voltage, rate feedback, lead-lag.
 # Without the field current, because Kc = Kd = 0 in the PSS/E test data
@@ -63,7 +119,37 @@ function hard_limit_response(diagram!, limits!, x0, p, times; steps = 500)
     return reduce(hcat, columns)
 end
 
+"""
+Times and states, one column per time, of a `block` with the start `x0` and the mass `mass`.
+`rates!(du, u, t)` has inputs that are constant between the `edges`.
+"""
+function block_response(rates!, block, edges; saveat = 0.05)
+    x = copy(block.x0)
+    times, states = [0.0], [copy(x)]
+    for (a, b) in zip(edges[1:(end - 1)], edges[2:end])
+        fun = ODEFunction(
+            (du, u, p, t) -> rates!(du, u, (a + b) / 2);
+            mass_matrix = LinearAlgebra.Diagonal(block.mass),
+        )
+        solution = solve(
+            ODEProblem(fun, x, (a, b)),
+            Rodas5P();
+            abstol = 1e-8,
+            reltol = 1e-8,
+            saveat = [t for t in 0.0:saveat:b if t > a + 1e-9],
+            initializealg = BrownFullBasicInit(),
+        )
+        @test SciMLBase.successful_retcode(solution)
+        append!(times, solution.t)
+        append!(states, solution.u)
+        x = solution.u[end]
+    end
+    return times, reduce(hcat, states)
+end
+
 pulse(a, b, d) = t -> a <= t < b ? d : 0.0
+
+avr_state(avr, name) = findfirst(==(name), PSY.get_states(avr))
 
 # The AVR of the unit alone, with the terminal voltage and the field current as inputs
 function avr_block(avr; Vf0 = DC_EFD0)
@@ -100,4 +186,31 @@ function avr_rates(wrapper, ix, u, V_ref, Vt, Ifd)
     inner_vars[PSID.Xad_Ifd_var] = Ifd
     PSID.mdl_avr_ode!(device_states, output, inner_vars, wrapper, nothing, 0.0)
     return output[ix], inner_vars[PSID.Vf_var]
+end
+
+"""
+Response of the block to changes of V_ref, of the terminal voltage and of the field current that
+are constant between the `edges`. Returns the times, the states, one column per time, and the
+field voltage. A sample at a change of the inputs is the one before it.
+"""
+function avr_block_response(
+    block,
+    edges;
+    dV_ref = Returns(0.0),
+    dVt = Returns(0.0),
+    dIfd = Returns(0.0),
+    saveat = 0.05,
+)
+    rates(u, t) = avr_rates(
+        block.wrapper,
+        block.ix,
+        u,
+        block.V_ref + dV_ref(t),
+        DC_VT0 + dVt(t),
+        AVR_IFD0 + dIfd(t),
+    )
+    rates!(du, u, t) = (du .= first(rates(u, t)); return)
+    times, x = block_response(rates!, block, edges; saveat = saveat)
+    Vf = [last(rates(x[:, k], t - 1e-9)) for (k, t) in enumerate(times)]
+    return times, x, Vf
 end

@@ -56,6 +56,8 @@ end
             (PSID.integrator_nonwindup, (u, x, 2.0, 0.1, 0.0, 1.5)),
             (PSID.pi_block_nonwindup, (u, x, 2.0, 0.1, 0.0, 1.5)),
             (PSID.pi_block_nonwindup, (u, x, 2.0, 0.0, 0.0, 1.5)),
+            (PSID.lead_lag_mass_matrix_nonwindup, (u, x, 2.0, 0.3, 1.0, 0.0, 1.5)),
+            (PSID.lead_lag_mass_matrix_nonwindup, (u, x, 2.0, 0.0, 0.0, 0.0, 1.5)),
             (PSID.lead_lag_2nd_nonwindup, (u, x, x, 1.1, 0.15, 1.0, 0.1, 0.0, 1.5)),
         )
         for (f, args) in calls
@@ -122,6 +124,24 @@ end
         start = limited_block_run((u, x) -> rate(3.0 + 0.0 * u, x), limit, solver, tol)
         @test all(≈(limit; atol = 10 * tol), start.u)
     end
+end
+
+@testset "Test the first order lead-lag at its limits" begin
+    block(u, x) = PSID.lead_lag_mass_matrix_nonwindup(u, x, 1.0, 0.3, 1.0, -1.0, 1.0)
+    rate(u, x) = last(block(u, x))
+    # At looser tolerances a step can pass the limit, and the state holds there
+    for solver in LIMIT_SOLVERS, tol in (1e-6, 1e-8)
+        solution = limited_block_run(rate, 0.0, solver, tol)
+        # The state holds the part of the limit that the input does not give
+        @test all(t -> isapprox(solution(t), 1.0 - 0.9; atol = 20 * tol), 2.5:0.01:2.99)
+        # It leaves the limit without a delay
+        left = solution(3.001) - solution(3.0; continuity = :right)
+        @test left ≈ (0.7 * -0.5 - 0.1) * 1e-3 atol = tol rtol = 0.05
+    end
+    # An overshoot with the input inside the limits is cut at the output, and the state continues
+    @test block(0.9, 0.8) == (1.0, 0.9 - (0.8 + 0.3 * 0.9))
+    # With the input outside, the state holds
+    @test block(1.1, 0.8) == (1.0, 0.0)
 end
 
 @testset "Test the second order lead-lag at its limits" begin
@@ -191,11 +211,29 @@ function limiter_cases()
         field = 1,
         bounds = (avr, Vt) -> avr.V_lim,
     )
+    ieeet1, _, esdc2a = DC_MODELS
+    dc_case(m, states; kwargs...) = (
+        build = () -> build_controls_case(; avr = m.build(; kwargs...)),
+        diagram! = dc_diagram!,
+        limits! = dc_limits!,
+        states = states,
+        parameters = (avr, V_ref, Vt) -> (avr, m, V_ref, Vt),
+        limit = 2,
+        field = 3,
+        bounds = (avr, Vt) -> map(x -> x * (m.scaled ? Vt : 1.0), avr.Vr_lim),
+    )
+    scaled = dc_case(esdc2a, (:Vt, :Vr2, :Vf, :Vr3, :Vr1))
+    algebraic = dc_case(ieeet1, (:Vt, :Vr1, :Vf, :Vr2); Ta = 0.0)
+    fault = BusFault(1.0, 1.3, 102; r = 0.02)
     # `nothing` is no change of V_ref
     return (
         "ESAC1A, step of 0.05" => (esac1a, 0.05, nothing),
         "ESAC1A, step of 0.10" => (esac1a, 0.10, nothing),
         "SEXS, step of -0.30" => (sexs, -0.30, nothing),
+        "ESDC2A, step of 0.30" => (scaled, 0.30, nothing),
+        "ESDC2A, fault" => (scaled, 0.0, fault),
+        "IEEET1 with Ta = 0, step of 0.30" => (algebraic, 0.30, nothing),
+        "IEEET1 with Ta = 0, fault" => (algebraic, 0.0, fault),
     )
 end
 
@@ -276,6 +314,7 @@ end
 @testset "Test the default options over a range of steps and faults" begin
     cases = Dict(limiter_cases())
     esac1a, _, _ = cases["ESAC1A, step of 0.05"]
+    esdc2a, _, _ = cases["ESDC2A, step of 0.30"]
     for step in 0.035:0.005:0.1
         run = run_limiter_case((esac1a, step, nothing), ResidualModel, IDA())
         @test run.error < 2e-3
@@ -283,6 +322,10 @@ end
     for r in range(0.01, 0.05; length = 15)
         fault = BusFault(1.0, 1.15, 102; r = r)
         run = run_limiter_case((esac1a, 0.0, fault), ResidualModel, IDA())
+        @test run.error < 2e-3
+    end
+    for step in range(0.24, 0.4; length = 10)
+        run = run_limiter_case((esdc2a, step, nothing), MassMatrixModel, Rodas5P())
         @test run.error < 2e-3
     end
 end
