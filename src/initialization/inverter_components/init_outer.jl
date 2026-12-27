@@ -281,6 +281,15 @@ function initialize_outer!(
     return
 end
 
+# States of a part of the plant control REPC_A at rest: the measured quantity `y`, the integrator
+# and the lag of the output. A lead gives the part `lead` of the output.
+function _set_plant_start!(states, y, output, K_i, lead = 0.0)
+    states[1] = y
+    states[2] = output / K_i
+    states[3] = output * (1.0 - lead)
+    return
+end
+
 function initialize_outer!(
     device_states,
     static::PSY.StaticInjection,
@@ -305,6 +314,11 @@ function initialize_outer!(
     F <: PSY.Filter,
     L <: Union{Nothing, PSY.CurrentLimitation},
 }
+    _initialize_outer_AB!(device_states, dynamic_device, inner_vars)
+    return
+end
+
+function _initialize_outer_AB!(device_states, dynamic_device, inner_vars)
     # Read inner vars
     Vr_filter = inner_vars[Vr_filter_var]
     Vi_filter = inner_vars[Vi_filter_var]
@@ -323,31 +337,30 @@ function initialize_outer!(
 
     ## Set references
     PSY.set_Q_ref!(PSY.get_converter(dynamic_device), q_elec_out)
-    set_Q_ref(dynamic_device, q_elec_out)
-    PSY.set_Q_ref!(
-        get_reactive_power_control(get_outer_control(dynamic_device)),
-        q_elec_out,
-    )
-    PSY.set_P_ref!(
-        get_active_power_control(get_outer_control(dynamic_device)),
-        p_elec_out,
-    )
+    outer_control = get_outer_control(dynamic_device)
+    active_power_control = get_active_power_control(outer_control)
+    reactive_power_control = get_reactive_power_control(outer_control)
+    inner_control = PSY.get_inner_control(dynamic_device)
+    has_plant = _has_plant_control(reactive_power_control)
+    q_cmd = q_elec_out
+    if PSY.get_Q_Flag(inner_control) == 0
+        # The current control adds its injection to the current of this reference.
+        _set_start_voltage!(dynamic_device, inner_control, V_t)
+        V_ref0 = _start_voltage(dynamic_device, inner_control)
+        q_cmd -= V_t * _get_reactive_injection(inner_control, V_ref0, V_t)
+    end
+    # The plant control measures the whole reactive power.
+    q_ref = has_plant ? q_elec_out : q_cmd
+    set_Q_ref(dynamic_device, q_ref)
+    PSY.set_Q_ref!(reactive_power_control, q_ref)
+    PSY.set_P_ref!(active_power_control, p_elec_out)
     set_P_ref(dynamic_device, p_elec_out)
     # The plant controller starts at rest only with its own regulated voltage as the reference
-    V_ref = _compensated_voltage(
-        get_reactive_power_control(get_outer_control(dynamic_device)),
-        inner_vars,
-    )
-    PSY.set_V_ref!(
-        get_reactive_power_control(get_outer_control(dynamic_device)),
-        V_ref,
-    )
+    V_ref = has_plant ? _compensated_voltage(reactive_power_control, inner_vars) : V_t
+    PSY.set_V_ref!(reactive_power_control, V_ref)
     set_V_ref(dynamic_device, V_ref)
 
     #Get Outer Controller parameters
-    q_ref = get_Q_ref(dynamic_device)
-    outer_control = get_outer_control(dynamic_device)
-    active_power_control = get_active_power_control(outer_control)
     Freq_Flag = PSY.get_Freq_Flag(active_power_control) #Frequency Flag
 
     #Set state counter for variable number of states due to flags
@@ -357,16 +370,10 @@ function initialize_outer!(
     inner_vars[P_ES_var] = p_elec_out
 
     #Obtain indices for component w/r to device
-    local_ix = get_local_state_ix(
-        dynamic_device,
-        OuterControl{
-            PSY.ActiveRenewableControllerAB,
-            PSY.ReactiveRenewableControllerAB,
-        },
-    )
+    local_ix = get_local_state_ix(dynamic_device, outer_control)
     internal_states = @view device_states[local_ix]
 
-    if Freq_Flag == 1
+    if has_plant && Freq_Flag == 1
         #Obtain Parameters
         K_ig = PSY.get_K_ig(active_power_control)
         P_lim = PSY.get_P_lim(active_power_control)
@@ -374,14 +381,18 @@ function initialize_outer!(
         check_start_limits(dynamic_device, "active power p_ext", p_elec_out, P_lim)
         check_start_limits(dynamic_device, "active power p_ord", p_elec_out, P_lim_inner)
         #Update States
-        internal_states[state_ct] = p_elec_out
-        internal_states[state_ct + 1] = p_elec_out / K_ig
-        internal_states[state_ct + 2] = p_elec_out #p_ext
+        _set_plant_start!(internal_states, p_elec_out, p_elec_out, K_ig)
         internal_states[state_ct + 3] = p_elec_out #p_ord
         state_ct += 4
         #Update Inner Vars
         inner_vars[Id_oc_var] = p_elec_out / max(V_t, 0.01)
     else
+        has_plant || check_start_limits(
+            dynamic_device,
+            "active power p_ord",
+            p_elec_out,
+            PSY.get_P_lim_inner(active_power_control),
+        )
         #Update States
         internal_states[state_ct] = p_elec_out
         #Update Inner Vars
@@ -389,93 +400,49 @@ function initialize_outer!(
         state_ct += 1
     end
 
-    reactive_power_control = get_reactive_power_control(outer_control)
     # Note: Monitoring power from other branch not supported.
     Ref_Flag = PSY.get_Ref_Flag(reactive_power_control)
     PF_Flag = PSY.get_PF_Flag(reactive_power_control)
     V_Flag = PSY.get_V_Flag(reactive_power_control)
-    inner_control = PSY.get_inner_control(dynamic_device)
-    Q_Flag = PSY.get_Q_Flag(inner_control)
-    q_cmd = q_elec_out
-    if Q_Flag == 0
-        # The current control adds its injection to the current of this command.
-        _set_start_voltage!(dynamic_device, inner_control, V_t)
-        V_ref0 = _start_voltage(dynamic_device, inner_control)
-        q_cmd -= V_t * _get_reactive_injection(inner_control, V_ref0, V_t)
-    end
     Q_lim = PSY.get_Q_lim(reactive_power_control)
-    check_start_limits(dynamic_device, "reactive power q_oc", q_cmd, Q_lim)
+    has_plant &&
+        check_start_limits(dynamic_device, "reactive power q_oc", q_cmd, Q_lim)
+    Q_lim_inner = PSY.get_Q_lim_inner(reactive_power_control)
+    V_lim = PSY.get_V_lim(reactive_power_control)
+    ξ_Q = V_t / PSY.get_K_qi(reactive_power_control)
     # The current control uses the output of the voltage block only with Q_Flag = 1
-    if V_Flag == 1 && Q_Flag == 1
-        Q_lim_inner = PSY.get_Q_lim_inner(reactive_power_control)
-        V_lim = PSY.get_V_lim(reactive_power_control)
+    if V_Flag == 1 && PSY.get_Q_Flag(inner_control) == 1
         check_start_limits(dynamic_device, "reactive power Q_ext", q_elec_out, Q_lim_inner)
         check_start_limits(dynamic_device, "voltage V_oc", V_t, V_lim)
-    end
-    # The lead gives the rest of the output
-    lag_share =
-        1.0 - PSY.get_T_ft(reactive_power_control) / PSY.get_T_fv(reactive_power_control)
-    # Update references
-    if Ref_Flag == 0 && PF_Flag == 0 && V_Flag == 1
-        #Get Reactive Controller Parameters
-        K_i = PSY.get_K_i(reactive_power_control)
-        K_qi = PSY.get_K_qi(reactive_power_control)
-        #Update states
-        internal_states[state_ct] = q_elec_out
-        internal_states[state_ct + 1] = q_cmd / K_i
-        internal_states[state_ct + 2] = q_cmd * lag_share
-        internal_states[state_ct + 3] =
-            _start_voltage_block(reactive_power_control, Q_Flag, q_cmd, q_elec_out, V_t)
-        state_ct += 4
-        #Update Inner Vars
-        inner_vars[V_oc_var] = 0.0
-        inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
-    elseif Ref_Flag == 0 && PF_Flag == 0 && V_Flag == 0
-        K_i = PSY.get_K_i(reactive_power_control)
-        #Update states
-        internal_states[state_ct] = q_ref
-        internal_states[state_ct + 1] = q_cmd / K_i
-        internal_states[state_ct + 2] = q_cmd * lag_share
-        state_ct += 3
-        #Update Inner Vars
-        inner_vars[V_oc_var] = q_cmd - V_t
-        inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
-    elseif Ref_Flag == 1 && PF_Flag == 0 && V_Flag == 1
-        K_i = PSY.get_K_i(reactive_power_control)
-        K_qi = PSY.get_K_qi(reactive_power_control)
-        #Update states
-        internal_states[state_ct] = V_ref #Vc_flt
-        internal_states[state_ct + 1] = q_cmd / K_i
-        internal_states[state_ct + 2] = q_cmd * lag_share
-        internal_states[state_ct + 3] =
-            _start_voltage_block(reactive_power_control, Q_Flag, q_cmd, q_elec_out, V_t)
-        #Update Inner Vars
-        inner_vars[V_oc_var] = 0.0
-        inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
-    elseif Ref_Flag == 1 && PF_Flag == 0 && V_Flag == 0
-        # TODO: Fix and debug this case when Q_Flag = 1
-        K_i = PSY.get_K_i(reactive_power_control)
-        K_qi = PSY.get_K_qi(reactive_power_control)
-        #Update states
-        internal_states[state_ct] = V_ref #Vc_flt
-        internal_states[state_ct + 1] = q_cmd / K_i
-        internal_states[state_ct + 2] = q_cmd * lag_share
-        #Update Inner Vars
-        inner_vars[V_oc_var] = 0.0
-        inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
     else
-        error("Flags for Generic Renewable Model not supported yet")
+        # Outside Q_lim_inner, the unused block is steady only with its output on a limit.
+        V_pi_in = clamp(q_cmd, Q_lim_inner...) - q_elec_out
+        if !iszero(V_pi_in)
+            V_limit = V_pi_in > 0.0 ? V_lim.max : V_lim.min
+            K_qp = PSY.get_K_qp(reactive_power_control)
+            ξ_Q = (V_limit - K_qp * V_pi_in) / PSY.get_K_qi(reactive_power_control)
+        end
     end
+    PF_Flag == 0 || error("Flags for Generic Renewable Model not supported yet")
+    #Update states
+    reactive_states = @view internal_states[state_ct:end]
+    if has_plant
+        _set_plant_start!(
+            reactive_states,
+            Ref_Flag == 1 ? V_ref : q_elec_out,
+            q_cmd,
+            PSY.get_K_i(reactive_power_control),
+            PSY.get_T_ft(reactive_power_control) / PSY.get_T_fv(reactive_power_control),
+        )
+    elseif _has_voltage_reference_AB(reactive_power_control, inner_control)
+        check_start_limits(dynamic_device, "voltage V_oc", V_t, V_lim)
+    end
+    if V_Flag == 1
+        reactive_states[end] = ξ_Q
+    end
+    #Update Inner Vars
+    # TODO: Fix and debug V_Flag = 0 when Q_Flag = 1, with the plant control
+    inner_vars[V_oc_var] = 0.0
+    inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
     return
-end
-
-# Start of the integrator of the voltage. With Q_Flag = 0, the current control does not use this
-# block, and an input that is not zero is steady only with the output on a limit.
-function _start_voltage_block(control, Q_Flag, q_cmd, q_elec_out, V_t)
-    K_qi = PSY.get_K_qi(control)
-    V_pi_in = clamp(q_cmd, PSY.get_Q_lim_inner(control)...) - q_elec_out
-    (Q_Flag == 1 || iszero(V_pi_in)) && return V_t / K_qi
-    V_min, V_max = PSY.get_V_lim(control)
-    V_out = V_pi_in > 0.0 ? V_max : V_min
-    return (V_out - PSY.get_K_qp(control) * V_pi_in) / K_qi
 end

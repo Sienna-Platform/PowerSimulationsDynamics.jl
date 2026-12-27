@@ -29,18 +29,18 @@ end
 
 #Q_Flag = 0
 # As in PSS/E, a V_ref0 of zero in the data means the voltage at the start of the simulation.
-_start_voltage(dynamic_device::DynamicWrapper, inner_control::PSY.RECurrentControlB) =
+_start_voltage(dynamic_device::DynamicWrapper, inner_control::PSY.InnerControl) =
     get(get_ext(dynamic_device), "V_ref0", PSY.get_V_ref0(inner_control))::Float64
 
 # Reactive current that the error of the terminal voltage adds
-function _get_reactive_injection(inner_control::PSY.RECurrentControlB, V_ref0, Vt_filt)
+function _get_reactive_injection(inner_control::PSY.InnerControl, V_ref0, Vt_filt)
     V_err = deadband_function(V_ref0 - Vt_filt, PSY.get_dbd_pnts(inner_control)...)
     return clamp(PSY.get_K_qv(inner_control) * V_err, PSY.get_Iqinj_lim(inner_control)...)
 end
 
 function _set_start_voltage!(
     dynamic_device::DynamicWrapper,
-    inner_control::PSY.RECurrentControlB,
+    inner_control::PSY.InnerControl,
     V_t::Float64,
 )
     iszero(PSY.get_V_ref0(inner_control)) && (get_ext(dynamic_device)["V_ref0"] = V_t)

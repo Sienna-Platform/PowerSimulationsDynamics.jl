@@ -10,44 +10,25 @@ end
 ### Auxiliary ODE calculations via Flags dispatch ###
 #####################################################
 
-### Active Controllers ###
+### Plant control REPC_A ###
+# Whether the outer control has the plant control, or takes the references without it. PowerSystems
+# has no flag for it yet.
+_has_plant_control(::Union{PSY.ActivePowerControl, PSY.ReactivePowerControl}) = true
 
-#Freq_Flag = 1
-function _mdl_ode_RE_active_controller_AB!(
+# It gives the references of the electrical control, and its states are the first ones of the
+# active and of the reactive control.
+
+function _mdl_ode_plant_active_control!(
     active_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     active_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     p_elec_out::ACCEPTED_REAL_TYPES,
-    ω_sys::ACCEPTED_REAL_TYPES,
-    Vt_filt::ACCEPTED_REAL_TYPES,
-    ::Val{true},
-    active_power_control::PSY.ActiveRenewableControllerAB,
-    dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{
-            C,
-            PSY.ActiveRenewableControllerAB,
-            PSY.ReactiveRenewableControllerAB,
-            IC,
-            DC,
-            P,
-            F,
-            L,
-        },
-    },
-    inner_vars::AbstractVector,
-) where {
-    C <: PSY.Converter,
-    IC <: PSY.InnerControl,
-    DC <: PSY.DCSource,
-    P <: PSY.ReferenceFrameRotation,
-    F <: PSY.Filter,
-    L <: Union{Nothing, PSY.CurrentLimitation},
-}
-
+    ω_plant::ACCEPTED_REAL_TYPES,
+    active_power_control::PSY.ActivePowerControl,
+    dynamic_device::DynamicWrapper,
+)
     #Obtain external parameters
     p_ref = get_P_ref(dynamic_device)
     ω_ref = get_ω_ref(dynamic_device)
-    # To do: Obtain proper frequency for a plant. For now using the system frequency.
-    ω_plant = ω_sys
 
     #Obtain additional Active Power Controller parameters
     K_pg = PSY.get_K_pg(active_power_control)
@@ -59,104 +40,32 @@ function _mdl_ode_RE_active_controller_AB!(
     T_g = PSY.get_T_g(active_power_control)
     D_dn = PSY.get_D_dn(active_power_control)
     D_up = PSY.get_D_up(active_power_control)
-    dP_min, dP_max = PSY.get_dP_lim(active_power_control)
-    P_min_inner, P_max_inner = PSY.get_P_lim_inner(active_power_control)
-    T_pord = PSY.get_T_pord(active_power_control)
 
-    #Define internal states for outer control
+    #Define internal states of the plant control
     p_flt = active_controller_states[1]
     ξ_P = active_controller_states[2]
     p_ext = active_controller_states[3]
-    p_ord = active_controller_states[4]
 
     #Compute additional terms
     p_droop = droop_function(ω_ref - ω_plant, fdbd1, fdbd2, D_dn, D_up)
     p_err = clamp(p_ref + p_droop - p_flt, fe_min, fe_max)
 
-    #Compute block derivatives REPCA
+    #Compute block derivatives
     _, dpflt_dt = low_pass(p_elec_out, p_flt, 1.0, T_p)
     P_pi, dξP_dt = pi_block_nonwindup(p_err, ξ_P, K_pg, K_ig, P_min, P_max)
     _, dpext_dt = low_pass(P_pi, p_ext, 1.0, T_g)
-
-    #Compute block derivatives REECB
-    p_ord_sat, dpord_dt = low_pass_nonwindup_ramp_limits(
-        p_ext,
-        p_ord,
-        1.0,
-        T_pord,
-        P_min_inner,
-        P_max_inner,
-        dP_min,
-        dP_max,
-    )
 
     #Update ODEs
     active_controller_ode[1] = dpflt_dt
     active_controller_ode[2] = dξP_dt
     active_controller_ode[3] = dpext_dt
-    active_controller_ode[4] = dpord_dt
-
-    #Update Inner Vars: Ioc_pcmd
-    inner_vars[Id_oc_var] = p_ord_sat / max(Vt_filt, VOLTAGE_DIVISION_LOWER_BOUND)
-    return
+    return p_ext
 end
 
-#Freq_Flag = 0
-function _mdl_ode_RE_active_controller_AB!(
-    active_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    active_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    p_elec_out::ACCEPTED_REAL_TYPES,
-    ω_sys::ACCEPTED_REAL_TYPES,
-    Vt_filt::ACCEPTED_REAL_TYPES,
-    ::Val{false},
-    active_power_control::PSY.ActiveRenewableControllerAB,
-    dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{
-            C,
-            PSY.ActiveRenewableControllerAB,
-            PSY.ReactiveRenewableControllerAB,
-            IC,
-            DC,
-            P,
-            F,
-            L,
-        },
-    },
-    inner_vars::AbstractVector,
-) where {
-    C <: PSY.Converter,
-    IC <: PSY.InnerControl,
-    DC <: PSY.DCSource,
-    P <: PSY.ReferenceFrameRotation,
-    F <: PSY.Filter,
-    L <: Union{Nothing, PSY.CurrentLimitation},
-}
-
-    #Obtain external parameters
-    p_ref = get_P_ref(dynamic_device)
-    #Obtain additional Active Power Controller parameters
-    T_pord = PSY.get_T_pord(active_power_control)
-
-    #Define internal states for outer control
-    p_ord = active_controller_states[1]
-
-    #Compute block derivatives
-    _, dpord_dt = low_pass(p_ref, p_ord, 1.0, T_pord)
-
-    #Update ODE
-    active_controller_ode[1] = dpord_dt
-
-    #Update Inner Vars: Ioc_pcmd
-    inner_vars[Id_oc_var] = p_ord / max(Vt_filt, VOLTAGE_DIVISION_LOWER_BOUND)
-    return
-end
-
-### Reactive Controllers ###
-
-# Voltage that the plant controller regulates, from the voltage and the current at the terminal:
-# |V - (R_c + jX_c) I| with line drop compensation, or |V| + K_c * Q without it
+# Voltage that the plant controller REPCA regulates, from the voltage and the current at the
+# terminal: |V - (R_c + jX_c) I| with line drop compensation, or |V| + K_c * Q without it
 function _compensated_voltage(
-    reactive_power_control::PSY.ReactiveRenewableControllerAB,
+    reactive_power_control::PSY.ReactivePowerControl,
     inner_vars::AbstractVector,
 )
     V_R = inner_vars[Vr_inv_var]
@@ -172,331 +81,187 @@ function _compensated_voltage(
     return sqrt((V_R - R_c * I_R + X_c * I_I)^2 + (V_I - R_c * I_I - X_c * I_R)^2)
 end
 
+# Quantity that the plant control regulates and its reference: the voltage with Ref_Flag = 1,
+# otherwise the reactive power. The voltage is that of the bus of the plant with K_c = 0
+# (VC_Flag = 0) or with Rc = Xc = 0 (VC_Flag = 1).
+_get_plant_signals(::Val{true}, reactive_power_control, _, dynamic_device, inner_vars) =
+    (_compensated_voltage(reactive_power_control, inner_vars), get_V_ref(dynamic_device))
+_get_plant_signals(::Val{false}, _, q_elec_out, dynamic_device, _) =
+    (q_elec_out, get_Q_ref(dynamic_device))
+
+function _mdl_ode_plant_reactive_control!(
+    reactive_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    reactive_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    q_elec_out::ACCEPTED_REAL_TYPES,
+    Ref_Flag::Val,
+    reactive_power_control::PSY.ReactivePowerControl,
+    dynamic_device::DynamicWrapper,
+    inner_vars::AbstractVector,
+)
+    # Get Reactive Controller parameters
+    T_fltr = PSY.get_T_fltr(reactive_power_control)
+    K_p = PSY.get_K_p(reactive_power_control)
+    K_i = PSY.get_K_i(reactive_power_control)
+    T_ft = PSY.get_T_ft(reactive_power_control)
+    T_fv = PSY.get_T_fv(reactive_power_control)
+    # V_frz not implemented yet
+    # V_frz = PSY.get_V_frz(reactive_power_control)
+    e_min, e_max = PSY.get_e_lim(reactive_power_control)
+    dbd1, dbd2 = PSY.get_dbd_pnts(reactive_power_control)
+    Q_min, Q_max = PSY.get_Q_lim(reactive_power_control)
+
+    #Define internal states of the plant control
+    y_flt = reactive_controller_states[1] #q_flt or V_cflt
+    ξq_oc = reactive_controller_states[2]
+    q_LL = reactive_controller_states[3]
+
+    #Compute additional variables
+    y, y_ref = _get_plant_signals(
+        Ref_Flag,
+        reactive_power_control,
+        q_elec_out,
+        dynamic_device,
+        inner_vars,
+    )
+    q_err = clamp(deadband_function(y_ref - y_flt, dbd1, dbd2), e_min, e_max)
+
+    #Compute block derivatives
+    _, dyflt_dt = low_pass(y, y_flt, 1.0, T_fltr)
+    Q_pi_sat, dξqoc_dt = pi_block_nonwindup(q_err, ξq_oc, K_p, K_i, Q_min, Q_max)
+    Q_ext, dqLL_dt = lead_lag(Q_pi_sat, q_LL, 1.0, T_ft, T_fv)
+
+    #Update ODEs
+    reactive_controller_ode[1] = dyflt_dt
+    reactive_controller_ode[2] = dξqoc_dt
+    reactive_controller_ode[3] = dqLL_dt
+    return Q_ext
+end
+
+### Active Controllers ###
+
+# Power order of REECB from the reference `p_ref`, with the state `n`
+function _mdl_ode_power_order_AB!(ode, states, n, p_ref, active_power_control)
+    p_ord_sat, ode[n] = low_pass_nonwindup_ramp_limits(
+        p_ref,
+        states[n],
+        1.0,
+        PSY.get_T_pord(active_power_control),
+        PSY.get_P_lim_inner(active_power_control)...,
+        PSY.get_dP_lim(active_power_control)...,
+    )
+    return p_ord_sat
+end
+
 # Order of Flags are:
-# Ref_Flag, PF_Flag, V_Flag
+# plant control, Freq_Flag
 
-# VC_Flag == N/A && Ref_Flag == 0 && PF_Flag == 0 && V_Flag == 1
-# Named: Fixed Plant Q: Not compliant if Q_Flag = 0 from Inner Control
-# Named: Plant Q and Local Q/V if Q_Flag = 1 (compliant).
+#Freq_Flag = 1
+function _mdl_ode_RE_active_controller_AB!(
+    active_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    active_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    p_elec_out::ACCEPTED_REAL_TYPES,
+    ω_plant::ACCEPTED_REAL_TYPES,
+    ::Val{true},
+    ::Val{true},
+    active_power_control::PSY.ActivePowerControl,
+    dynamic_device::DynamicWrapper,
+)
+    p_ext = _mdl_ode_plant_active_control!(
+        active_controller_ode,
+        active_controller_states,
+        p_elec_out,
+        ω_plant,
+        active_power_control,
+        dynamic_device,
+    )
+    return _mdl_ode_power_order_AB!(
+        active_controller_ode,
+        active_controller_states,
+        4,
+        p_ext,
+        active_power_control,
+    )
+end
+
+#Freq_Flag = 0
+function _mdl_ode_RE_active_controller_AB!(
+    active_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    active_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    p_elec_out::ACCEPTED_REAL_TYPES,
+    ω_plant::ACCEPTED_REAL_TYPES,
+    ::Val{true},
+    ::Val{false},
+    active_power_control::PSY.ActivePowerControl,
+    dynamic_device::DynamicWrapper,
+)
+    T_pord = PSY.get_T_pord(active_power_control)
+    p_ord, active_controller_ode[1] =
+        low_pass(get_P_ref(dynamic_device), active_controller_states[1], 1.0, T_pord)
+    return p_ord
+end
+
+# Without the plant control
+_mdl_ode_RE_active_controller_AB!(
+    active_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    active_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ::ACCEPTED_REAL_TYPES,
+    ::ACCEPTED_REAL_TYPES,
+    ::Val{false},
+    ::Val,
+    active_power_control::PSY.ActivePowerControl,
+    dynamic_device::DynamicWrapper,
+) = _mdl_ode_power_order_AB!(
+    active_controller_ode,
+    active_controller_states,
+    1,
+    get_P_ref(dynamic_device),
+    active_power_control,
+)
+
+### Reactive Controllers ###
+
+# Order of Flags are:
+# PF_Flag, V_Flag. PF_Flag = 1 has no method yet.
+
+# V_Flag == 1: PI control of the reactive power
+# Compliant, except plant Q (Ref_Flag = 0) with Q_Flag = 0 of the inner control
 function _mdl_ode_RE_reactive_controller_AB!(
     reactive_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     reactive_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     q_elec_out::ACCEPTED_REAL_TYPES,
-    Vt_filt::ACCEPTED_REAL_TYPES,
-    ::Val{false},
+    Q_ext::ACCEPTED_REAL_TYPES,
     ::Val{false},
     ::Val{true},
-    reactive_power_control::PSY.ReactiveRenewableControllerAB,
-    dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{
-            C,
-            PSY.ActiveRenewableControllerAB,
-            PSY.ReactiveRenewableControllerAB,
-            IC,
-            DC,
-            P,
-            F,
-            L,
-        },
-    },
-    inner_vars::AbstractVector,
-) where {
-    C <: PSY.Converter,
-    IC <: PSY.InnerControl,
-    DC <: PSY.DCSource,
-    P <: PSY.ReferenceFrameRotation,
-    F <: PSY.Filter,
-    L <: Union{Nothing, PSY.CurrentLimitation},
-}
-
-    #Obtain external parameters
-    q_ref = get_Q_ref(dynamic_device)
-
-    # Get Reactive Controller parameters
-    T_fltr = PSY.get_T_fltr(reactive_power_control)
-    K_p = PSY.get_K_p(reactive_power_control)
-    K_i = PSY.get_K_i(reactive_power_control)
-    T_ft = PSY.get_T_ft(reactive_power_control)
-    T_fv = PSY.get_T_fv(reactive_power_control)
-    # V_frz not implemented yet
-    # V_frz = PSY.get_V_frz(reactive_power_control)
-    e_min, e_max = PSY.get_e_lim(reactive_power_control)
-    dbd1, dbd2 = PSY.get_dbd_pnts(reactive_power_control)
-    Q_min, Q_max = PSY.get_Q_lim(reactive_power_control)
+    reactive_power_control::PSY.ReactivePowerControl,
+)
     Q_min_inner, Q_max_inner = PSY.get_Q_lim_inner(reactive_power_control)
-    V_min, V_max = PSY.get_V_lim(reactive_power_control)
-    K_qp = PSY.get_K_qp(reactive_power_control)
-    K_qi = PSY.get_K_qi(reactive_power_control)
-
-    #Define internal states for Reactive Control
-    q_flt = reactive_controller_states[1]
-    ξq_oc = reactive_controller_states[2]
-    q_LL = reactive_controller_states[3]
-    ξ_Q = reactive_controller_states[4]
-
-    #Compute additional variables
-    q_err = clamp(deadband_function(q_ref - q_flt, dbd1, dbd2), e_min, e_max)
-
-    #Compute block derivatives REPCA
-    _, dqflt_dt = low_pass(q_elec_out, q_flt, 1.0, T_fltr)
-    Q_pi_sat, dξqoc_dt = pi_block_nonwindup(q_err, ξq_oc, K_p, K_i, Q_min, Q_max)
-    Q_ext, dqLL_dt = lead_lag(Q_pi_sat, q_LL, 1.0, T_ft, T_fv)
-
-    #Compute block derivatives REECB
     V_pi_in = clamp(Q_ext, Q_min_inner, Q_max_inner) - q_elec_out
-    V_pi_sat, dξQ_dt = pi_block_nonwindup(V_pi_in, ξ_Q, K_qp, K_qi, V_min, V_max)
-
-    #Update ODEs
-    reactive_controller_ode[1] = dqflt_dt
-    reactive_controller_ode[2] = dξqoc_dt
-    reactive_controller_ode[3] = dqLL_dt
-    reactive_controller_ode[4] = dξQ_dt
-
-    #Update Inner Vars
-    inner_vars[V_oc_var] = V_pi_sat - Vt_filt
-    inner_vars[Iq_oc_var] = Q_ext / max(Vt_filt, VOLTAGE_DIVISION_LOWER_BOUND)
-    return
+    V_pi_sat, reactive_controller_ode[end] = pi_block_nonwindup(
+        V_pi_in,
+        reactive_controller_states[end],
+        PSY.get_K_qp(reactive_power_control),
+        PSY.get_K_qi(reactive_power_control),
+        PSY.get_V_lim(reactive_power_control)...,
+    )
+    return V_pi_sat
 end
 
-# VC_Flag == N/A && Ref_Flag == 0 && PF_Flag == 0 && V_Flag == 0
-# Fixed Plant Q if Q_Flag = 0 from Inner Control (not Compliant from CAISO requirements)
-function _mdl_ode_RE_reactive_controller_AB!(
-    reactive_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    reactive_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    q_elec_out::ACCEPTED_REAL_TYPES,
-    Vt_filt::ACCEPTED_REAL_TYPES,
+# V_Flag == 0: the reference is the voltage. Without the plant control, it is V_ref.
+# With Q_Flag = 0, plant Q (Ref_Flag = 0) does not meet the CAISO requirements, and plant V does.
+# CURRENTLY NOT WORKING with Q_Flag = 1 and the plant control
+_mdl_ode_RE_reactive_controller_AB!(
+    ::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ::ACCEPTED_REAL_TYPES,
+    Q_ext::ACCEPTED_REAL_TYPES,
     ::Val{false},
     ::Val{false},
-    ::Val{false},
-    reactive_power_control::PSY.ReactiveRenewableControllerAB,
-    dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{
-            C,
-            PSY.ActiveRenewableControllerAB,
-            PSY.ReactiveRenewableControllerAB,
-            IC,
-            DC,
-            P,
-            F,
-            L,
-        },
-    },
-    inner_vars::AbstractVector,
-) where {
-    C <: PSY.Converter,
-    IC <: PSY.InnerControl,
-    DC <: PSY.DCSource,
-    P <: PSY.ReferenceFrameRotation,
-    F <: PSY.Filter,
-    L <: Union{Nothing, PSY.CurrentLimitation},
-}
-    #Obtain external parameters
-    q_ref = get_Q_ref(dynamic_device)
+    reactive_power_control::PSY.ReactivePowerControl,
+) = clamp(Q_ext, PSY.get_V_lim(reactive_power_control)...)
 
-    # Get Reactive Controller parameters
-    T_fltr = PSY.get_T_fltr(reactive_power_control)
-    K_p = PSY.get_K_p(reactive_power_control)
-    K_i = PSY.get_K_i(reactive_power_control)
-    T_ft = PSY.get_T_ft(reactive_power_control)
-    T_fv = PSY.get_T_fv(reactive_power_control)
-    # V_frz not implemented yet
-    # V_frz = PSY.get_V_frz(reactive_power_control)
-    e_min, e_max = PSY.get_e_lim(reactive_power_control)
-    dbd1, dbd2 = PSY.get_dbd_pnts(reactive_power_control)
-    Q_min, Q_max = PSY.get_Q_lim(reactive_power_control)
-
-    #Define internal states for Reactive Control
-    q_flt = reactive_controller_states[1]
-    ξq_oc = reactive_controller_states[2]
-    q_LL = reactive_controller_states[3]
-
-    #Compute additional variables
-    q_err = clamp(deadband_function(q_ref - q_flt, dbd1, dbd2), e_min, e_max)
-
-    #Compute block derivatives REPCA
-    _, dqflt_dt = low_pass(q_elec_out, q_flt, 1.0, T_fltr)
-    Q_pi_sat, dξqoc_dt = pi_block_nonwindup(q_err, ξq_oc, K_p, K_i, Q_min, Q_max)
-    Q_ext, dqLL_dt = lead_lag(Q_pi_sat, q_LL, 1.0, T_ft, T_fv)
-
-    #Update ODEs
-    reactive_controller_ode[1] = dqflt_dt
-    reactive_controller_ode[2] = dξqoc_dt
-    reactive_controller_ode[3] = dqLL_dt
-
-    #Update Inner Vars
-    inner_vars[V_oc_var] = Q_ext - Vt_filt
-    inner_vars[Iq_oc_var] = Q_ext / max(Vt_filt, VOLTAGE_DIVISION_LOWER_BOUND)
-    return
-end
-
-# VC_Flag == 0 or 1 && Ref_Flag == 1 && PF_Flag == 0 && V_Flag == 1
-# Plant V if Q_Flag = 0 (compliant)
-# Plant V and Local Q/V if Q_Flag = 1 (compliant)
-# Ref_Flag = 1 is used for plant-level voltage control, typically some point of the entire plant
-# This depends on where V_reg is being measured. For our purposes, to regulate V_t, the voltage bus that
-# the plant is connected, you can do it by setting up K_c = 0 (for VC_Flag = 0) or Rc = Xc = 0 (for VC_Flag = 1)
-function _mdl_ode_RE_reactive_controller_AB!(
-    reactive_controller_ode,
-    reactive_controller_states,
-    q_elec_out,
-    Vt_filt,
-    ::Val{true},
-    ::Val{false},
-    ::Val{true},
-    reactive_power_control::PSY.ReactiveRenewableControllerAB,
-    dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{
-            C,
-            PSY.ActiveRenewableControllerAB,
-            PSY.ReactiveRenewableControllerAB,
-            IC,
-            DC,
-            P,
-            F,
-            L,
-        },
-    },
-    inner_vars::AbstractVector,
-) where {
-    C <: PSY.Converter,
-    IC <: PSY.InnerControl,
-    DC <: PSY.DCSource,
-    P <: PSY.ReferenceFrameRotation,
-    F <: PSY.Filter,
-    L <: Union{Nothing, PSY.CurrentLimitation},
-}
-    #Obtain external parameters
-    V_ref = get_V_ref(dynamic_device)
-
-    # Get Reactive Controller parameters
-    T_fltr = PSY.get_T_fltr(reactive_power_control)
-    K_p = PSY.get_K_p(reactive_power_control)
-    K_i = PSY.get_K_i(reactive_power_control)
-    T_ft = PSY.get_T_ft(reactive_power_control)
-    T_fv = PSY.get_T_fv(reactive_power_control)
-    # V_frz not implemented yet
-    # V_frz = PSY.get_V_frz(reactive_power_control)
-    e_min, e_max = PSY.get_e_lim(reactive_power_control)
-    dbd1, dbd2 = PSY.get_dbd_pnts(reactive_power_control)
-    Q_min, Q_max = PSY.get_Q_lim(reactive_power_control)
-    Q_min_inner, Q_max_inner = PSY.get_Q_lim_inner(reactive_power_control)
-    V_min, V_max = PSY.get_V_lim(reactive_power_control)
-    K_qp = PSY.get_K_qp(reactive_power_control)
-    K_qi = PSY.get_K_qi(reactive_power_control)
-
-    #Define internal states for Reactive Control
-    V_cflt = reactive_controller_states[1]
-    ξq_oc = reactive_controller_states[2]
-    q_LL = reactive_controller_states[3]
-    ξ_Q = reactive_controller_states[4]
-
-    #Compute input to the compensated voltage filter
-    V_flt_input = _compensated_voltage(reactive_power_control, inner_vars)
-    #Q error - PI controller
-    q_err = clamp(deadband_function(V_ref - V_cflt, dbd1, dbd2), e_min, e_max)
-
-    #Compute block derivatives REPCA
-    _, dVcflt_dt = low_pass(V_flt_input, V_cflt, 1.0, T_fltr)
-    Q_pi_sat, dξqoc_dt = pi_block_nonwindup(q_err, ξq_oc, K_p, K_i, Q_min, Q_max)
-    Q_ext, dqLL_dt = lead_lag(Q_pi_sat, q_LL, 1.0, T_ft, T_fv)
-
-    #Compute block derivatives REECB
-    V_pi_in = clamp(Q_ext, Q_min_inner, Q_max_inner) - q_elec_out
-    V_pi_sat, dξQ_dt = pi_block_nonwindup(V_pi_in, ξ_Q, K_qp, K_qi, V_min, V_max)
-
-    #Update ODEs
-    reactive_controller_ode[1] = dVcflt_dt
-    reactive_controller_ode[2] = dξqoc_dt
-    reactive_controller_ode[3] = dqLL_dt
-    reactive_controller_ode[4] = dξQ_dt
-
-    #Update Inner Vars
-    inner_vars[V_oc_var] = V_pi_sat - Vt_filt
-    inner_vars[Iq_oc_var] = Q_ext / max(Vt_filt, VOLTAGE_DIVISION_LOWER_BOUND)
-    return
-end
-
-# VC_Flag == 0 or 1 && Ref_Flag == 1 && PF_Flag == 0 && V_Flag == 0
-# Plant V if Q_Flag = 0 (compliant)
-# Plant V and Local V if Q_Flag = 1 (compliant)
-# Ref_Flag = 1 is used for plant-level voltage control, typically some point of the entire plant
-# This depends on where V_reg is being measured. For our purposes, to regulate V_t, the voltage bus that
-# the plant is connected, you can do it by setting up K_c = 0 (for VC_Flag = 0) or Rc = Xc = 0 (for VC_Flag = 1)
-# CURRENTLY NOT WORKING with Q_Flag = 1
-function _mdl_ode_RE_reactive_controller_AB!(
-    reactive_controller_ode,
-    reactive_controller_states,
-    q_elec_out,
-    Vt_filt,
-    ::Val{true},
-    ::Val{false},
-    ::Val{false},
-    reactive_power_control::PSY.ReactiveRenewableControllerAB,
-    dynamic_device::DynamicWrapper{
-        PSY.DynamicInverter{
-            C,
-            PSY.ActiveRenewableControllerAB,
-            PSY.ReactiveRenewableControllerAB,
-            IC,
-            DC,
-            P,
-            F,
-            L,
-        },
-    },
-    inner_vars::AbstractVector,
-) where {
-    C <: PSY.Converter,
-    IC <: PSY.InnerControl,
-    DC <: PSY.DCSource,
-    P <: PSY.ReferenceFrameRotation,
-    F <: PSY.Filter,
-    L <: Union{Nothing, PSY.CurrentLimitation},
-}
-    #Obtain external parameters
-    V_ref = get_V_ref(dynamic_device)
-
-    # Get Reactive Controller parameters
-    T_fltr = PSY.get_T_fltr(reactive_power_control)
-    K_p = PSY.get_K_p(reactive_power_control)
-    K_i = PSY.get_K_i(reactive_power_control)
-    T_ft = PSY.get_T_ft(reactive_power_control)
-    T_fv = PSY.get_T_fv(reactive_power_control)
-    # V_frz not implemented yet
-    # V_frz = PSY.get_V_frz(reactive_power_control)
-    e_min, e_max = PSY.get_e_lim(reactive_power_control)
-    dbd1, dbd2 = PSY.get_dbd_pnts(reactive_power_control)
-    Q_min, Q_max = PSY.get_Q_lim(reactive_power_control)
-    V_min, V_max = PSY.get_V_lim(reactive_power_control)
-
-    #Define internal states for Reactive Control
-    V_cflt = reactive_controller_states[1]
-    ξq_oc = reactive_controller_states[2]
-    q_LL = reactive_controller_states[3]
-
-    #Compute input to the compensated voltage filter
-    V_flt_input = _compensated_voltage(reactive_power_control, inner_vars)
-    #Q error - PI controller
-    q_err = clamp(deadband_function(V_ref - V_cflt, dbd1, dbd2), e_min, e_max)
-
-    #Compute block derivatives REPCA
-    _, dVcflt_dt = low_pass(V_flt_input, V_cflt, 1.0, T_fltr)
-    Q_pi_sat, dξqoc_dt = pi_block_nonwindup(q_err, ξq_oc, K_p, K_i, Q_min, Q_max)
-    Q_ext, dqLL_dt = lead_lag(Q_pi_sat, q_LL, 1.0, T_ft, T_fv)
-
-    #Skip PI voltage inner block
-    V_pi_sat = clamp(Q_ext, V_min, V_max)
-
-    #Update ODEs
-    reactive_controller_ode[1] = dVcflt_dt
-    reactive_controller_ode[2] = dξqoc_dt
-    reactive_controller_ode[3] = dqLL_dt
-
-    #Update Inner Vars
-    inner_vars[V_oc_var] = V_pi_sat - Vt_filt
-    inner_vars[Iq_oc_var] = Q_ext / max(Vt_filt, VOLTAGE_DIVISION_LOWER_BOUND)
-    return
-end
+# Without the plant control, the reference is the voltage or the reactive power.
+_has_voltage_reference_AB(reactive_power_control, inner_control) =
+    PSY.get_V_Flag(reactive_power_control) == 0 && PSY.get_Q_Flag(inner_control) == 1
 
 ############################################
 ### ODE calculations via device dispatch ###
@@ -675,11 +440,8 @@ function mdl_outer_ode!(
     _, dpm_dt = low_pass(p_elec_out, pm, 1.0, 1.0 / ωz)
     _, dqm_dt = low_pass(q_elec_out, qm, 1.0, 1.0 / ωf)
 
-    ext = PSY.get_ext(active_power_control)
-    bool_val = get(ext, "is_not_reference", 1.0)
-
     #Compute 3 states ODEs
-    output_ode[local_ix[1]] = bool_val * ωb * (ω_oc - ω_sys)
+    output_ode[local_ix[1]] = ωb * (ω_oc - ω_sys)
     output_ode[local_ix[2]] = dpm_dt
     output_ode[local_ix[3]] = dqm_dt
 
@@ -774,11 +536,8 @@ function mdl_outer_ode!(
             k2 * (V_ref^2 - E_oc^2) * E_oc
         )
 
-    ext = PSY.get_ext(active_power_control)
-    bool_val = get(ext, "is_not_reference", 1.0)
-
     #Compute 2 states ODEs
-    output_ode[local_ix[1]] = bool_val * ωb * (ω_oc - ω_sys)
+    output_ode[local_ix[1]] = ωb * (ω_oc - ω_sys)
     output_ode[local_ix[2]] = dEoc_dt
 
     #Update inner vars
@@ -912,15 +671,12 @@ function mdl_outer_ode!(
     F <: PSY.Filter,
     L <: Union{Nothing, PSY.CurrentLimitation},
 }
+    _mdl_outer_ode_AB!(device_states, output_ode, inner_vars, ω_sys, dynamic_device)
+    return
+end
 
-    #Obtain external states inputs for component
-    external_ix = get_input_port_ix(
-        dynamic_device,
-        OuterControl{
-            PSY.ActiveRenewableControllerAB,
-            PSY.ReactiveRenewableControllerAB,
-        },
-    )
+# Plant control REPC_A and the outer part of the electrical control REEC_B
+function _mdl_outer_ode_AB!(device_states, output_ode, inner_vars, ω_sys, dynamic_device)
     inner_ctrl = PSY.get_inner_control(dynamic_device)
     inner_ctrl_ix = get_local_state_ix(dynamic_device, typeof(inner_ctrl))
     inner_ctrl_states = @view device_states[inner_ctrl_ix]
@@ -954,13 +710,7 @@ function mdl_outer_ode!(
     V_Flag = PSY.get_V_Flag(reactive_power_control)
 
     #Obtain indices for component w/r to device
-    local_ix = get_local_state_ix(
-        dynamic_device,
-        OuterControl{
-            PSY.ActiveRenewableControllerAB,
-            PSY.ReactiveRenewableControllerAB,
-        },
-    )
+    local_ix = get_local_state_ix(dynamic_device, outer_control)
     internal_states = @view device_states[local_ix]
     internal_ode = @view output_ode[local_ix]
     active_n_states = PSY.get_n_states(active_power_control)
@@ -972,31 +722,48 @@ function mdl_outer_ode!(
     active_ode = @view internal_ode[active_ix_range]
     reactive_ode = @view internal_ode[reactive_ix_range]
 
+    ω_plant = ω_sys
+
     #Dispatch active power controller
-    _mdl_ode_RE_active_controller_AB!(
+    V_div = max(Vt_filt, VOLTAGE_DIVISION_LOWER_BOUND)
+    p_ord = _mdl_ode_RE_active_controller_AB!(
         active_ode,
         active_states,
         p_elec_out,
-        ω_sys,
-        Vt_filt,
+        ω_plant,
+        Val(_has_plant_control(active_power_control)),
         Val(Freq_Flag),
         active_power_control,
         dynamic_device,
-        inner_vars,
     )
+    inner_vars[Id_oc_var] = p_ord / V_div
 
     #Dispatch reactive power controller
-    _mdl_ode_RE_reactive_controller_AB!(
+    Q_ext = if _has_plant_control(reactive_power_control)
+        _mdl_ode_plant_reactive_control!(
+            reactive_ode,
+            reactive_states,
+            q_elec_out,
+            Val(Ref_Flag),
+            reactive_power_control,
+            dynamic_device,
+            inner_vars,
+        )
+    elseif _has_voltage_reference_AB(reactive_power_control, inner_ctrl)
+        oftype(q_elec_out, get_V_ref(dynamic_device))
+    else
+        oftype(q_elec_out, get_Q_ref(dynamic_device))
+    end
+    V_oc = _mdl_ode_RE_reactive_controller_AB!(
         reactive_ode,
         reactive_states,
         q_elec_out,
-        Vt_filt,
-        Val(Ref_Flag),
+        Q_ext,
         Val(PF_Flag),
         Val(V_Flag),
         reactive_power_control,
-        dynamic_device,
-        inner_vars,
     )
+    inner_vars[V_oc_var] = V_oc - Vt_filt
+    inner_vars[Iq_oc_var] = Q_ext / V_div
     return
 end
