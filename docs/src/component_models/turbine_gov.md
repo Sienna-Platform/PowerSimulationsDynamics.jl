@@ -143,7 +143,7 @@ with
 
 ```math
 \begin{align*}
-\Delta\omega &= \omega - \omega_{sys} \\
+\Delta\omega &= \omega - 1.0 \\
 y_1 &= \frac{T_4}{T_1 T_2} (-\Delta\omega) + \frac{T_3 - T_1 T_4 / (T_1 T_2)}{T_1 T_2} x_{ecb1} + \frac{1 - T_4 / (T_1 T_2)}{T_1 T_2} x_{ecb2} \\
 y_2 &= \frac{0}{T_5 T_6} y_1 + \frac{T_4 - (T_5 + T_6) \cdot 0 / (T_5 T_6)}{T_5 T_6} x_{act1} + \frac{1 - 0 / (T_5 T_6)}{T_5 T_6} x_{act2} \\
 y_{delay} = e^{-s T_d} x_{act3}
@@ -218,7 +218,7 @@ with
 ```math
 \begin{align*}
 x_{in} &= \tau_e - P_{ref} \\
-\text{pid\_input} &= x_{g1} - (\omega - \omega_{sys}) \\
+\text{pid\_input} &= x_{g1} - (\omega - \omega_\text{ref}) \\
 K_p' &= (-T_a K_i) + K_p \\
 K_d' &= (T_a^2 K_i) - (T_a K_p) + K_d \\
 K_i' &= K_i \\
@@ -226,7 +226,7 @@ K_i' &= K_i \\
 \text{pd\_out} &= x_{g4} + \frac{K_d'}{T_a} \text{pid\_input} \\
 \text{pid\_out} &= \text{pi\_out} + \text{pd\_out} \\
 \text{power\_at\_gate} &= f(\text{clamp}(x_{g6}, G_{min}, G_{max})) \\
-P_m &= \text{clamp}(x_{g7}, P_{min}, P_{max}) - D(\omega - \omega_{sys}) \\
+P_m &= \text{clamp}(x_{g7}, P_{min}, P_{max}) - D(\omega - \omega_\text{ref}) \\
 \tau_m &= \frac{P_m}{\omega}
 \end{align*}
 ```
@@ -260,12 +260,12 @@ x_{in} &= \begin{cases}
 P_{ref} - \tau_e & \text{if feedback\_flag} = 0 \\
 P_{ref} - x_{g6} & \text{if feedback\_flag} = 1
 \end{cases} \\
-\text{pid\_input} &= x_{g1} - (\omega - \omega_{sys}) \\
+\text{pid\_input} &= x_{g1} - (\omega - \omega_\text{ref}) \\
 \text{pi\_out} &= K_p \cdot \text{pid\_input} + x_{g2} \\
 \text{pd\_out} &= x_{g4} + \frac{K_d}{T_a} \text{pid\_input} \\
 T_z &= A_{tw} \cdot T_w \\
 \text{power\_at\_gate} &= f(\text{clamp}(x_{g6}, G_{min}, G_{max})) \\
-P_m &= x_{g7} - D_{turb}(\omega - \omega_{sys}) \\
+P_m &= x_{g7} - D_{turb}(\omega - \omega_\text{ref}) \\
 \tau_m &= \frac{P_m}{\omega}
 \end{align*}
 ```

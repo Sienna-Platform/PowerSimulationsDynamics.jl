@@ -2,6 +2,25 @@
 
 The machine component describes the stator-rotor electromagnetic dynamics.
 
+## Field Current
+
+Some exciters read the field current ``X_{ad}I_{fd}`` of the machine, and `get_field_current_series` gives it as a result.
+Its base is the field current of the air-gap line at rated voltage, so in steady state it is equal to the field voltage ``v_f``.
+
+| Model                                                                                            | ``X_{ad}I_{fd}``                                                                      |
+|:------------------------------------------------------------------------------------------------ |:------------------------------------------------------------------------------------- |
+| [`PowerSystems.OneDOneQMachine`](@extref)                                                        | ``e_q' + (x_d - x_d') i_d``                                                           |
+| [`PowerSystems.SauerPaiMachine`](@extref)                                                        | ``e_q' + (x_d - x_d') \left[\gamma_{d1} i_d + \gamma_{d2} (e_q' - \psi_d'')\right]``  |
+| [`PowerSystems.AndersonFouadMachine`](@extref), [`PowerSystems.SimpleAFMachine`](@extref)        | ``e_q' + (x_d - x_d') i_d``                                                           |
+| [`PowerSystems.MarconatoMachine`](@extref), [`PowerSystems.SimpleMarconatoMachine`](@extref)     | ``\left[e_q' + (x_d - x_d' - \gamma_d) i_d\right] / \left(1 - T_{AA}/T_{d0}'\right)`` |
+| [`PowerSystems.RoundRotorQuadratic`](@extref), [`PowerSystems.RoundRotorExponential`](@extref)   | Equation (7n)                                                                         |
+| [`PowerSystems.SalientPoleQuadratic`](@extref), [`PowerSystems.SalientPoleExponential`](@extref) | Equation (8i)                                                                         |
+
+  - Only the round rotor and salient pole models have saturation. The others give a lower field current than a saturated machine at the same load.
+  - The Anderson-Fouad and Marconato models have no damper current. Just after a fault their field current is too high, so rectifiers and field current limiters react too much. Just after the fault clears it is too low. It can be negative for some milliseconds, and an `SCRX` with `rc_rfd > 0` then uses its reverse current logic. Use the Sauer-Pai model or a round rotor model to study these periods.
+  - The Marconato models need ``T_{AA} < T_{d0}'``. Other values give an error at the build.
+  - The classical model has no field winding. It accepts only [`PowerSystems.AVRFixed`](@extref), and its result series is zero, with a warning.
+
 ## Classical Model (Zero Order) [`PowerSystems.BaseMachine`](@extref)
 
 This is the classical order model that does not have differential equations in its machine model
@@ -138,7 +157,7 @@ with:
 \psi_d'' &= \gamma_{d1} e_q' + \gamma_{d2} (x_d' - x_l) \psi_{kd} \tag{7k}\\
 \psi'' &= \sqrt{(\psi_d'')^2 + (\psi_q'')^2} \tag{7l}\\
 \left[ \begin{array}{c} i_d \\ i_q \end{array} \right] &= \left[ \begin{array}{cc} -r_a & x_q'' \\ -x_d'' & r_a \end{array} \right]^{-1}  \left[ \begin{array}{c} v_d - \psi_q'' \\ -v_q + \psi_d'' \end{array} \right] \tag{7m}\\
-X_{ad}I_{fd} &= e_q' + (x_d - x_d') (\gamma_{d1} i_d - \gamma_{d2} \psi_{kd} + \gamma_{d2} + e_q') + \text{Se}(\psi'') \psi_d'' \tag{7n}\\
+X_{ad}I_{fd} &= e_q' + (x_d - x_d') (\gamma_{d1} i_d - \gamma_{d2} \psi_{kd} + \gamma_{d2} e_q') + \text{Se}(\psi'') \psi_d'' \tag{7n}\\
 X_{aq}I_{1q} &= e_d' + (x_q - x_q') (\gamma_{q2} e_d' - \gamma_{q2}\psi_{kq} - \gamma_{q1} i_q) + \text{Se}(\psi'') \psi_q'' \gamma_{qd} \tag{7o} \\
 \tau_e &= i_d (r_a i_d + v_d) + i_q(r_a i_q + v_q) \tag{7p}
 \end{align}
@@ -148,7 +167,7 @@ The difference between GENROU and GENROE occurs in which additive saturation fun
 
 ```math
 \begin{align}
-\text{Se}(\psi'') &= \frac{B(\psi'' - A)^2 }{\psi''} \tag{7q}
+\text{Se}(\psi'') &= \left\{\begin{array}{cl} \frac{B(\psi'' - A)^2 }{\psi''} & \text{ if } \psi'' > A \\ 0 & \text{otherwise} \end{array} \right. \tag{7q}
 \end{align}
 ```
 
@@ -194,7 +213,7 @@ The difference between GENSAL and GENSAE occurs in which additive saturation fun
 
 ```math
 \begin{align}
-\text{Se}(e_q') &= \frac{B(e_q' - A)^2 }{\e_q'} \tag{8k}
+\text{Se}(e_q') &= \left\{\begin{array}{cl} \frac{B(e_q' - A)^2 }{e_q'} & \text{ if } e_q' > A \\ 0 & \text{otherwise} \end{array} \right. \tag{8k}
 \end{align}
 ```
 
@@ -217,8 +236,8 @@ The Sauer Pai model defines 6 differential equations as follows:
 \begin{align}
 \dot{\psi}_d &= \Omega_b(r_ai_d + \omega \psi_q + v_d) \tag{9a} \\
 \dot{\psi}_q &= \Omega_b(r_ai_q - \omega \psi_d + v_q) \tag{9b} \\
-\dot{e}_q' &= \frac{1}{T_{d0}'} \left[(-e_q' - (x_d - x_d')(i_d + \gamma_{d2} \cdot  \dot{\psi}_d'') + v_f)\right] \tag{9c}\\
-\dot{e}_q' &= \frac{1}{T_{q0}'} \left[(-e_d' + (x_q - x_q')(i_q + \gamma_{q2} \cdot \dot{\psi}_q''))\right] \tag{9d}\\
+\dot{e}_q' &= \frac{1}{T_{d0}'} \left[(-e_q' - (x_d - x_d')(i_d + \gamma_{d2} T_{d0}'' \dot{\psi}_d'') + v_f)\right] \tag{9c}\\
+\dot{e}_d' &= \frac{1}{T_{q0}'} \left[(-e_d' + (x_q - x_q')(i_q + \gamma_{q2} T_{q0}'' \dot{\psi}_q''))\right] \tag{9d}\\
 \dot{\psi}_d'' &= \frac{1}{T_{d0}''} \left[(-\psi_d'' + e_q' - (x_d' - x_l)\cdot i_d)\right] \tag{9e} \\
 \dot{\psi}_q'' &= \frac{1}{T_{q0}''} \left[(-\psi_q'' - e_d' - (x_q' - x_l)\cdot i_q)\right]  \tag{9f} \\
 i_d &= \frac{1}{x_d''} (\gamma_{d1} \cdot  e_q' - \psi_d + (1 - \gamma_{d1}) * \psi_d'') \tag{9g} \\

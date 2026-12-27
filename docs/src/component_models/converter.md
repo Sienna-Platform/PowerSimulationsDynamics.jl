@@ -27,7 +27,14 @@ This block represents the [REGCA](https://www.powerworld.com/WebHelp/Content/Tra
 \end{align}
 ```
 
-on which ``I_\text{pcmd}`` and ``I_\text{qcmd}`` are the current commands from the inner control and ``V_t`` is the bus voltage magnitude. The additional terms and output current are computed as:
+The parameters `Rrpwr` and `Iqr_lims` limit ``\dot{I}_p`` and ``\dot{I}_q`` in per unit per second, for the recovery after a fault:
+
+  - `Rrpwr` limits an active current that goes away from zero, also for a battery that charges.
+  - With `Lvpl_sw = 1`, the low voltage power logic LVPL is the upper limit of ``I_p``: the current follows it down in a fault and returns with `Rrpwr`.
+  - `Iqr_lims.max` limits the increase of ``I_q`` if the reactive power at the start is above zero. `Iqr_lims.min` limits its decrease if it is below zero.
+  - If the reactive power at the start is zero, within 1e-6 pu, ``I_q`` has no rate limit. The documents of the model name only "above" and "below" zero.
+
+In these equations, ``I_\text{pcmd}`` and ``I_\text{qcmd}`` are the current commands from the inner control and ``V_t`` is the bus voltage magnitude. The additional terms and output current are computed as:
 
 ```math
 \begin{align}

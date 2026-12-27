@@ -127,3 +127,7 @@ on which ``I_\text{oc,qcmd}`` comes from the Outer Controller and the output cur
     I_{\text{qinj}} &= K_{qv} (V_\text{ref0} - V_\text{t,flt}) \tag{3k}
 \end{align}
 ```
+
+The lower limit of ``I_\text{pcmd}`` is zero, so this control cannot take active power from the network, for example to charge a battery.
+The build stops with an error if the operating point has negative active power.
+A negative `P_ref` during a simulation gives zero active power.

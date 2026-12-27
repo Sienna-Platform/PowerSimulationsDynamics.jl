@@ -71,6 +71,50 @@ Simulation(
 neither the device set points nor the inner vars are initialized. Use these keywords with care
 and make sure the values in the system components match the initial conditions provided.
 
+The build gives a warning if the states do not satisfy the algebraic equations. It gives the size and the place of the largest residual. The solver can then fail, or give other results.
+The build also gives a warning if all the states of a unit are zero.
+
+The set points `P_ref` and `V_ref` come from the components, and `Q_ref` from the operating point.
+A `CSVGN1` gets its `V_ref` from the operating point.
+An `AggregateDistributedGenerationA` does so too if its `V_ref` is zero, or outside its dead band at the start.
+The log gives a warning with both values if the dead band is the reason.
+A `RECurrentControlB` with `V_ref0 = 0` takes the voltage of the given states as its reference.
+A second `execute!` of the simulation starts from the same given states, also after a change of a parameter.
+[`Simulation!`](@ref) writes the set points of the equilibrium in the components of `sys`, and [`Simulation`](@ref) works on a copy, so `sys` keeps its values.
+
+With set points from `Simulation!`, a system starts at rest without initialization.
+The initialization also replaces `I_lr` of an `ST6B` whose field current limiter acts at the operating point, and `Simulation!` keeps the value in the `ext` of the exciter.
+[`get_setpoints`](@ref) of the first simulation gives this value. A change of `I_lr` in the data goes before the value in `ext`.
+
+## Loads in the initial power flow
+
+By default the initial power flow holds all loads at constant power, and the dynamics then use the model of each load from the solved voltage.
+The build gives a warning if the system has loads that depend on the voltage.
+Use the model of each load in the power flow too with:
+
+```julia
+Simulation(
+    ResidualModel,
+    sys,
+    pwd(),
+    (0.0, 20.0);
+    use_constant_power_loads_in_pf = false,
+)
+```
+
+The loads then have their rated power at 1.0 per unit, so the initial voltages and powers are different.
+[Loads in the power flow](@ref) compares both options with numbers.
+
+A solved `PowerFlowData` in `power_flow` must hold the loads in the same way:
+
+| Loads in the data | `true` (default)                                                                               | `false`                                                          |
+|:----------------- |:---------------------------------------------------------------------------------------------- |:---------------------------------------------------------------- |
+| Constant power    | Used without a new solve                                                                       | Error, because the voltages do not satisfy the network equations |
+| Their own models  | Solved again at constant power from its voltages, with a warning that gives the largest change | Used without a new solve                                         |
+
+The voltages of an outputs artifact are only the start of a new power flow, so the build accepts it in both modes.
+It gives a warning if the solution differs from the artifact.
+
 ## System-wide initialization routine
 
 The initialization routine starts from the solution of the power flow equations. For each

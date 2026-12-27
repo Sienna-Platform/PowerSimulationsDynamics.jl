@@ -40,3 +40,4 @@ The algebraic RL filter is used to connect the output of the converter through a
 ```
 
 on which ``v_r^\text{cv} + jv_i^\text{cv}`` comes from the converter model.
+The controls and the PLL measure the voltage of the grid side, because this filter has no states.

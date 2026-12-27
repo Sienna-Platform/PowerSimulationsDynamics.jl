@@ -6,8 +6,8 @@ PSS are used to add an additional signal ``v_s`` to the input signal of the AVR:
 
 This is a simple model that set the stabilization signal to be equal to a desired constant value ``v_s = v_{s}^{\text{fix}}``. The absence of PSS can be modelled using this component with ``v_s^{\text{fix}} = 0``.
 The initialization subtracts the signal from ``v_\text{ref}^{\text{avr}}``, so the simulation starts at the power flow solution.
-`AVRFixed` and `AVRSimple` ignore the signal.
-`ESST1A` with `PSS_flags = 2` adds the signal to the regulator output, so the initialization subtracts it there, and ``v_\text{ref}^{\text{avr}}`` changes only by the signal divided by ``K_a``.
+An `ESST1A` with `PSS_flags = 2` adds the signal after its regulator, so its initialization corrects the regulator output instead.
+`AVRFixed` and `AVRSimple` do not use the signal.
 
 ## Simple PSS [`PowerSystems.PSSSimple`](@extref)
 
@@ -48,6 +48,7 @@ V_s &= \text{clamp}(y_{out}, \text{Ls}_\text{min}, \text{Ls}_\text{max})
 ```
 
 on which ``u`` is the input signal to the PSS, that depends on the flag. Currently, rotor speed, electric torque, mechanical torque and voltage magnitude are supported inputs.
+The electric torque (code 3) is in per unit of the base power of the generator.
 
 ## STAB1 PSS [`PowerSystems.STAB1`](@extref)
 
@@ -57,7 +58,7 @@ The 3rd-order PSS model is:
 \begin{align}
 T \dot{x}_1 &= K \omega - x_1 \tag{3a} \\
 T_3\dot{x}_2 &= \left(1 - \frac{T_1}{T_3}\right) x_1 - x_2 \tag{3b} \\
-T_4\dot{x}_3 &= \left(1 - \frac{T_2}{T_4}\right) y_{LL} - x_2 \tag{3c} \\
+T_4\dot{x}_3 &= \left(1 - \frac{T_2}{T_4}\right) y_{LL} - x_3 \tag{3c} \\
 \end{align}
 ```
 
@@ -70,3 +71,14 @@ y_{out} = x_3 +  \frac{T_2}{T_4} y_{LL} \\
 V_s =  \text{clamp}(y_{out}, -H_{lim}, H_{lim})
 \end{align*}
 ```
+
+The data gives the ratios ``T_1/T_3`` and ``T_2/T_4``. With ``T_3 = 0`` or ``T_4 = 0`` the lead is zero too, so the block is bypassed. The washout needs ``T > 0``.
+
+## Stabilizers with two inputs [`PowerSystems.PSS2A`](@extref), [`PowerSystems.PSS2B`](@extref) and [`PowerSystems.PSS2C`](@extref)
+
+A time constant of zero bypasses a block:
+
+  - `Tw2 = 0` and `Tw4 = 0` bypass the second washout of each input.
+  - `T6 = 0` and `T7 = 0` remove the lag of each input. The second input keeps its gain `Ks2`.
+  - `M_rtf = 0` or `N_rtf = 0` bypasses the ramp tracking filter.
+  - A lead and its lag, such as `T1` and `T2`, bypass their block when both are zero. A lag of zero with a lead that is not zero is an error.

@@ -79,7 +79,7 @@ with
 \begin{align*}
 I_N &= \frac{K_c}{V_e} X_{ad}I_{fd} \\
 V_{FE} &= K_d X_{ad}I_{fd} + K_e V_e + S_e V_e \\
-S_e &= B\frac{(V_e-A)^2}{V_e} \\
+S_e &= \left\{\begin{array}{cl} B\frac{(V_e-A)^2}{V_e} & \text{ if } V_e > A \\ 0 & \text{otherwise} \end{array} \right. \\
 V_{F1} &= V_{r3} + \frac{K_f}{T_f} V_{FE} \\
 V_{in} &= V_{ref} - V_m - V_{F1} \\
 V_{out} &= V_{r1} + \frac{T_c}{T_b} V_{in} \\
@@ -94,6 +94,9 @@ f(I_N) &= \left\{\begin{array}{cl}
 ```
 
 on which ``X_{ad}I_{fd}`` is the field current coming from the generator and ``V_{h}`` is the terminal voltage, and ``A,B`` are the saturation coefficients computed using the ``E_1, E_2, S_e(E_1), S_e(E_2)`` data.
+
+`Tr`, `Tb` and `Ta` can be zero, and the block then has no lag.
+`Tb = 0` needs `Tc = 0`; other values give an error at the build.
 
 ## Simplified Excitation System [`PowerSystems.SEXS`](@extref)
 
@@ -163,7 +166,7 @@ with
 \begin{align*}
 I_N &= \frac{K_c}{V_e} X_{ad}I_{fd} \\
 V_{FE} &= K_d X_{ad}I_{fd} + K_e V_e + S_e V_e \\
-S_e &= B\frac{(V_e-A)^2}{V_e} \\
+S_e &= \left\{\begin{array}{cl} B\frac{(V_e-A)^2}{V_e} & \text{ if } V_e > A \\ 0 & \text{otherwise} \end{array} \right. \\
 V_{F1} &= V_{r3} + \frac{K_f}{T_f} V_{FE} \\
 V_{in} &= V_{ref} - V_m - V_{F1} \\
 V_{out} &= V_{r1} + \frac{T_c}{T_b} V_{in} \\
@@ -206,6 +209,10 @@ with
 
 ```math
 \begin{align*}
+V_e &= \begin{cases}
+\left|\bar{K}_p \bar{V} + j \left(K_{i1} + \bar{K}_p X_l\right) \bar{I}\right| & \text{if SW1\_Flag} < 2 \\
+K_p & \text{otherwise}
+\end{cases} \\
 V_{\pi_{in}} &= V_{ref} + V_s - V_m \\
 I_{fd_{ref}} &= \text{clamp}(K_{pr} V_{\pi_{in}} + K_{ir} x_{a1}, V_{\pi_{min}}, V_{\pi_{max}}) \\
 I_{fd_{diff}} &= I_{fd_{ref}} - x_{a4} \\
@@ -213,7 +220,8 @@ I_{fd_{diff}} &= I_{fd_{ref}} - x_{a4} \\
 I_{N1} &= \frac{K_{c1} I_{fd}}{V_e} \\
 F_{ex} &= f(I_{N1}) \\
 V_{b1} &= \min(F_{ex} V_e, V_{B1_{max}}) \\
-V_{b2} &= 0 \quad \text{(feedforward current not implemented)} \\
+V_{e2} &= K_{i2} |\bar{I}| \\
+V_{b2} &= \min\left(V_{e2} f\left(\frac{K_{c2} I_{fd}}{V_{e2}}\right), V_{B2_{max}}\right) \\
 E_{fd} &= V_{b1} x_{a3} + V_{b2} \\
 f(I_N) &= \left\{\begin{array}{cl}
     1 & \text{ if }I_N \le 0 \\
@@ -229,8 +237,9 @@ on which ``I_{fd}`` is the field current from the generator, ``V_{h}`` is the te
 ### Notes
 
   - The rectifier function ``f(I_N)`` models the characteristic of a three-phase full-wave rectifier
-  - Terminal current feedforward (``K_{i2}``) is not currently implemented and must be set to 0.0
-  - Voltage compensation is not implemented (``V_e = K_p``)
+  - ``\bar{I}`` is the phasor of the current that the machine gives, per unit of the machine. With ``K_{i2} = 0``, ``V_{b2}`` is zero
+  - ``\bar{V}`` is the phasor of the terminal voltage, and ``\bar{K}_p = K_p e^{j \theta_p}``
+  - `SW1_Flag = 1` selects the source from the terminal, and `SW1_Flag = 2` the constant source. The model defines only these two values. A value of 0 is the same as 1 and gives a warning, and any other value is an error
 
 ## Excitation System ST6B [`PowerSystems.ST6B`](@extref)
 
@@ -281,4 +290,4 @@ V_{r1} = \max((I_{lr} K_{ci} - X_{ad} I_{fd}) K_{lr}, V_{r_{min}})
   - The derivative term uses a high-pass filter implementation
   - Current limiting is active when field current exceeds the reference value ``I_{lr}``
   - The exciter output is the minimum of voltage-limited and current-limited values
-  - During initialization, ``I_{lr}`` is typically adjusted to match operating conditions
+  - If the current limiter is active at the operating point, the simulation uses ten times the field current as ``I_{lr}``, with a warning. The data of the user does not change

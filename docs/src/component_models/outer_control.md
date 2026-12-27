@@ -73,7 +73,7 @@ The equations are:
 ```math
 \begin{align}
     \dot{\theta}_{\text{olc}} &= \Omega_b (\omega_{\text{olc}} - \omega_{\text{sys}}) \tag{3a} \\
-    \dot{E}_{olc} &= \Omega_b \left(\frac{k_1}{E_{oc}} (-\sin(\gamma) (p_\text{ref} - p_e) + \cos(\gamma)(q_\text{ref} - q_e)) + k_2 (V_\text{ref} - E_{oc}^2)E_{oc} \right) \tag{3b} \\
+    \dot{E}_{olc} &= \Omega_b \left(\frac{k_1}{E_{oc}} (-\sin(\gamma) (p_\text{ref} - p_e) + \cos(\gamma)(q_\text{ref} - q_e)) + k_2 (V_\text{ref}^2 - E_{oc}^2)E_{oc} \right) \tag{3b} \\
 \end{align}
 ```
 
@@ -82,7 +82,7 @@ with
 ```math
 \begin{align}
     \gamma &= \psi - \frac{\pi}{2} \tag{3c} \\
-    \omega_{\text{olc}} &=  \omega_{\text{sys}} + \frac{k_1}{E_{oc}^2} \left(\cos(\gamma) (p_\text{ref} - p_e) + \sin(\gamma)(q_\text{ref} - q_e) \right) \tag{3d} \\
+    \omega_{\text{olc}} &=  \omega_{\text{ref}} + \frac{k_1}{E_{oc}^2} \left(\cos(\gamma) (p_\text{ref} - p_e) + \sin(\gamma)(q_\text{ref} - q_e) \right) \tag{3d} \\
     p_e &= v_ri_r + v_ii_i \tag{3e} \\
     q_e &= v_ii_r - v_ri_i \tag{3f} \\
 \end{align}

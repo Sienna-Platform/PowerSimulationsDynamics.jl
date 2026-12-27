@@ -16,7 +16,8 @@ Q_\text{zip} &= Q_\text{power} + Q_\text{current}  \cdot \frac{V}{V_0} + Q_\text
 \end{align}
 ```
 
-with ``V = \sqrt{V_r^2 + V_i^2}`` and ``V_0`` the voltage magnitude from the power flow solution.
+with ``V = \sqrt{V_r^2 + V_i^2}`` and ``V_0`` the reference voltage magnitude of the loads at the bus.
+By default ``V_0`` is the solved voltage of the power flow. See [Loads in the power flow](@ref) for the other option.
 
 The current taken for the load is computed as:
 
@@ -63,6 +64,15 @@ I_\text{zip}^\text{im}  &=  I_\text{im}^z + I_\text{im}^i + I_\text{im}^p \tag{1
 \end{align}
 ```
 
+The simulation models the other loads without a dynamic model as PowerFlows does:
+
+  - `InterruptiblePowerLoad`, `ShiftablePowerLoad` and `MotorLoad` are constant power loads, such as a `PowerLoad`.
+  - `InterruptibleStandardLoad` is a ZIP load, such as a `StandardLoad`.
+
+A `SwitchedAdmittance` is a constant impedance in this model.
+Its admittance is `admittance_setting`, or the sum of the engaged blocks if that field is `nothing`.
+The simulation does not switch its blocks.
+
 On the case of Exponential Loads, the model is given by:
 
 ```math
@@ -89,6 +99,48 @@ I_\text{exp}^\text{re}  &= V_r \cdot P_0 \cdot \frac{V^{\alpha - 2}}{V_0^\alpha}
 I_\text{exp}^\text{im}  &= V_i \cdot P_0 \cdot \frac{V^{\alpha - 2}}{V_0^\alpha} - V_r \cdot Q_0 \cdot \frac{V^{\beta - 2}}{V_0^\beta} \tag{1r}
 \end{align}
 ```
+
+A power with an exponent above 1 is that of a constant impedance below ``10^{-6}`` per unit of voltage, so the current and its derivative are finite at zero voltage.
+
+### Loads in the power flow
+
+The keyword `use_constant_power_loads_in_pf` of [`Simulation`](@ref) sets how the power flow holds the loads that depend on the voltage.
+These are a `StandardLoad` or `InterruptibleStandardLoad` with a constant current or constant impedance term, and an `ExponentialLoad` with an exponent that is not zero.
+
+|                                               | `true` (default)                     | `false`                                             |
+|:--------------------------------------------- |:------------------------------------ |:--------------------------------------------------- |
+| Power flow                                    | Constant power, the sum of all terms | The model of the load                               |
+| ``V_0`` in the dynamics                       | The solved voltage                   | 1.0 per unit                                        |
+| Voltage at which a load takes its rated power | The solved voltage                   | 1.0 per unit, as in `PowerSystems` and `PowerFlows` |
+
+In both modes the load takes the same power in the power flow and at the start of the dynamics, so the simulation starts in steady state.
+By default the build gives a warning if the system has such loads.
+
+For example, a constant impedance load of 1.0 per unit has unity power factor.
+A line with a reactance of 0.2 per unit connects it to a source with a voltage of 1.0 per unit:
+
+|                                                         | `true` (default) | `false`          |
+|:------------------------------------------------------- |:---------------- |:---------------- |
+| Solved voltage ``V`` of the load                        | 0.9789           | 0.9806           |
+| Power of the load at the start                          | 1.0              | ``V^2`` = 0.9615 |
+| ``V_0``                                                 | 0.9789           | 1.0              |
+| Conductance of the load, ``P_\text{impedance} / V_0^2`` | 1.0436           | 1.0              |
+
+With `false`:
+
+  - The build fails if PowerFlows has no model of a load, and the error names the load. PowerFlows supports only the exponents 0, 1 and 2 of an `ExponentialLoad`, and it has no model of an induction machine.
+  - The value of a [`LoadChange`](@ref) is the power at 1.0 per unit, and not at the solved voltage.
+
+These models are the same in both modes:
+
+  - A switched or fixed admittance is a constant admittance.
+  - A `MotorLoad` without a dynamic model is a constant power load.
+
+A load with a dynamic model starts from the power of its static load at the solved voltage:
+
+  - An induction machine needs the default. Its power depends on the voltage, but the power flow holds its static load at constant power.
+  - An `ActiveConstantPowerLoad` works in both modes, because its control holds the active power. Its reactive power is not constant: the control holds the reactive current of the converter, so the reactive power changes with the voltage. The power flow does not see this change.
+  - Any other dynamic model needs the default.
 
 ## Dynamic loads
 
@@ -135,6 +187,7 @@ I_i = \left(\frac{S_\text{motor}}{S_\text{base}}\right) (i_{qs} + v_{ds} B_{sh})
 ### 3rd-order Single Cage Induction Machine [`PowerSystems.SimplifiedSingleCageInductionMachine`](@extref)
 
 The following models approximates the stator fluxes dynamics of the 5th-order model by using algebraic equations.
+These equations have the stator reactances at nominal frequency, as the static lines do.
 
 ```math
 \begin{align}
@@ -151,8 +204,8 @@ where
 v_{qs} &= V_i^\text{bus} \\
 v_{ds} &= V_r^\text{bus} \\
 v_{qr} = v_{dr} &= 0 \\
-i_{qs} &= \frac{1}{R_s^2 + \omega_\text{sys}^2 X_p^2} \left( (R_s v_{qs} - \omega_\text{sys} X_p v_{ds}) - \left(R_s \omega_\text{sys} \frac{X_m}{X_{rr}} \psi_{dr} + \omega_\text{sys}^2 X_p \frac{X_m}{X_{rr}} \psi_{qr} \right) \right) \\
-i_{ds} &= \frac{1}{R_s^2 + \omega_\text{sys}^2 X_p^2} \left( (R_s v_{ds} + \omega_\text{sys} X_p v_{qs}) - \left(-R_s \omega_\text{sys} \frac{X_m}{X_{rr}} \psi_{qr} + \omega_\text{sys}^2 X_p \frac{X_m}{X_{rr}} \psi_{dr} \right) \right) \\
+i_{qs} &= \frac{1}{R_s^2 + X_p^2} \left( (R_s v_{qs} - X_p v_{ds}) - \left(R_s \frac{X_m}{X_{rr}} \psi_{dr} + X_p \frac{X_m}{X_{rr}} \psi_{qr} \right) \right) \\
+i_{ds} &= \frac{1}{R_s^2 + X_p^2} \left( (R_s v_{ds} + X_p v_{qs}) - \left(-R_s \frac{X_m}{X_{rr}} \psi_{qr} + X_p \frac{X_m}{X_{rr}} \psi_{dr} \right) \right) \\
 i_{qr} &= \frac{1}{X_{rr}} (\psi_{qr} - X_m i_{qs}) \\
 i_{dr} &= \frac{1}{X_{rr}} (\psi_{dr} - X_m i_{ds}) \\
 \tau_e &= \psi_{qr} i_{dr} - \psi_{dr} i_{qr} 

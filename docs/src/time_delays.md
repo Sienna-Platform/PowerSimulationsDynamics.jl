@@ -13,10 +13,13 @@ For more information on solving such models, refer to the documentation for [Del
 The following models include time delays:
 
   - `DEGOV`
+  - `DEGOV1` with a delay `Td` larger than zero
 
 There is currently limited support for including models with time delays. The following limitations apply:
 
   - Only constant delays are supported (state dependent delays are not).
   - System models with delays must use [`MassMatrixModel`](@ref) formulation ([`ResidualModel`](@ref) is not currently compatible).
   - System models with delays are not compatible with small signal analysis tools.
-  - The system formulation with delays is not compatible with automatic differentiation for calculating the gradient with respect to time. Pass finite differences to the solver, for example `MethodOfSteps(Rodas5P(; autodiff = AutoFiniteDiff()))`.
+
+Pass the solver inside `MethodOfSteps`, for example `MethodOfSteps(Rodas4())`.
+Its default automatic differentiation works with delays.

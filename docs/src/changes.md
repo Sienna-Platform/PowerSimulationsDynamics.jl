@@ -154,13 +154,39 @@ To repeat a run of 0.16 with the multiplier `m`, use `1 / m` for `m > 1`, and `1
 The line charging differs: 0.16 changed it too, and now it stays the same.
 A multiplier of zero is an error.
 
+### Options of `execute!`
+
+An option that [`execute!`](@ref) does not know is now an `ArgumentError`.
+0.16 ignored it without a message.
+Give an option of one solver to the solver:
+
+**0.16**
+
+```julia
+execute!(sim, IDA(); linear_solver = :KLU) # had no effect
+```
+
+**Now**
+
+```julia
+execute!(sim, IDA(; linear_solver = :KLU))
+```
+
+`gamma`, `beta1`, `beta2`, `qmin`, `qmax`, `qsteady_min`, `qsteady_max` and `qoldinit` are no longer accepted, and `calculate_errors` is now `calculate_error`.
+`save_idxs` is not accepted either: with it, the result functions of 0.16 returned other states.
+
 ## Same Call, Other Results
 
 ### Start of the Simulation
 
   - [`Simulation`](@ref) solves the power flow, and the `System` does not change. If the power flow does not converge, the build fails.
-  - The angle of the reference bus is zero, because a bus of the new `PowerSystems.jl` has no angle. 0.16 took it from the bus record, so all the angles move by that value. A [`SourceBusVoltageChange`](@ref) of `:θ_ref` sets an absolute angle: subtract the angle of the bus record from its value to get the same step.
-  - A load that depends on the voltage gives a warning. The power flow holds it at constant power, as in 0.16. To use the model of the load in the power flow too, pass `use_constant_power_loads_in_pf = false`.
+  - The angle of the reference bus is zero, because a bus of the new `PowerSystems.jl` has no angle. 0.16 took it from the bus record, so all the angles move by that value. A [`SourceBusVoltageChange`](@ref) of `:θ_ref` sets an absolute angle: subtract the angle of the bus record from its value to get the same step. With your own `power_flow`, the angles are those of its solution.
+  - A start outside a limit of a device stops the build. The error names the device, the variable, its value and the limits. For most models, 0.16 wrote an error to the log and continued, although this point is not a steady state. Change the operating point or the limits: see [Limiters](@ref).
+  - A load that depends on the voltage gives a warning. The power flow holds it at constant power, as in 0.16. To use the model of the load, see [Loads in the power flow](@ref).
+  - A `SynchronousCondenser` can have a dynamic model, and it starts with its `active_power_losses`. In 0.16 the build failed. A `HydroPumpTurbine` starts with its `active_power_pump_setpoint`.
+  - If a dynamic model has another base power than its unit, the log of the simulation names it, with both values. The per unit values of a model are on the base power of the model.
+  - A dynamic device and a dynamic branch cannot have the same name.
+  - With several units at the reference bus, [`ReferenceBus`](@ref) uses the largest one. 0.16 used the smallest.
   - A generator that is available but not `ONLINE` is not part of the dynamics, and a warning names it.
   - `InterruptiblePowerLoad`, `InterruptibleStandardLoad`, `ShiftablePowerLoad`, `MotorLoad` and `SwitchedAdmittance` are now part of the dynamics. 0.16 left them out.
   - An HVDC line has no model, as in 0.16. If it has a flow, the start is not the power flow, and a warning now names the line.
@@ -182,38 +208,51 @@ A multiplier of zero is an error.
   - The flows of the branches follow the tap, the phase shift, the trips and the impedance changes.
   - The series of torque, voltages, loads and sources follow the changes of their references and their trips. 0.16 used the values of the start.
   - The series of a unit are zero after its trip.
+  - The mechanical torque of `DEGOV` and `DEGOV1` includes the delay of the engine, and that of `WPIDHY` the limits of the gate and the power.
+  - The output current of a `RenewableEnergyConverterTypeA` with an `RLFilter`, and the field current of the round rotor and salient pole machines, had errors that are corrected.
   - The damping of a state in [`small_signal_analysis`](@ref) is that of the mode in which the state takes part the most.
   - A run does not change the initial conditions of the simulation.
   - The states follow the names of the units, and of the dynamic lines. In 0.16 the order could change between sessions, so do not use a saved vector of 0.16 as `initial_conditions`.
+
+### Solver
+
+  - Your own `tstops` and `callback` add to the perturbations. In 0.16 they replaced them, so the perturbations did not act.
+  - A state approaches a non-windup limit with a short time constant, and the output stays within the limits: see [Limiters](@ref).
 
 ### Corrected Models
 
 These corrections change the results of the model, or its start:
 
-| Model                                                                       | Correction                                                                                                                           |
-|:--------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------ |
-| `AndersonFouadMachine`, `SimpleAFMachine`                                   | The current of the d axis had the wrong sign in the equation of the field voltage                                                    |
-| `RoundRotorQuadratic`, `SalientPoleQuadratic`, `ESAC1A`, `EXAC1`            | The quadratic saturation is zero below its first point                                                                               |
-| `RoundRotorQuadratic`, `RoundRotorExponential`, `SalientPoleExponential`    | The start finds the rotor angle in all quadrants                                                                                     |
-| `PIDGOV`, `WPIDHY`                                                          | The speed error is relative to the reference                                                                                         |
-| `DEGOV1`, `PIDGOV`, `WPIDHY` and stabilizers that use the electrical torque | They use the torque of the present states                                                                                            |
-| `PSS2A`, `PSS2B`, `PSS2C`                                                   | With `T7 = 0`, the second input acts                                                                                                 |
-| `PSS2C`                                                                     | Only a step that the solver accepts turns the output on or off                                                                       |
-| `IEEEST`                                                                    | With the input code 3 or 5, the washout starts at rest                                                                               |
-| `IEEEST`                                                                    | The input code 3 is on the base power of the unit. 0.16 used that of the system: undo a correction of `Ks` that you made for this    |
-| `PSSFixed`                                                                  | A `V_pss` that is not zero is part of the start                                                                                      |
-| `ESAC1A`                                                                    | With `Tr = 0`, the voltage sensor has no lag                                                                                         |
-| `ESAC1A`                                                                    | `Tc` without `Tb` is an error                                                                                                        |
-| `RenewableEnergyConverterTypeA`, `RenewableEnergyVoltageConverterTypeA`     | The rate limits `Rrpwr` and `Iqr_lims` are in per unit per second, and LVPL limits the state of the active current                   |
-| `RenewableEnergyConverterTypeA`                                             | At low voltage, the gain of the active current goes from 0 to 1                                                                      |
-| `RECurrentControlB`                                                         | With `V_ref0 = 0`, each start uses its own voltage. With `V_ref0` outside the dead band, the unit starts at the power flow           |
-| `RECurrentControlB`                                                         | With priority for the active current, a negative command no longer reduces the limit of the reactive current                         |
-| `ReactiveRenewableControllerAB`                                             | The line drop compensation uses `X_c`, and the start includes `T_ft`, `R_c`, `X_c` and `K_c`                                         |
-| `ActiveVirtualOscillator`                                                   | The droop is relative to `frequency_ref`                                                                                             |
-| `ActiveConstantPowerLoad`                                                   | The speed of the PLL is relative to the nominal frequency                                                                            |
-| `AggregateDistributedGenerationA`                                           | The current has the correct direction for all voltage angles, and the power control with `Freq_Flag = 1` follows the published model |
-| `AggregateDistributedGenerationA`, `CSVGN1`                                 | They add their current to that of the other devices at the bus                                                                       |
-| `PeriodicVariableSource`                                                    | The voltage uses its own frequencies                                                                                                 |
-| Transformers with a phase shift                                             | The network uses the admittance matrix. 0.16 used its transpose                                                                      |
-| `CSVGN1`, `ExponentialLoad`, sources, motors, `ActiveConstantPowerLoad`     | The base power of the device can be different from that of the system                                                                |
-| All units with a dynamic model                                              | The base power of the unit can be different from that of its model. 0.16 then started at another power                               |
+| Model                                                                                        | Correction                                                                                                                           |
+|:-------------------------------------------------------------------------------------------- |:------------------------------------------------------------------------------------------------------------------------------------ |
+| `AndersonFouadMachine`, `SimpleAFMachine`                                                    | The current of the d axis had the wrong sign in the equation of the field voltage                                                    |
+| `RoundRotorQuadratic`, `SalientPoleQuadratic`, `ESAC1A`, `EXAC1`                             | The quadratic saturation is zero below its first point                                                                               |
+| `RoundRotorQuadratic`, `RoundRotorExponential`, `SalientPoleExponential`                     | The start finds the rotor angle in all quadrants                                                                                     |
+| `EXAC1`, `ESAC1A`, `ESST1A`, `EXST1`, `ST6B`, `ST8C`                                         | They get the field current from all machines. In 0.16 it was zero, except with the round rotor and salient pole machines             |
+| `ST6B`                                                                                       | The field current limiter uses `I_lr` from the data. 0.16 replaced it                                                                |
+| `PIDGOV`, `WPIDHY`                                                                           | The speed error is relative to the reference                                                                                         |
+| `DEGOV1`, `PIDGOV`, `WPIDHY` and stabilizers that use the electrical torque                  | They use the torque of the present states                                                                                            |
+| `PSS2A`, `PSS2B`, `PSS2C`                                                                    | With `T7 = 0`, the second input acts                                                                                                 |
+| `PSS2C`                                                                                      | Only a step that the solver accepts turns the output on or off                                                                       |
+| `IEEEST`                                                                                     | With the input code 3 or 5, the washout starts at rest                                                                               |
+| `IEEEST`                                                                                     | The input code 3 is on the base power of the unit. 0.16 used that of the system: undo a correction of `Ks` that you made for this    |
+| `PSSFixed`                                                                                   | A `V_pss` that is not zero is part of the start                                                                                      |
+| `ESAC1A`                                                                                     | With `Tr = 0`, the voltage sensor has no lag                                                                                         |
+| `ESAC1A`                                                                                     | `Tc` without `Tb` is an error                                                                                                        |
+| `EXAC1`                                                                                      | `Tc` without `Tb` is an error. 0.16 ignored `Tc`                                                                                     |
+| `ST8C`                                                                                       | With `SW1_Flag = 0`, the source is the terminal of the unit. 0.16 used the constant source                                           |
+| `ST8C`                                                                                       | The second source follows the current of the terminal, with `K_i2`                                                                   |
+| `RenewableEnergyConverterTypeA`, `RenewableEnergyVoltageConverterTypeA`                      | The rate limits `Rrpwr` and `Iqr_lims` are in per unit per second, and LVPL limits the state of the active current                   |
+| `RenewableEnergyConverterTypeA`                                                              | At low voltage, the gain of the active current goes from 0 to 1                                                                      |
+| `RECurrentControlB`                                                                          | With `V_ref0 = 0`, each start uses its own voltage. With `V_ref0` outside the dead band, the unit starts at the power flow           |
+| `RECurrentControlB`                                                                          | With priority for the active current, a negative command no longer reduces the limit of the reactive current                         |
+| `ReactiveRenewableControllerAB`                                                              | The line drop compensation uses `X_c`, and the start includes `T_ft`, `R_c`, `X_c` and `K_c`                                         |
+| `ActiveVirtualOscillator`                                                                    | The droop is relative to `frequency_ref`                                                                                             |
+| `ActiveConstantPowerLoad`                                                                    | The speed of the PLL is relative to the nominal frequency                                                                            |
+| `LCLFilter` with `ext["is_filter_differential"] = 0`, `SimplifiedSingleCageInductionMachine` | Without differential equations, the reactances are those of the nominal frequency, as in a static line                               |
+| `AggregateDistributedGenerationA`                                                            | The current has the correct direction for all voltage angles, and the power control with `Freq_Flag = 1` follows the published model |
+| `AggregateDistributedGenerationA`, `CSVGN1`                                                  | They add their current to that of the other devices at the bus                                                                       |
+| `PeriodicVariableSource`                                                                     | The voltage uses its own frequencies                                                                                                 |
+| Transformers with a phase shift                                                              | The network uses the admittance matrix. 0.16 used its transpose                                                                      |
+| `CSVGN1`, `ExponentialLoad`, sources, motors, `ActiveConstantPowerLoad`                      | The base power of the device can be different from that of the system                                                                |
+| All units with a dynamic model                                                               | The base power of the unit can be different from that of its model. 0.16 then started at another power                               |
