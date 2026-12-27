@@ -314,7 +314,7 @@ end
 
     # Without the lag of its voltage, the current of the renewable unit falls with the voltage.
     converter = PSY.get_converter(event_device(sys, last(COI_UNITS)))
-    PSY.get_ext(converter)["voltage_filter_time_constant"] = 0.0
+    PSY.set_T_vlag!(converter, 0.0)
     sim = event_simulation(
         model,
         sys,
@@ -327,7 +327,7 @@ end
     log = event_log(sim)
     @test occursin("The network has no solution after the perturbation at time 0.3", log)
     @test occursin(
-        "The current of generator-102-1 follows the voltage without a delay. This can also be a cause: try `voltage_filter_time_constant` above zero.",
+        "The current of generator-102-1 follows the voltage without a delay. This can also be a cause: try `T_vlag` above zero.",
         log,
     )
 end
@@ -342,7 +342,7 @@ end
         build_equation_case(equation_renewable(outer_control_TypeAB())),
     )
     converter = PSY.get_converter(event_device(sys, last(COI_UNITS)))
-    PSY.get_ext(converter)["voltage_filter_time_constant"] = 0.0
+    PSY.set_T_vlag!(converter, 0.0)
     load = only(get_components(StandardLoad, sys))
     lines = filter(collect(get_components(Line, sys))) do line
         arc = PSY.get_arc(line)

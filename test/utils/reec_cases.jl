@@ -1,8 +1,7 @@
 # Cases with the electrical control REEC_D before the converter REGC_C, and a separate solution of
 # its block diagram
 
-include(joinpath(TEST_FILES_DIR, "utils", "regc_cases.jl"))
-include(joinpath(TEST_FILES_DIR, "aux_models", "RECurrentControlD.jl"))
+include(joinpath(TEST_FILES_DIR, "utils", "regcc_cases.jl"))
 
 # Fields of the plant control in the two outer controls
 const NO_PLANT = (active = (; Plant_Flag = false), reactive = (; Plant_Flag = false))
@@ -71,8 +70,8 @@ reec_parameters(; kwargs...) = regc_parameters(;
     R_c = 0.0,
     X_c = 0.0,
     K_c = 0.0,
-    VDL_q = TablePoint[],
-    VDL_p = TablePoint[],
+    VDL_q = IS.XY_COORDS[],
+    VDL_p = IS.XY_COORDS[],
     Iq_frz = 0.0,
     T_hld = 0.0,
     T_hld2 = 0.0,

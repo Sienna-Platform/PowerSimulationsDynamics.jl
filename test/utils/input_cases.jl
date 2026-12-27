@@ -49,7 +49,16 @@ function build_controls_case(;
     return sys
 end
 
-pss_input(; input_code, A1 = 0.0, A2 = 0.0, A3 = 0.0, A4 = 0.0, A5 = 0.0) = PSY.IEEEST(;
+pss_input(;
+    input_code,
+    A1 = 0.0,
+    A2 = 0.0,
+    A3 = 0.0,
+    A4 = 0.0,
+    A5 = 0.0,
+    T_freq = 0.02,
+) = PSY.IEEEST(;
+    T_freq,
     input_code = input_code,
     remote_bus_control = 0,
     A1 = A1,

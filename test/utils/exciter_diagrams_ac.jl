@@ -124,7 +124,6 @@ ac_expic1(; kwargs...) = PSY.EXPIC1(;
     kwargs...,
 )
 
-# The struct is in test/aux_models/ESST3A.jl
 ac_esst3a(; kwargs...) = ESST3A(;
     Tr = 0.02,
     Vi_lim = (min = -0.2, max = 0.2),

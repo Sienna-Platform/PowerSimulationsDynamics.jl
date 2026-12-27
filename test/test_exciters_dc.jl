@@ -58,9 +58,8 @@ end
         @test_throws "Ka > 0" avr_block(m.build(; Ka = 0.0))
         @test_throws "Te > 0" avr_block(m.build(; Te = 0.0))
         @test_throws "Tf > 0" avr_block(m.build(; Tf = 0.0))
-        for Se in ((0.0, 0.3), (0.05, 0.0))
-            @test_throws "A single zero is not supported" avr_block(m.build(; Se = Se))
-        end
+        @test !isempty(avr_block(m.build(; Se = (0.0, 0.3))).x0)
+        @test_throws "Saturation data is inconsistent" m.build(; Se = (0.05, 0.0))
         @test_throws "Vr_max = 0" avr_block(m.build(; Vr_lim = (min = 0.0, max = 0.0)))
         @test_throws "outside a limit: regulator output Vr" avr_block(
             m.build(; Vr_lim = (min = -1.0, max = 1.0)),

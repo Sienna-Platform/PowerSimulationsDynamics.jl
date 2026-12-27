@@ -1,11 +1,13 @@
 """
-Test REGC_C, the WECC converter with a voltage source interface, with its auxiliary struct.
+Test REGC_C, the WECC converter with a voltage source interface.
 
 The expected values come from the block diagram in the WECC memo Rev27b of February 2023: closed
 forms, transfer functions and a separate solution of the diagram against an infinite bus.
 """
 
-include(joinpath(TEST_FILES_DIR, "utils", "regc_cases.jl"))
+using PowerSimulationsDynamics: _limit_phasor
+
+include(joinpath(TEST_FILES_DIR, "utils", "regcc_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "network_cases.jl"))
 
 ######################################### Tests ############################################
@@ -30,7 +32,8 @@ end
 @testset "REGC_C accepts an integer rate limit" begin
     limits = (min = -99.0, max = 99.0)
     for Rrpwr in (1, 99)
-        @test get_REGC_C_states(Rrpwr, limits) == get_REGC_C_states(Float64(Rrpwr), limits)
+        @test PSY.get_RenewableEnergyConverterTypeC_states(Rrpwr, limits) ==
+              PSY.get_RenewableEnergyConverterTypeC_states(Float64(Rrpwr), limits)
     end
 end
 

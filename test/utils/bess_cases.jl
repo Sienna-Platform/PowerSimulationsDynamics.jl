@@ -1,6 +1,6 @@
 # Cases of the plant control of a battery behind a line to an infinite bus
 
-include(joinpath(TEST_FILES_DIR, "aux_models", "BESSOuterControl.jl"))
+using PowerSimulationsDynamics: BESSInverter
 
 const BESS = "generator-102-1"
 const BESS_W0 = 2 * π * 60.0
@@ -78,8 +78,9 @@ bess_converter() = RenewableEnergyVoltageConverterTypeA(;
     Lvpl_sw = 0,
 )
 
-bess_inner(; I_max = 1.2, Q_Flag = false) = RECurrentControlB(;
+bess_inner(; I_max = 1.2, Q_Flag = false, Ke = 0.0) = RECurrentControlB(;
     Q_Flag,
+    Ke,
     PQ_Flag = true,
     Vdip_lim = (min = -99.0, max = 99.0),
     T_rv = 0.02,

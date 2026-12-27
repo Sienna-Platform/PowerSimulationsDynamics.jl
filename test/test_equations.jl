@@ -5,7 +5,6 @@ two reference frames, with two orders of the devices, or with two machine models
 
 using OrdinaryDiffEqRosenbrock: Rodas5P
 
-include(joinpath(TEST_FILES_DIR, "aux_models", "ESST3A.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/equation_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/network_cases.jl"))
@@ -14,7 +13,10 @@ include(joinpath(TEST_FILES_DIR, "utils/governor_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams_ac.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/jacobian_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/event_cases.jl"))
-include(joinpath(TEST_FILES_DIR, "utils/regfm_b1_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/regfma1_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/regfmb1_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/reec_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/bess_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/system_base.jl"))
 
 @testset "Constant frequency without a source, $model, $name" for model in
@@ -498,6 +500,8 @@ const TRIP_CASES = (
         "unit",
     ),
     (CSVGN1, equation_inverter, add_svc!, "unit"),
+    (PSY.REGFMA1, gfm_for, no_change!, "generator-102-1"),
+    (PSY.REGFMB1, b1_for, no_change!, "generator-102-1"),
 )
 
 # KLU needs the same stored entries in the Jacobian for all states, also after the trip
@@ -717,6 +721,7 @@ function equation_stabilizer(T, codes...)
         (PSY.set_input_code_1!, PSY.set_input_code_2!)
     end
     foreach((set!, code) -> set!(pss, code), setters, codes)
+    PSY.set_T_freq!(pss, 0.02)
     return equation_generator(machine_marconato(); pss = pss)
 end
 
@@ -1217,6 +1222,7 @@ end
 push!(
     FRAME_CASES,
     "REGFM_B1" => () -> build_equation_case(b1_for),
+    "REGFM_A1" => () -> build_equation_case(gfm_for),
     "REGFM_B1 with the PLL in the droop" =>
         () -> build_equation_case(generator -> b1_for(generator; wFlag = true)),
     # The unit at the reference bus carries 1.0 pu before the load step.
@@ -1703,7 +1709,7 @@ end
     unit = get_component(DynamicInverter, sys, "generator-102-1")
     log, status = build_log(sys, ControlReferenceChange(0.1, unit, :P_ref, P_ref))
     @test status == PSID.BUILT
-    text = "Device generator-102-1: the ControlReferenceChange at 0.1 s sets `P_ref` = -0.5, and RECurrentControlB cannot take active power from the network. The lower limit of its active current is zero."
+    text = "Device generator-102-1: the ControlReferenceChange at 0.1 s sets `P_ref` = -0.5, and RECurrentControlB cannot take active power from the network. The lower limit of its active current is zero with `Ke = 0`."
     @test occursin(text, log) == (P_ref < 0.0)
 end
 
@@ -2240,7 +2246,14 @@ end
 
 @testset "The frame cases have all the components with equations" begin
     accepted = types_with_equations(package_methods)
-    for (_, build) in FRAME_CASES, unit in get_components(StaticInjection, build())
+    # These have an infinite source, and their own test files run them in two frames.
+    own_frame_cases = [
+        "REGC_C and REEC_D" => () -> reec_case(reec_parameters()),
+        "battery plant control" => () -> bess_case(bess_parameters()),
+    ]
+    for (_, build) in [FRAME_CASES; own_frame_cases],
+        unit in get_components(StaticInjection, build())
+
         device = get_dynamic_injector(unit)
         isnothing(device) || setdiff!(accepted, component_types(typeof(device)))
     end

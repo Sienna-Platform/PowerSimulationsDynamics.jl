@@ -1,8 +1,7 @@
 # Case of an inverter with the outer controls of REEC_B and their `Plant_Flag`, and a separate solution
 # of the diagram of REEC_B without the plant control.
 
-include(joinpath(TEST_FILES_DIR, "utils", "regc_cases.jl"))
-include(joinpath(TEST_FILES_DIR, "aux_models", "PlantFlagAB.jl"))
+include(joinpath(TEST_FILES_DIR, "utils", "regcc_cases.jl"))
 
 copy_with(control; changes...) = typeof(control)(;
     (
@@ -55,12 +54,9 @@ function reecb_controls(p; active = (;), reactive = (;))
 end
 
 with_flag(controls, active, reactive = active) = (;
-    active_power_control = ActivePlantFlagAB(;
-        control = controls.active_power_control,
-        Plant_Flag = active,
-    ),
-    reactive_power_control = ReactivePlantFlagAB(;
-        control = controls.reactive_power_control,
+    active_power_control = copy_with(controls.active_power_control; Plant_Flag = active),
+    reactive_power_control = copy_with(
+        controls.reactive_power_control;
         Plant_Flag = reactive,
     ),
     controls.inner_control,

@@ -1,6 +1,7 @@
 # Test systems and series for the grid-forming inverters, which are a voltage source behind an
 # impedance. A function `add_unit!(sys, generator)` gives the model to the generator.
 
+using PowerSimulationsDynamics: _limited_source_current
 using OrdinaryDiffEqRosenbrock: Rodas5P
 
 const GFM = "generator-102-1"
@@ -220,7 +221,7 @@ end
 # Current of the model with the internal voltage that gives `I` without the limit
 function limited_current(unit, I)
     E = complex(get_Re(unit), get_XL(unit)) * I
-    return complex(_output_current(unit, abs(E), angle(E), 0.0, 0.0)...)
+    return complex(_limited_source_current(unit, abs(E), angle(E), 0.0, 0.0)...)
 end
 
 # Expected values: the parabola with the slopes 1 and 0 at the ends of the band

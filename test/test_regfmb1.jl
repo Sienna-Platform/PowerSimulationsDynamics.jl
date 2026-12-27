@@ -1,12 +1,14 @@
 """
-Test REGFM_B1, the grid-forming inverter with virtual synchronous machine control, with its
-auxiliary struct.
+Test REGFM_B1, the grid-forming inverter with virtual synchronous machine control.
 
 The expected values come from the specification UNIFI-2024-6-1: closed forms, its transfer
 functions written by hand, and a separate solution of its equations against an infinite bus.
 """
 
-include(joinpath(TEST_FILES_DIR, "utils", "regfm_b1_cases.jl"))
+using PowerSimulationsDynamics:
+    _current_limits, _limited_pi, _max_angle, _steady_current_limit
+
+include(joinpath(TEST_FILES_DIR, "utils", "regfmb1_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "network_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "gfm_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "jacobian_cases.jl"))
@@ -493,7 +495,7 @@ end
     p = b1_parameters(; ImaxSS = 0.0, kf = 0.0, ImaxF = 0.0)
     sys = b1_case(; ImaxSS = 0.0, kf = 0.0, ImaxF = 0.0)
     unit = gfm_unit(sys)
-    @test_logs (:warn, r"REGFM_B1 generator-102-1 has `kf = 0`") PSID.is_valid(unit)
+    @test_logs (:warn, r"REGFMB1 generator-102-1 has `kf = 0`") PSID.is_valid(unit)
     # The limit is 1 / XL = 10, so nothing holds the power.
     @test _steady_current_limit(unit) == 10.0
     @test _current_limits(unit, 6.0, 0.0) == (10.0, 8.0)
@@ -550,7 +552,7 @@ end
     test_b1_back_at_start(res)
 end
 
-@testset "The current limit of REGFM_B1 is smooth" begin
+@testset "The current limit of REGFMB1 is smooth" begin
     test_smooth_current_limit(gfm_unit(b1_case()))
     test_jacobians_in_the_band(b1_case())
     test_start_at_the_smooth_limit(ImaxF -> b1_case(; ImaxSS = 0.0, ImaxF))
@@ -560,7 +562,7 @@ end
 
 ######################################### Battery ##########################################
 
-@testset "A battery with REGFM_B1 starts at P = $P" for P in (-0.6, 0.0, 0.6)
+@testset "A battery with REGFMB1 starts at P = $P" for P in (-0.6, 0.0, 0.6)
     start = gfm_start(P)
     sys = b1_case(; start)
     x, _ = b1_start(b1_parameters(), start)
@@ -585,7 +587,7 @@ end
     ("current", 0.6, (; ImaxSS = 0.0, ImaxF = 0.6)),
 )
     sys = b1_case(; start = gfm_start(P), options...)
-    @test_throws "REGFM_B1 generator-102-1 starts with $text" gfm_device_start(sys)
+    @test_throws "REGFMB1 generator-102-1 starts with $text" gfm_device_start(sys)
 end
 
 @testset "REGFM_B1 starts on its limit" begin
@@ -620,19 +622,21 @@ end
     ("`dw_lim` below and above zero", (; dw_lim = (min = 0.0, max = 0.05))),
     ("`dwPLL_lim` below and above zero", (; dwPLL_lim = (min = -0.05, max = 0.0))),
 )
-    @test_throws text PSID.SimulationInputs(
-        MassMatrixModel,
-        b1_case(; options...),
-        ConstantFrequency(),
-    )
+    # PowerSystems rejects some of these values when the unit goes into the System.
+    sys = b1_case()
+    unit = only(get_components(PSY.REGFMB1, sys))
+    for (field, value) in pairs(options)
+        getproperty(PSY, Symbol(:set_, field, :!))(unit, value)
+    end
+    @test_throws text PSID.SimulationInputs(MassMatrixModel, sys, ConstantFrequency())
 end
 
 # The other unit is the infinite source.
-@testset "The angle limit uses the internal voltage of REGFM_B1, $model" for (
+@testset "The angle limit uses the internal voltage of REGFMB1, $model" for (
     model,
     solver,
 ) in
-                                                                             GFM_SOLVERS
+                                                                            GFM_SOLVERS
     function run(; kwargs...)
         sys = b1_case()
         step = ControlReferenceChange(0.5, gfm_unit(sys), :P_ref, 0.8)
@@ -663,7 +667,7 @@ end
 function has_b1_warning(unit, text)
     logger = Test.TestLogger()
     Logging.with_logger(() -> PSID.is_valid(unit), logger)
-    message = "REGFM_B1 generator-102-1 has $text"
+    message = "REGFMB1 generator-102-1 has $text"
     return any(startswith(log.message, message) for log in logger.logs)
 end
 
@@ -737,8 +741,8 @@ end
     end
 end
 
-@testset "Two REGFM_B1 share a load step by their droops, $model" for (model, solver) in
-                                                                      GFM_SOLVERS
+@testset "Two REGFMB1 share a load step by their droops, $model" for (model, solver) in
+                                                                     GFM_SOLVERS
     res = b1_island_step(island_case(add_b1!), 2.1; model, solver)
     one, two = b1_island_series(res)
     ΔP_1, ΔP_2 = last(one.P) - first(one.P), last(two.P) - first(two.P)
@@ -805,7 +809,7 @@ end
     end
 end
 
-@testset "The sparse Jacobian of two REGFM_B1 with the center of inertia, $model" for (
+@testset "The sparse Jacobian of two REGFMB1 with the center of inertia, $model" for (
     model,
     _,
 ) in GFM_SOLVERS
@@ -822,7 +826,7 @@ end
     test_jacobians(sim)
 end
 
-@testset "A fault takes two REGFM_B1 to their current limit" begin
+@testset "A fault takes two REGFMB1 to their current limit" begin
     sys = island_case(add_b1!)
     fault = BusFault(0.1, 0.25, 103; r = 1e-3)
     units = ((GFM_1, 101), (GFM, 102))
@@ -872,7 +876,7 @@ end
 end
 
 # A unit at its lower limit has entries in the Jacobian that it does not have at the start.
-@testset "IDA with KLU runs two REGFM_B1, the second at its lower limit" begin
+@testset "IDA with KLU runs two REGFMB1, the second at its lower limit" begin
     runs = map((:Dense, :KLU)) do linear_solver
         sys = island_case(add_b1!)
         load = only(get_components(StandardLoad, sys))

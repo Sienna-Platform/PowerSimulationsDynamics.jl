@@ -3,9 +3,6 @@
 
 using OrdinaryDiffEqRosenbrock: Rodas5P
 
-include(joinpath(TEST_FILES_DIR, "aux_models", "REGC_C.jl"))
-include(joinpath(TEST_FILES_DIR, "aux_models", "BESSOuterControl.jl"))
-
 const REGC = "generator-102-1"
 const REGC_BASE = 50.0
 
@@ -103,7 +100,7 @@ regc_inner(p) = RECurrentControlB(;
 regc_unit(generator, p; controls...) = PSY.DynamicInverter(;
     name = get_name(generator),
     frequency_ref = 60.0,
-    converter = REGC_C(; p[REGC_FIELDS]...),
+    converter = RenewableEnergyConverterTypeC(; p[REGC_FIELDS]...),
     regc_plant(p)...,
     inner_control = regc_inner(p),
     dc_source = FixedDCSource(; voltage = 1.0),

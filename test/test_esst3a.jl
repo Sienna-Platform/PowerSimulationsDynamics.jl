@@ -1,9 +1,8 @@
 """
-Test ESST3A, a static exciter with a compound source, with its auxiliary struct. The expected
+Test ESST3A, a static exciter with a compound source. The expected
 values come from the block diagram, written without the blocks of the package.
 """
 
-include(joinpath(TEST_FILES_DIR, "aux_models", "ESST3A.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/governor_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams.jl"))

@@ -1,7 +1,5 @@
 # REGFM_A1 with the example data of its specification
 
-include(joinpath(TEST_FILES_DIR, "aux_models", "REGFM_A1.jl"))
-
 # Table 1 of the specification. The gains of the Q limit controllers depend on VFlag.
 gfm_parameters(; VFlag = true, kwargs...) = (;
     TPf = 0.01,
@@ -26,7 +24,7 @@ gfm_parameters(; VFlag = true, kwargs...) = (;
     kwargs...,
 )
 
-gfm_for(generator; kwargs...) = REGFM_A1(;
+gfm_for(generator; kwargs...) = REGFMA1(;
     name = get_name(generator),
     base_power = get_base_power(generator),
     gfm_parameters(; kwargs...)...,

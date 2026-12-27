@@ -33,6 +33,13 @@ droop_plant(; droop = 20.0) =
 
 stabilizer_case(pss) = frequency_case(slow_machine(; pss))
 
+function slow_plant(T_freq)
+    sys = droop_plant()
+    plant = get_component(PSY.DynamicInverter, sys, "generator-102-1")
+    PSY.set_T_freq!(PSY.get_active_power_control(plant), T_freq)
+    return sys
+end
+
 dual_stabilizer(T, data; kwargs...) = T(; DUAL_INPUT_PSS..., data..., kwargs...)
 
 # Name, system, device that measures and the time constant of its measurement
@@ -41,6 +48,13 @@ const FREQUENCY_CASES = (
     ("DERA, slow", () -> dera_case(; Trf = 0.1), "unit", 0.1),
     ("renewable plant", droop_plant, "generator-102-1", 0.02),
     ("IEEEST", () -> stabilizer_case(frequency_stabilizer()), "generator-102-1", 0.02),
+    (
+        "IEEEST, slow",
+        () -> stabilizer_case(frequency_stabilizer(; T_freq = 0.1)),
+        "generator-102-1",
+        0.1,
+    ),
+    ("renewable plant, slow", () -> slow_plant(0.1), "generator-102-1", 0.1),
     (
         "PSS2A",
         () -> stabilizer_case(dual_stabilizer(PSS2A, (;); input_code_1 = 2)),
@@ -122,7 +136,7 @@ const FREQUENCY_EVENTS = (
     frame in (ConstantFrequency(), ReferenceBus())
 
     # The island of the plant has no other source.
-    name == "renewable plant" && event == "two islands" && continue
+    startswith(name, "renewable plant") && event == "two islands" && continue
     sys = build()
     sim = event_simulation(
         MassMatrixModel,
@@ -619,6 +633,17 @@ end
         text = "Device unit: the filter of the frequency measures at most"
         @test occursin(text, event_log(sim)) == has_warning
     end
+end
+
+@testset "A time constant of zero for the frequency is an error" begin
+    sim = event_simulation(
+        MassMatrixModel,
+        slow_plant(0.0),
+        PSID.Perturbation[];
+        console_level = Logging.Error + 1,
+    )
+    @test sim.status == PSID.BUILD_FAILED
+    @test occursin("`T_freq` = 0.0", event_log(sim))
 end
 
 # The input of code 2 jumps with the voltage angle, and this stabilizer would need its derivative.

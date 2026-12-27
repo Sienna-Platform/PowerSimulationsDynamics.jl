@@ -145,9 +145,9 @@ end
     for (lead, lag) in ((:Tk, :Ta), (:Tc, :Tb), (:Tj, :Th))
         @test_throws "with $lag = 0" avr_block(ac_esac6a(; lag => 0.0))
     end
-    for Se in ((0.0, 0.3), (0.05, 0.0))
-        @test_throws "A single zero is not supported" avr_block(ac_esac6a(; Se = Se))
-    end
+    # Se can be zero at the lower point, and not only at the higher one
+    @test !isempty(avr_block(ac_esac6a(; Se = (0.0, 0.3))).x0)
+    @test_throws "Saturation data is inconsistent" ac_esac6a(; Se = (0.05, 0.0))
     low = (min = -1.0, max = 1.0)
     outside = "The operating point of $DC_UNIT is outside a limit"
     @test_throws "$outside: amplifier output Va = 2" avr_block(ac_esac6a(; Va_lim = low))
@@ -161,7 +161,7 @@ end
     end
     @test_throws "Ki or Kp > 0" avr_block(ac_esac8b(; Ki = 0.0, Kp = 0.0))
     @test_throws "Kd = 5.0 with Td = 0" avr_block(ac_esac8b(; Td = 0.0))
-    @test_throws "A single zero is not supported" avr_block(ac_esac8b(; Se = (0.0, 0.3)))
+    @test !isempty(avr_block(ac_esac8b(; Se = (0.0, 0.3))).x0)
     outside = "The operating point of $DC_UNIT is outside a limit"
     low = (min = -1.0, max = 1.0)
     @test_throws "$outside: regulator output Vr = 1" avr_block(ac_esac8b(; Vr_lim = low))
@@ -222,7 +222,7 @@ end
         @test_throws "$name > 0" avr_block(ac_exac1a(; name => 0.0))
     end
     @test_throws "Tc = 0.3 with Tb = 0" avr_block(ac_exac1a(; Tb = 0.0))
-    @test_throws "A single zero is not supported" avr_block(ac_exac1a(; Se = (0.0, 0.3)))
+    @test !isempty(avr_block(ac_exac1a(; Se = (0.0, 0.3))).x0)
     outside = "The operating point of $DC_UNIT is outside a limit"
     low = (min = -1.0, max = 1.0)
     @test_throws "$outside: amplifier output Va = 2" avr_block(ac_exac1a(; Va_lim = low))
@@ -235,7 +235,7 @@ end
         @test_throws "$name > 0" avr_block(ac_exac2(; name => 0.0))
     end
     @test_throws "Tc = 0.3 with Tb = 0" avr_block(ac_exac2(; Tb = 0.0))
-    @test_throws "A single zero is not supported" avr_block(ac_exac2(; Se = (0.0, 0.3)))
+    @test !isempty(avr_block(ac_exac2(; Se = (0.0, 0.3))).x0)
     outside = "The operating point of $DC_UNIT is outside a limit"
     low = (min = -1.0, max = 1.0)
     @test_throws "$outside: amplifier output Va = 1.3" avr_block(ac_exac2(; Va_lim = low))
@@ -253,7 +253,7 @@ end
     @test_throws "Kf = 0.05 with Tf_1 and Tf_2 = 0" avr_block(
         ac_expic1(; Tf_1 = 0.0, Tf_2 = 0.0),
     )
-    @test_throws "A single zero is not supported" avr_block(ac_expic1(; Se = (0.0, 0.3)))
+    @test !isempty(avr_block(ac_expic1(; Se = (0.0, 0.3))).x0)
     outside = "The operating point of $DC_UNIT is outside a limit"
     low = (min = -0.1, max = 0.1)
     @test_throws "$outside: exciter input E0 = 1" avr_block(ac_expic1(; Efd_lim = low))

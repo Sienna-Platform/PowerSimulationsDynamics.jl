@@ -1,11 +1,11 @@
 """
-Test REGFM_A1, the grid-forming inverter with droop control, with its auxiliary struct.
+Test REGFM_A1, the grid-forming inverter with droop control.
 
 The expected values come from the specification PNNL-35110: closed forms, its transfer
 functions written by hand, and a separate solution of its equations against an infinite bus.
 """
 
-include(joinpath(TEST_FILES_DIR, "utils", "regfm_a1_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils", "regfma1_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "network_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "gfm_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "jacobian_cases.jl"))
@@ -329,7 +329,7 @@ end
     end
 end
 
-@testset "The current limit of REGFM_A1 is smooth" begin
+@testset "The current limit of REGFMA1 is smooth" begin
     test_smooth_current_limit(gfm_unit(infinite_bus_case()))
     test_jacobians_in_the_band(infinite_bus_case())
     test_start_at_the_smooth_limit(ImaxF -> infinite_bus_case(; ImaxF))
@@ -369,7 +369,7 @@ end
 
 const GFM_BATTERY = (min = -0.9, max = 0.9)
 
-@testset "A battery with REGFM_A1 starts at P = $P, VFlag = $VFlag" for P in (-0.6, 0.6),
+@testset "A battery with REGFMA1 starts at P = $P, VFlag = $VFlag" for P in (-0.6, 0.6),
     VFlag in (true, false)
 
     start = gfm_start(P)
@@ -401,8 +401,8 @@ const GFM_BATTERY = (min = -0.9, max = 0.9)
     )
 end
 
-@testset "A charging battery with REGFM_A1 matches a separate solution, VFlag = $VFlag" for VFlag in
-                                                                                            (
+@testset "A charging battery with REGFMA1 matches a separate solution, VFlag = $VFlag" for VFlag in
+                                                                                           (
     true,
     false,
 )
@@ -420,7 +420,7 @@ end
     end
 end
 
-@testset "A battery with REGFM_A1 holds P = $limit from P = $P and releases it" for (
+@testset "A battery with REGFMA1 holds P = $limit from P = $P and releases it" for (
     P,
     limit,
     step,
@@ -484,7 +484,7 @@ end
     end
 end
 
-@testset "Two REGFM_A1 share a load step by their droops" begin
+@testset "Two REGFMA1 share a load step by their droops" begin
     one, two = island_step(island_case(add_gfm!), 2.1)
     ΔP_1, ΔP_2 = last(one.P) - first(one.P), last(two.P) - first(two.P)
     Δω = last(one.ω) - 1.0
@@ -498,7 +498,7 @@ end
     end
 end
 
-@testset "A REGFM_A1 at its power limit leaves the load to the other unit" begin
+@testset "A REGFMA1 at its power limit leaves the load to the other unit" begin
     one, two = island_step(island_case(add_gfm!), 2.6)
     @test last(two.P) ≈ 0.9 atol = 1e-7
     @test last(one.P) < 0.9
@@ -519,7 +519,7 @@ end
     end
 end
 
-@testset "The message for a REGFM_A1 as the reference" begin
+@testset "The message for a REGFMA1 as the reference" begin
     frame(sys) = begin
         logs, inputs = Test.collect_test_logs() do
             PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
@@ -592,7 +592,7 @@ end
     end
 end
 
-@testset "A fault takes two REGFM_A1 to their current limit" begin
+@testset "A fault takes two REGFMA1 to their current limit" begin
     sys = island_case(add_gfm!)
     fault = BusFault(0.1, 0.25, 103; r = 1e-3)
     units = ((GFM_1, 101), (GFM, 102))

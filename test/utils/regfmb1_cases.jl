@@ -1,7 +1,5 @@
 # REGFM_B1 with the example data of its specification
 
-include(joinpath(TEST_FILES_DIR, "aux_models", "REGFM_B1.jl"))
-
 # Table 1 of the specification
 b1_parameters(; kwargs...) = (;
     wFlag = false,
@@ -38,7 +36,7 @@ b1_parameters(; kwargs...) = (;
     kwargs...,
 )
 
-b1_for(generator; kwargs...) = REGFM_B1(;
+b1_for(generator; kwargs...) = REGFMB1(;
     name = get_name(generator),
     base_power = get_base_power(generator),
     b1_parameters(; kwargs...)...,

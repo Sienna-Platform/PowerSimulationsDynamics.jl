@@ -1,10 +1,13 @@
 """
-Test REEC_D, the WECC electrical control for renewable units and batteries, with its auxiliary
-struct and the converter REGC_C.
+Test REEC_D, the WECC electrical control for renewable units and batteries, with the converter
+REGC_C.
 
 The expected values come from the block diagram and the logic in the WECC memo Rev27b of February
 2023: closed forms, transfer functions and a separate solution against an infinite bus.
 """
+
+using PowerSimulationsDynamics:
+    VoltageLogic, _change, _limit_commands, _limited_pi, _link_bounds, _table_limit
 
 include(joinpath(TEST_FILES_DIR, "utils", "reec_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "network_cases.jl"))
@@ -273,11 +276,11 @@ end
 end
 
 @testset "REEC_D gives a table of current limits by voltage" begin
-    table = TablePoint[(x = 0.2, y = 0.0), (x = 0.5, y = 1.0), (x = 1.2, y = 0.4)]
+    table = IS.XY_COORDS[(x = 0.2, y = 0.0), (x = 0.5, y = 1.0), (x = 1.2, y = 0.4)]
     for (V, I) in ((0.0, 0.0), (0.2, 0.0), (0.35, 0.5), (0.5, 1.0), (0.85, 0.7), (1.5, 0.4))
         @test _table_limit(table, V) ≈ I
     end
-    @test _table_limit(TablePoint[], 1.0) == Inf
+    @test _table_limit(IS.XY_COORDS[], 1.0) == Inf
     # A maximum below zero forces the reactive current to it.
     p = reec_parameters(; VDL_q = [(x = 1.0, y = 1.0), (x = 1.2, y = -0.5)])
     control = reec_controls(p).inner_control

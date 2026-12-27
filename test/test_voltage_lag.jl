@@ -1,6 +1,6 @@
 """
 Test the lag of the voltage that sets the current of a DERA and of a REGCA as a current source. Its
-time constant is 1 ms, or the one in the `ext` of the device. Without the lag, the equations of the
+time constant is the field `T_vlag` of the device, 1 ms by default. Without the lag, the equations of the
 network can have no solution after a fault.
 """
 
@@ -55,8 +55,7 @@ run_lag_case(sys, clearing; r = 1e-3, model = MassMatrixModel, solver = Rodas5P(
 
 lag_data(device) = device
 lag_data(inverter::DynamicInverter) = PSY.get_converter(inverter)
-set_lag_time!(device, T) =
-    (PSY.get_ext(lag_data(device))["voltage_filter_time_constant"] = T)
+set_lag_time!(device, T) = PSY.set_T_vlag!(lag_data(device), T)
 set_lag_time!(sys::System, name, T) =
     set_lag_time!(get_component(PSY.DynamicInjection, sys, name), T)
 lag_unit(name) = name == "REGCA alone" ? "generator-102-1" : "unit"
@@ -228,38 +227,14 @@ end
     )
     device = only(get_components(DynamicInverter, sys))
     @test PSID._get_states(device) == PSY.get_states(device)
-    for part in (device, PSY.get_converter(device))
-        PSY.get_ext(part)["voltage_filter_time_constant"] = 1e-3
-        @test_logs (:warn, r"voltage_filter_time_constant. has no effect") PSID.is_valid(
-            device,
-        )
-        empty!(PSY.get_ext(part))
-    end
-    @test_logs PSID.is_valid(device)
-end
-
-# The `ext` of the converter sets the time constant, not the one of the inverter.
-@testset "The time constant in the `ext` of a DynamicInverter gives a warning" begin
-    sys = build_lag_case("REGCA")
-    device = get_component(DynamicInverter, sys, "unit")
-    warning = "Set it in the `ext` of its RenewableEnergyConverterTypeA"
-    build() = event_simulation(MassMatrixModel, sys, PSID.Perturbation[])
-    set_lag_time!(device, 5e-3)
-    @test !occursin(warning, event_log(build()))
-    PSY.get_ext(device)["voltage_filter_time_constant"] = 0.0
-    sim = build()
-    @test occursin(warning, event_log(sim))
-    @test lag_time(sim, "unit") == 5e-3
 end
 
 @testset "A bad time constant is an error, $name, $value" for name in LAG_UNITS[2:3],
-    value in (-1e-3, Inf, NaN, true, "1e-3", nothing)
+    value in (-1e-3, Inf, NaN)
 
     sys = build_lag_case(name, value)
     device = get_component(PSY.DynamicInjection, sys, "unit")
-    @test_throws r"Device unit: .voltage_filter_time_constant. in the .ext." PSID._read_lag_time(
-        device,
-    )
+    @test_throws r"Device unit: .T_vlag. = " PSID._read_lag_time(device)
     sim = event_simulation(
         MassMatrixModel,
         sys,
@@ -298,7 +273,7 @@ end
     @test (lag_time(sim, "unit"), lag_time(sim, "generator-102-1")) == (5e-3, 0.0)
     before = run!(sim)
 
-    # The entry stays in the file of the System.
+    # The field stays in the file of the System.
     from_file = build(PSY.from_file(file))
     @test (lag_time(from_file, "unit"), lag_time(from_file, "generator-102-1")) ==
           (5e-3, 0.0)

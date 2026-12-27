@@ -1,11 +1,11 @@
 """
-Test the plant control of a battery, `ActiveOuterBESSController` and `ReactiveOuterBESSController`,
-with their auxiliary structs.
+Test the plant control of a battery, `ActiveOuterBESSController` and `ReactiveOuterBESSController`.
 
 The expected values come from Figures 3 and 4 of Calero et al. (DOI 10.1109/TSG.2020.3016298): a
 separate solution of the figures against an infinite bus, and their transfer functions.
 """
 
+using PowerSimulationsDynamics: _bess_active_power!
 using OrdinaryDiffEqRosenbrock: Rodas5P
 
 include(joinpath(TEST_FILES_DIR, "utils/bess_cases.jl"))
@@ -572,7 +572,7 @@ end
             bess_case(bess_parameters(; options...)),
         )
     end
-    # Until PowerSystems has the field Ke, RECurrentControlB cannot take a negative active current.
+    # With Ke = 0, RECurrentControlB cannot take a negative active current.
     @test_throws "is outside a limit: active current Ip" start_bess(
         bess_case(bess_parameters(); P = -0.2),
     )
@@ -595,6 +595,21 @@ end
             PSID.get_device(PSID.get_dynamic_wrapper(sim.inputs, BESS)),
         ),
     ) ≈ start.Q / start.P
+end
+
+@testset "A battery charges down to -Ke I_max of its RECurrentControlB" begin
+    I_max, Ke = 1.2, 0.5
+    inner = bess_inner(; I_max, Ke)
+    sys = bess_case(bess_parameters(); P = -0.2, inner)
+    unit = get_component(PSY.DynamicInverter, sys, BESS)
+    step = ControlReferenceChange(0.1, unit, :P_ref, -1.0)
+    sim = bess_simulation(sys, [step])
+    # The start takes the charging current, about P / V.
+    @test read_initial_conditions(sim)[BESS][:Ip] ≈ -0.2 atol = 0.01
+    @test execute!(sim, Rodas5P(); BESS_TOLERANCES...) == PSID.SIMULATION_FINALIZED
+    # The command of -1.0 pu of power stops at -Ke I_max of active current.
+    _, Ip = get_state_series(read_results(sim), (BESS, :Ip))
+    @test last(Ip) ≈ -Ke * I_max atol = 1e-6
 end
 
 @testset "The linear model names the dead band of the voltage control" begin

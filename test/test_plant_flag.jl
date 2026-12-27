@@ -1,40 +1,12 @@
 """
-Test the bypass of the plant control REPC_A in the outer controls of REEC_B, with auxiliary structs
-that have the flag and the converter REGC_C.
+Test the bypass of the plant control REPC_A in the outer controls of REEC_B, with the flag
+`Plant_Flag` and the converter REGC_C.
 
 The expected values with the bypass come from the block diagram of REEC_B in the guide of EPRI
 (3002027129, 2023): closed forms and a separate solution against an infinite bus.
 """
 
 include(joinpath(TEST_FILES_DIR, "utils", "reecb_cases.jl"))
-
-@testset "Plant_Flag = true gives the bits of the present structs: $name" for (
-    name,
-    flags,
-    active,
-    reactive,
-) in (
-    ("no flags", (;), (;), (;)),
-    (
-        "all flags",
-        (; Q_Flag = true, V_Flag = true),
-        (; Freq_Flag = true, K_ig = 1.0, D_dn = 20.0, D_up = 20.0),
-        (; Ref_Flag = true, VC_Flag = true, X_c = 0.1),
-    ),
-)
-    p = reecb_parameters(; flags...)
-    controls = reecb_controls(p; active, reactive)
-    for (model, solver) in REGC_SOLVERS
-        solutions = map((controls, with_flag(controls, true))) do outer
-            sys = regc_case(p; outer...)
-            _, u = reecb_start(sys, p)
-            res = run_regc(sys, first(regc_event(:fault, sys, u)); model, solver)
-            return PSID.get_solution(res)
-        end
-        @test solutions[1].t == solutions[2].t
-        @test solutions[1].u == solutions[2].u
-    end
-end
 
 const BYPASS_CASES = (
     ("Q over V", (;), (:P_ref, :Q_ref, :fault)),
@@ -170,7 +142,7 @@ end
         regc_case(p; controls...),
         ConstantFrequency(),
     )
-    @test_throws "Plant_Flag is true in its ActivePlantFlagAB and false" inputs(
+    @test_throws "Plant_Flag is true in its ActiveRenewableControllerAB and false" inputs(
         with_flag(reecb_controls(p), true, false),
     )
     empty = reecb_controls(

@@ -3,11 +3,12 @@ Test the sparse Jacobian against the dense one after each type of event and for 
 package, and its use by the KLU solver. `test_equations.jl` has the test for each device.
 """
 
+using PowerSimulationsDynamics: VoltageLogic
+
 import LinearAlgebra
 import SparseArrays
 
 # All the models outside the package, so that the test of their Jacobian knows each of them
-foreach(include, readdir(joinpath(TEST_FILES_DIR, "aux_models"); join = true))
 include(joinpath(TEST_FILES_DIR, "utils/bess_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/event_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/fault_cases.jl"))
@@ -18,8 +19,8 @@ include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams_ac.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/jacobian_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/reec_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/reecb_cases.jl"))
-include(joinpath(TEST_FILES_DIR, "utils/regfm_a1_cases.jl"))
-include(joinpath(TEST_FILES_DIR, "utils/regfm_b1_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/regfma1_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/regfmb1_cases.jl"))
 
 const JACOBIAN_SOLVERS =
     ((ResidualModel, IDA(; linear_solver = :KLU)), (MassMatrixModel, Rodas5P()))
@@ -173,16 +174,15 @@ end
     test_jacobians(sim)
 end
 
-const OUTSIDE_TYPES = Set{Type}()
-function add_outside_types!(sim)
+const TESTED_TYPES = Set{Type}()
+function add_tested_types!(sim)
     for wrapper in PSID.get_dynamic_injectors(sim.inputs)
-        union!(OUTSIDE_TYPES, component_types(typeof(PSID.get_device(wrapper))))
+        union!(TESTED_TYPES, component_types(typeof(PSID.get_device(wrapper))))
     end
     return
 end
 
-# These models have no method for the entries, so they show the default of a new model.
-@testset "The sparse Jacobian of a model outside the package, $name, $model" for (
+@testset "The sparse Jacobian of a grid-forming inverter, $name, $model" for (
         name,
         build,
     ) in (
@@ -194,7 +194,7 @@ end
     fault = BusFault(0.02, 1.0, 2; r = 0.01)
     sim = fault_simulation(model, build(), fault)
     @test sim.status == PSID.BUILT
-    add_outside_types!(sim)
+    add_tested_types!(sim)
     test_jacobians(sim)
     @test execute!(sim, solver; abstol = 1e-6, reltol = 1e-6) == PSID.SIMULATION_FINALIZED
     test_jacobians(sim)
@@ -205,16 +205,19 @@ end
     (model, _) in first(JACOBIAN_SOLVERS, 1)
 
     sim = bess_simulation(bess_case(bess_parameters(; mode[2]...)); model)
-    add_outside_types!(sim)
+    add_tested_types!(sim)
     test_jacobians(sim)
 end
 
-@testset "The sparse Jacobian of an exciter outside the package, $model" for (model, _) in
-                                                                             JACOBIAN_SOLVERS
+@testset "The sparse Jacobian of an exciter with a compound source, $model" for (
+    model,
+    _,
+) in
+                                                                                JACOBIAN_SOLVERS
     sys = build_controls_case(; machine = ac_machine(), avr = ac_esst3a(; Ki = 0.5))
     sim = event_simulation(model, sys, PSID.Perturbation[])
     @test sim.status == PSID.BUILT
-    add_outside_types!(sim)
+    add_tested_types!(sim)
     test_jacobians(sim)
 end
 
@@ -334,7 +337,7 @@ give_logic(_, block...) = PSID._get_sides(block...)
     ]
     sim = regc_simulation(sys, dip; model, tspan = (0.0, 0.6))
     @test sim.status == PSID.BUILT
-    add_outside_types!(sim)
+    add_tested_types!(sim)
     test_jacobians(sim)
     for logic in (VoltageLogic(; is_dip = true), VoltageLogic(; is_blocked = true))
         PSID._with_sides(
@@ -347,12 +350,19 @@ give_logic(_, block...) = PSID._get_sides(block...)
     test_jacobians(sim)
 end
 
-@testset "The Jacobian tests have all the models outside the package" begin
-    # A worker process can also have the models of other test files.
-    is_here(method) = parentmodule(method) === @__MODULE__
-    outside = types_with_equations(f -> filter(is_here, collect(methods(f))))
-    @test !isempty(outside)
-    @test isempty(setdiff(outside, OUTSIDE_TYPES))
+@testset "The Jacobian tests have the grid-forming, compound source and weak grid models" begin
+    types = (
+        PSY.REGFMA1,
+        PSY.REGFMB1,
+        PSY.ESST3A,
+        PSY.RenewableEnergyConverterTypeC,
+        PSY.RECurrentControlD,
+        PSY.ActiveRenewableControllerAD,
+        PSY.ReactiveRenewableControllerAD,
+        PSY.ActiveOuterBESSController,
+        PSY.ReactiveOuterBESSController,
+    )
+    @test isempty(setdiff(types, TESTED_TYPES))
 end
 
 @testset "KLU gives the results of the dense solver, $name" for name in

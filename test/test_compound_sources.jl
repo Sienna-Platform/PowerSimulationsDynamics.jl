@@ -3,7 +3,6 @@ Static exciters with a compound source, which uses the voltage and the current o
 expected values come from the block diagrams, written without the blocks of the package.
 """
 
-include(joinpath(TEST_FILES_DIR, "aux_models", "ESST3A.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/governor_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams.jl"))
