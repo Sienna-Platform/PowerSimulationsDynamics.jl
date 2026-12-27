@@ -192,6 +192,27 @@ execute!(sim, IDA(; linear_solver = :KLU))
 `gamma`, `beta1`, `beta2`, `qmin`, `qmax`, `qsteady_min`, `qsteady_max` and `qoldinit` are no longer accepted, and `calculate_errors` is now `calculate_error`.
 `save_idxs` is not accepted either: with it, the result functions of 0.16 returned other states.
 
+### Damping of the Modes
+
+The field `damping` of [`small_signal_analysis`](@ref) has one entry for each mode, not one for each state:
+
+**0.16**
+
+```julia
+sm = small_signal_analysis(sim)
+sm.damping["generator-102-1"][:ω]
+```
+
+**Now**
+
+```julia
+sm = small_signal_analysis(sim)
+mode = argmin(mode -> mode.damping, sm.damping)
+mode.eigenvalue, mode.damping, mode.state
+```
+
+A keyword that [`small_signal_analysis`](@ref) does not know is an error.
+
 ### Dense Jacobian
 
 A keyword of [`get_jacobian`](@ref) replaces the number of loops:
@@ -261,6 +282,13 @@ In 0.16 the order could change between sessions, so do not use a saved vector of
   - A [`ControlReferenceChange`](@ref) that has no effect at the start of the simulation gives a warning with the references that act there. 0.16 gave no message. An example is `P_ref` of a unit with `DEGOV`, if its stabilizer does not read `P_ref`.
   - A [`PerturbState`](@ref) of an algebraic state is an error.
 
+### Modes and Stability
+
+  - The participation factors of one eigenvalue sum to one. In 0.16 those of one state did, so the state with the largest factor can change.
+  - [`small_signal_analysis`](@ref) needs an equilibrium. After a run that changed the system, 0.16 used the old start with the new network, and now this is an error. Build a new simulation, or give the states at the end of a run that ends at rest: `operating_point = get_final_operating_point(sim)`. See [After a Run](@ref).
+  - An algebraic variable that is equal to the derivative of a state is part of the analysis. 0.16 left it out, so a unit with an `IEEEST` without its time constants `A3` and `A4`, or an `LCLFilter` with `cf = 0`, had wrong eigenvalues.
+  - `stable` ignores eigenvalues below 1e-6 1/s. In 0.16 a zero eigenvalue with a rounding error could make a system unstable.
+
 ### Result Functions
 
   - The current of a dynamic branch is its state. The flows of all branches follow the tap, the phase shift, the trips and the impedance changes: see [Explore branch currents and power](@ref).
@@ -272,7 +300,6 @@ In 0.16 the order could change between sessions, so do not use a saved vector of
   - The series of `SCRX`, `ESST1A` and `IEEEST` do not depend on the name of the unit. In 0.16 the name needed the bus number.
   - The torque of `WPIDHY` includes the limits of the gate and the power.
   - The current and the power of a `SalientPoleExponential` had a wrong sign in the flux of the q axis.
-  - The damping of a state in [`small_signal_analysis`](@ref) is that of the mode in which the state takes part the most.
   - A run does not change the initial conditions of the simulation. In 0.16 a run of a `ResidualModel` did, so [`read_initial_conditions`](@ref) and [`small_signal_analysis`](@ref) after it used another point.
   - The mechanical torque of `DEGOV` and `DEGOV1` includes the delay of the engine.
   - The output current of a `RenewableEnergyConverterTypeA` with an `RLFilter`, and the field current of the round rotor and salient pole machines, had errors that are corrected.
@@ -326,6 +353,9 @@ These corrections change the results of the model, or its start:
   - [`get_state_index`](@ref): the index of a state in the vector of all the states.
   - [`InputSignal`](@ref): a function of time on a control input.
   - [Loss of Synchronism](@ref) and [`critical_clearing_time`](@ref).
+  - [Linear Model](@ref): the matrices of the system with inputs and outputs, and [`frequency_response`](@ref).
+  - [`get_final_operating_point`](@ref): the states at the end of a run, to analyze the system [After a Run](@ref). [`show_states_final_value`](@ref) prints them.
+  - [`summary_mode_shape`](@ref) for the shape of a mode.
   - [Large Systems](@ref): the option `sparse_jacobian`, and KLU for `IDA`.
   - The second simulation of a session starts faster, because systems of all sizes share the compiled Jacobian of a model.
   - The option `power_flow` of [`Simulation`](@ref): start from your own power flow.

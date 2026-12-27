@@ -122,6 +122,9 @@ A lead-lag block with limits holds its states only while its steady output for t
 An overshoot of the block with a steady output inside the limits is cut at the output, and the states continue.
 The states that hold in a lead-lag or a PI block stay where they are, also if they are outside the limits, and do not return with the 10 ms.
 
+In [`small_signal_analysis`](@ref) and [`linearize`](@ref), a state that its input pushes against a limit gives an eigenvalue of about -3300 per second just inside the limit, and of about -100 per second on the limit or just outside.
+If the input balances a state exactly on its limit, the linear model has the -100 per second and no effect of the input, and not the true eigenvalue of the block, ``-1/T``.
+
 At looser tolerances than the defaults of [`execute!`](@ref), a solver can leave a limit late: at a `reltol` of `1e-3`, the error in a test was up to 0.19 per unit with `IDA` and 0.38 per unit with `Rodas5P`.
 
 ## Exploring the Solution
@@ -131,6 +134,13 @@ Once a [`Simulation`](@ref) is executed and the results are stored via `results 
 ### Show initial conditions
 
 The function [`show_states_initial_value`](@ref)`(results)` can be used to display the initial condition of the voltages and dynamic states of each dynamic component.
+
+### Show final values
+
+The function [`show_states_final_value`](@ref)`(sim)` displays the voltages and the states at the end of the run, in the same format.
+It takes the simulation and not the results, because the results can leave out the end of the run with the option `saveat`.
+The states of a unit that tripped are zero.
+[`get_final_operating_point`](@ref)`(sim)` returns the same values as a vector, for the [small signal analysis](@ref "After a Run").
 
 ### Explore bus voltages
 

@@ -10,7 +10,7 @@ The `sienna-dev` skill holds the cross-package context, and the `sienna-dev` and
 
 PowerSimulationsDynamics.jl (PSID) runs **time-domain dynamic simulations** of power systems.
 It builds and solves the differential-algebraic equations of generators, inverters, loads and the network with the SciML stack.
-It also gives the small-signal analysis of the same equations.
+It also gives the small-signal analysis and a linear model of the same equations.
 It is **not** a JuMP package: it has no optimization container and no constraint layer.
 
 | Package | What PSID takes from it |
@@ -28,7 +28,7 @@ It is above PF, and no package of the table depends on it.
 - `[sources]` in `Project.toml`, `test/Project.toml` and `docs/Project.toml` select the psy6 line: IS at `IS4`; PSY, PNM and PF at `psy6`. The test and docs environments also pin PowerSystemCaseBuilder (PSB) and the two parsers at `psy6`.
 - The compat entries stay as they are until the release, also where they show a psy5 number.
 - PSID has no solver in `[deps]`. The caller loads `Sundials`, `OrdinaryDiffEq` or `DelayDiffEq`.
-- `ext/` has one extension. `Sundials` adds checks of the linear solver of `IDA`. PSID must work without it.
+- `ext/` has two extensions. `Sundials` adds checks of the linear solver of `IDA`. `ControlSystemsBase` adds `ss(::LinearModel)`. PSID must work without both.
 - PSY reads no files. Tests read PSS/E files with PowerFlowFileParser, through `load_case` in `test/utils/data_utils.jl`.
 
 ## Source layout
@@ -53,7 +53,7 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 - `simulation.jl`, `simulation_initialization.jl`, `initial_condition_refinement.jl`: build, start values and `execute!`.
 - `trust_region.jl`: the nonlinear solver of the refinement and of the events. The start of each device is a closed form.
 - `caches.jl`, `jacobian.jl`: buffers for `Float64` and dual numbers, and the Jacobian.
-- `small_signal.jl`: eigenvalues and participation factors.
+- `small_signal.jl`, `linear_model.jl`: eigenvalues, participation factors, `linearize` and `frequency_response`.
 - `model_validation.jl`: `is_valid`, the checks of the data of one device.
 - `simulation_results.jl`: `SimulationResults` and the public series getters.
 
@@ -74,8 +74,8 @@ All exports are in the main module file.
 - Perturbations of the network: `NetworkSwitch`, `BusFault`, `BranchTrip`, `BranchImpedanceChange`.
 - Perturbations of devices: `ControlReferenceChange`, `SourceBusVoltageChange`, `GeneratorTrip`, `LoadTrip`, `LoadChange`, `PerturbState`.
 - Signals and state events: `InputSignal` with a `ControlInput`, and `StateEvent`.
-- Analysis: `small_signal_analysis`, `summary_eigenvalues`, `summary_participation_factors`, `get_jacobian`.
-- Results: the `get_*_series` functions, the `get_*_branch_flow` functions, `get_state_event_times`, `get_loss_of_synchronism`, `get_setpoints`, `get_solution`, `read_initial_conditions`, `show_states_initial_value`.
+- Analysis: `small_signal_analysis`, `summary_eigenvalues`, `summary_participation_factors`, `summary_mode_shape`, `linearize`, `LinearModel`, `ControlOutput`, `frequency_response`, `get_final_operating_point`, `get_jacobian`.
+- Results: the `get_*_series` functions, the `get_*_branch_flow` functions, `get_state_event_times`, `get_loss_of_synchronism`, `get_setpoints`, `get_solution`, `read_initial_conditions`, `show_states_initial_value`, `show_states_final_value`.
 - Loads: `transform_load_to_constant_impedance`, `transform_load_to_constant_current`, `transform_load_to_constant_power`.
 
 ## Formulations and Jacobian

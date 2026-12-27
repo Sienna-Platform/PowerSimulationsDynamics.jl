@@ -92,6 +92,85 @@ that defines our reduced system for the differential variables
 
 on which we can compute its eigenvalues to analyze local stability.
 
+A block with a numerator and no lag can make ``g_y`` singular.
+An example is the stabilizer `IEEEST` with `A1 = A2 = 0` and `A5` above zero: it has the equation ``0 = u - x``, so its state ``x`` is equal to its input ``u``, and ``\dot{x}`` gives another variable.
+The state ``x`` is then algebraic too, with the equation ``0 = \dot{x} - \dot{u}``, and it is not in the reduced jacobian.
+If ``g_y`` is still singular, the analysis throws an error that names the variables that the equations do not determine.
+[`linearize`](@ref) uses the same reduction.
+
+## Damping, participation factors and mode shapes
+
+[`small_signal_analysis`](@ref) returns the results of the reduced system:
+
+```julia
+sm = small_signal_analysis(sim)
+sm.damping
+summary_eigenvalues(sm)
+summary_participation_factors(sm)
+summary_mode_shape(sm, 39)
+```
+
+An eigenvalue ``\lambda`` and its conjugate are one mode, with the damping ratio
+
+```math
+\zeta = -\frac{\text{Re}(\lambda)}{|\lambda|}
+```
+
+The field `damping` has one entry for each mode: the eigenvalue, the damping ratio, and the state that takes part the most in it.
+An eigenvalue below 1e-6 1/s counts as zero.
+It has no damping ratio, so it is not in `damping`, and `stable` ignores it.
+[`summary_eigenvalues`](@ref) has one row for each eigenvalue.
+
+The participation factor of the state ``k`` in the eigenvalue ``i`` comes from the right eigenvector ``v_i`` and the left eigenvector ``w_i``:
+
+```math
+p_{ki} = \frac{|w_{ik}| |v_{ki}|}{\sum_j |w_{ij}| |v_{ji}|}
+```
+
+So the factors of one eigenvalue sum to one.
+The factors of angles, and of currents and voltages in the network frame, depend on the speed of the network frame, and the eigenvalues do not.
+If two eigenvalues are equal, their eigenvectors are not unique, and neither are their participation factors and mode shapes.
+
+[`summary_mode_shape`](@ref) compares the entries of ``v_i`` for the same state of each device, by default the rotor speed.
+The largest entry is one with an angle of zero.
+Without an infinite source, the shape of `:δ` is relative to the reference machine.
+Generators with angles 180 degrees apart swing against each other.
+The number of the mode is its row in [`summary_eigenvalues`](@ref).
+
+See [Tuning a Power System Stabilizer](@ref) for an example.
+
+## After a Run
+
+A run changes the simulation: a trip or a load change stays after it.
+The start is then not an equilibrium any more, and [`small_signal_analysis`](@ref) and [`linearize`](@ref) give an error for it.
+For the modes before the run, build a new simulation.
+For the modes after it, let the run end at rest and use its last states from [`get_final_operating_point`](@ref):
+
+```julia
+sim = Simulation(
+    ResidualModel,
+    sys,
+    mktempdir(),
+    (0.0, 100.0),
+    BranchTrip(1.0, Line, "line-1"),
+)
+execute!(sim, IDA())
+small_signal_analysis(sim; operating_point = get_final_operating_point(sim))
+```
+
+If the system still moves at these states, [`small_signal_analysis`](@ref) gives a warning, because the eigenvalues are only an approximation, and [`linearize`](@ref) gives an error.
+Both give the largest residual and the equation that has it.
+
+A system without an infinite source can settle at another frequency than the nominal one, for example after the trip of a unit.
+Its angles then turn for ever in the frame of [`ConstantFrequency`](@ref), so the end of the run is not at rest.
+Build the simulation with `frequency_reference = ReferenceBus()`, whose frame turns with the system.
+After a split, each island can have its own frequency, and then no frame is at rest for all of them.
+
+The analysis uses the network and the devices at the end of the run.
+So states from the middle of the run do not fit if a later event changed the system.
+A unit that tripped has no inputs and outputs in [`linearize`](@ref), and an output of it is an error.
+Its states stay in the model without a connection to the others: each one adds a mode that decays.
+
 ## Accessing the Jacobian function
 
 You can retrieve the Jacobian function for a simulation using the [`get_jacobian`](@ref) function as follows:
