@@ -531,7 +531,7 @@ end
         reec_parameters(; plant = (; plant.active, NO_PLANT.reactive)),
     )
     # The default of the flag without the data of the plant control
-    @test_throws "K_pg, K_ig, K_p and K_i of its plant control are zero" inputs(
+    @test_throws "K_i = 0.0 of its plant control must be above zero" inputs(
         reec_parameters(; plant = (active = (;), reactive = (;))),
     )
     for (part, name) in (

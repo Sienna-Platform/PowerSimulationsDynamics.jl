@@ -610,6 +610,10 @@ end
     # The command of -1.0 pu of power stops at -Ke I_max of active current.
     _, Ip = get_state_series(read_results(sim), (BESS, :Ip))
     @test last(Ip) ≈ -Ke * I_max atol = 1e-6
+    wrong = bess_case(bess_parameters(); inner = bess_inner(; Ke = 1.5))
+    @test_throws "Ke = 1.5 of its RECurrentControlB must be between 0 and 1" start_bess(
+        wrong,
+    )
 end
 
 @testset "The linear model names the dead band of the voltage control" begin

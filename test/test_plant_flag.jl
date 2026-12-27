@@ -133,6 +133,11 @@ end
         only(plant_warnings(; reactive = (; V_frz = 0.7))),
         "ignores V_frz = 0.7",
     )
+    no_gains = (active = (; K_pg = 0.0, K_ig = 0.0), reactive = (; K_p = 0.0, K_i = 0.0))
+    @test contains(
+        only(plant_warnings(; no_gains...)),
+        "so the plant control holds its output",
+    )
 end
 
 @testset "The data of the plant control and its flag must agree" begin
@@ -145,14 +150,10 @@ end
     @test_throws "Plant_Flag is true in its ActiveRenewableControllerAB and false" inputs(
         with_flag(reecb_controls(p), true, false),
     )
-    empty = reecb_controls(
-        p;
-        active = (; K_pg = 0.0, K_ig = 0.0),
-        reactive = (; K_p = 0.0, K_i = 0.0),
-    )
-    @test_throws "of its plant control are zero" inputs(with_flag(empty, true))
+    no_lag = reecb_controls(p; reactive = (; T_fv = 0.0))
+    @test_throws "T_fv = 0.0 of its plant control" inputs(with_flag(no_lag, true))
     # Without the plant control, its data have no effect.
-    @test !isempty(PSID.get_dynamic_injectors(inputs(with_flag(empty, false))))
+    @test !isempty(PSID.get_dynamic_injectors(inputs(with_flag(no_lag, false))))
     # A frequency droop belongs to the plant control.
     droop = reecb_controls(p; active = (; Freq_Flag = true, D_dn = 20.0))
     for (flag, count) in ((true, 1), (false, 0))

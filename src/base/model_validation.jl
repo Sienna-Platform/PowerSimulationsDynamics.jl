@@ -287,7 +287,7 @@ function is_valid(device::PSY.AggregateDistributedGenerationA)
     return
 end
 
-# Errors for the flag and the gains that both outer controls of a plant control have
+# Both outer controls have the flag and gains of the plant control.
 function _check_plant_flag(active, reactive, name)
     PSY.get_Plant_Flag(active) == PSY.get_Plant_Flag(reactive) || throw(
         IS.ConflictingInputsError(
@@ -301,11 +301,8 @@ function _check_plant_flag(active, reactive, name)
         PSY.get_K_p(reactive),
         PSY.get_K_i(reactive),
     )
-    all(iszero, gains) && throw(
-        IS.ConflictingInputsError(
-            "Device $name: Plant_Flag = true, and K_pg, K_ig, K_p and K_i of its plant control are zero. Give the data of the plant control, or use Plant_Flag = false.",
-        ),
-    )
+    all(iszero, gains) &&
+        @warn "Device $name: K_pg, K_ig, K_p and K_i of its plant control are zero, so the plant control holds its output. Use Plant_Flag = false for a unit without a plant control."
     return
 end
 
@@ -438,13 +435,22 @@ function _check_inverter_data(outer::RECDOuterControl, device::PSY.DynamicInvert
     return
 end
 
-function _check_inverter_data(control::PSY.RECurrentControlD, device::PSY.DynamicInverter)
-    name = PSY.get_name(device)
+# PowerSystems does not check the range for a part of an inverter.
+function _check_charge_limit(control, name)
     0.0 <= PSY.get_Ke(control) <= 1.0 || throw(
         IS.ConflictingInputsError(
-            "Device $name: Ke = $(PSY.get_Ke(control)) of its RECurrentControlD must be between 0 and 1.",
+            "Device $name: Ke = $(PSY.get_Ke(control)) of its $(nameof(typeof(control))) must be between 0 and 1.",
         ),
     )
+    return
+end
+
+_check_inverter_data(control::PSY.RECurrentControlB, device::PSY.DynamicInverter) =
+    _check_charge_limit(control, PSY.get_name(device))
+
+function _check_inverter_data(control::PSY.RECurrentControlD, device::PSY.DynamicInverter)
+    name = PSY.get_name(device)
+    _check_charge_limit(control, name)
     min(PSY.get_T_hld2(control), PSY.get_T_blk(control)) < 0.0 && throw(
         IS.ConflictingInputsError(
             "Device $name: T_hld2 and T_blk of its RECurrentControlD must not be negative.",
