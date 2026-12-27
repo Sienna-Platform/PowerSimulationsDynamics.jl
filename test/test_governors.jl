@@ -49,7 +49,7 @@ tg_degov1(; Td) = DEGOV1(;
         tspan = (0.0, 4.0),
     )
     solver = iszero(delay) ? Rodas5P() : MethodOfSteps(Rodas5P())
-    @test execute!(sim, solver; abstol = 1e-8, reltol = 1e-8, JUMP_OPTIONS...) ==
+    @test execute!(sim, solver; abstol = 1e-8, reltol = 1e-8) ==
           PSID.SIMULATION_FINALIZED
     results = read_results(sim)
     solution = results.solution
@@ -100,7 +100,7 @@ delay_events(steps) =
             model = MassMatrixModel,
             tspan = (0.0, 4.0),
         )
-        @test execute!(sim, MethodOfSteps(Rodas5P()); options..., JUMP_OPTIONS...) ==
+        @test execute!(sim, MethodOfSteps(Rodas5P()); options...) ==
               PSID.SIMULATION_FINALIZED
         results = read_results(sim)
         return last(get_state_series(results, (TG_UNIT, :ω); dt = times)),

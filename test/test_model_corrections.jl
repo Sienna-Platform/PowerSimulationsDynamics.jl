@@ -238,7 +238,7 @@ function test_series_of_model(sim)
     results, times = read_results(sim), [0.0, 0.05, 0.15, 1.0, 3.0]
     for wrapper in PSID.get_dynamic_injectors(sim.inputs)
         outputs = [
-            evaluate_device(sim, wrapper, get_solution(results)(t)) for
+            PSID._evaluate_device(wrapper, sim.inputs, get_solution(results)(t)) for
             t in times
         ]
         for (series, output) in model_outputs(PSID.get_device(wrapper))
@@ -292,7 +292,7 @@ end
         )
         sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 10.0), change)
         @test maximum(abs, residual_from(sim, sim.x0_init, 0.0)) < 1e-8
-        @test execute!(sim, Rodas5P(); abstol = 1e-9, reltol = 1e-9, JUMP_OPTIONS...) ==
+        @test execute!(sim, Rodas5P(); abstol = 1e-9, reltol = 1e-9) ==
               PSID.SIMULATION_FINALIZED
         return read_results(sim)
     end
@@ -794,7 +794,7 @@ end
         P = Ip_cmd * x[ix[:Vmeas]]
         PSID.set_P_ref(wrapper, P)
         freq_flag == 1 && (x[ix[:dPord]] = x[ix[:Pord]] = P)
-        return evaluate_device(sim, wrapper, x).ode[n]
+        return PSID._evaluate_device(wrapper, sim.inputs, x).ode[n]
     end
     T_g = PSY.get_Tg(unit)
     for (Ip, Ip_cmd, expected) in (

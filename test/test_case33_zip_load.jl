@@ -192,6 +192,7 @@ function zip_load_current(V_ref, terms, exp_params, voltage)
             terms...,
             exp_params,
             names,
+            PSY.ElectricLoad[],
             1,
         )
     function current(V)

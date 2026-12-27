@@ -222,7 +222,6 @@ end
             abstol = 1e-8,
             reltol = 1e-8,
             saveat = 0.01,
-            JUMP_OPTIONS...,
         ) ==
               PSID.SIMULATION_FINALIZED
         return last(get_frequency_series(read_results(sim), "generator-102-1"))

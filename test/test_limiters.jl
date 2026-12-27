@@ -191,10 +191,11 @@ function limiter_cases()
         field = 1,
         bounds = (avr, Vt) -> avr.V_lim,
     )
+    # `nothing` is no change of V_ref
     return (
-        "ESAC1A, step of 0.05" => (esac1a, 0.05),
-        "ESAC1A, step of 0.10" => (esac1a, 0.10),
-        "SEXS, step of -0.30" => (sexs, -0.30),
+        "ESAC1A, step of 0.05" => (esac1a, 0.05, nothing),
+        "ESAC1A, step of 0.10" => (esac1a, 0.10, nothing),
+        "SEXS, step of -0.30" => (sexs, -0.30, nothing),
     )
 end
 
@@ -205,15 +206,19 @@ case_avr(sys) =
 Runs a network case. Returns the times when the limiter reaches and leaves its limit in the
 simulation and with hard limits, and the largest difference of the field voltage.
 """
-function run_limiter_case((case, step), model, solver; tolerances...)
+function run_limiter_case((case, step, fault), model, solver; tolerances...)
     sys = case.build()
     unit = get_component(DynamicGenerator, sys, DC_UNIT)
     start = input_simulation(sys)
     V_ref = PSID.get_V_ref(PSID.get_dynamic_wrapper(start.inputs, DC_UNIT))
-    perturbations = [
-        ControlReferenceChange(1.0, unit, :V_ref, V_ref + step),
-        ControlReferenceChange(3.0, unit, :V_ref, V_ref),
-    ]
+    perturbations = if isnothing(fault)
+        [
+            ControlReferenceChange(1.0, unit, :V_ref, V_ref + step),
+            ControlReferenceChange(3.0, unit, :V_ref, V_ref),
+        ]
+    else
+        [fault]
+    end
     sim = input_simulation(sys, perturbations; model = model, tspan = (0.0, 6.0))
     status = execute!(sim, solver; maxiters = 50_000, tolerances...)
     status == PSID.SIMULATION_FINALIZED || error("The simulation stopped: $status")
@@ -255,13 +260,49 @@ end
         ((MassMatrixModel, Rodas5P()), (MassMatrixModel, Rodas4()), (ResidualModel, IDA()))
     for (name, case) in limiter_cases(), (model, solver) in solvers
         @testset "$name, $(nameof(typeof(solver)))" begin
-            for tol in (1e-6, 1e-8)
-                run = run_limiter_case(case, model, solver; abstol = tol, reltol = tol)
+            # The default options, and low tolerances
+            for options in ((;), (abstol = 1e-8, reltol = 1e-8))
+                run = run_limiter_case(case, model, solver; options...)
                 # The limiter holds its limit for some time and leaves it before the end
                 @test run.hard[1] + 0.1 < run.hard[2] < 6.0
                 @test run.simulated ≈ run.hard atol = 0.0051
                 @test run.error < 2e-3
             end
+        end
+    end
+end
+
+# With a relative tolerance of 1e-3, some of these runs leave the limit late
+@testset "Test the default options over a range of steps and faults" begin
+    cases = Dict(limiter_cases())
+    esac1a, _, _ = cases["ESAC1A, step of 0.05"]
+    for step in 0.035:0.005:0.1
+        run = run_limiter_case((esac1a, step, nothing), ResidualModel, IDA())
+        @test run.error < 2e-3
+    end
+    for r in range(0.01, 0.05; length = 15)
+        fault = BusFault(1.0, 1.15, 102; r = r)
+        run = run_limiter_case((esac1a, 0.0, fault), ResidualModel, IDA())
+        @test run.error < 2e-3
+    end
+end
+
+@testset "Test the default tolerances of execute!" begin
+    sys = build_controls_case()
+    for (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))
+        for options in ((;), (reltol = 1e-3,), (abstol = 1e-4, reltol = 1e-9))
+            sim = input_simulation(sys; model = model)
+            tolerances = Ref((NaN, NaN))
+            read_tolerances = SciMLBase.DiscreteCallback(
+                Returns(false),
+                identity;
+                initialize = (c, u, t, integrator) ->
+                    tolerances[] = (integrator.opts.abstol, integrator.opts.reltol),
+            )
+            execute!(sim, solver; callback = read_tolerances, options...)
+            # A value of the user replaces the default
+            @test tolerances[] ==
+                  (get(options, :abstol, 1e-6), get(options, :reltol, 1e-6))
         end
     end
 end
@@ -451,7 +492,7 @@ limited_sexs(V_max) =
         sim = input_simulation(sys)
         @test sim.status == PSID.BUILT
         plant = PSID.get_dynamic_wrapper(sim.inputs, "generator-103-1")
-        rates = evaluate_device(sim, plant, sim.x0_init).ode
+        rates = PSID._evaluate_device(plant, sim.inputs, sim.x0_init).ode
         @test maximum(abs, rates) < 1e-8
     end
 
@@ -477,21 +518,23 @@ end
     unit = only(get_components(DynamicGenerator, sys))
     name = get_name(unit)
     trip = BranchTrip(1.0, Line, "BUS 1-BUS 2-i_1")
-    sim = Simulation!(MassMatrixModel, sys, mktempdir(), (0.0, 5.0), trip)
-    @test sim.status == PSID.BUILT
-    @test PSY.get_I_lr(avr(unit)) == I_lr
-    log = read(joinpath(sim.simulation_folder, PSID.SIMULATION_LOG_FILENAME), String)
-    @test contains(log, "field current limiter") == (I_lr == 2.15)
-    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, JUMP_OPTIONS...) ==
-          PSID.SIMULATION_FINALIZED
-    results = read_results(sim)
-    _, Vf = get_field_voltage_series(results, name; dt = 0.01)
-    _, Vm = get_state_series(results, (name, :Vm); dt = 0.01)
-    _, Ifd = get_field_current_series(results, name; dt = 0.01)
-    limit = I_lr == 2.15 ? 21.531155669 : I_lr
-    ceiling = (limit * PSY.get_K_ci(avr(unit)) .- Ifd) .* PSY.get_K_lr(avr(unit))
-    @test maximum(Vf ./ Vm - ceiling) < 1e-6
-    @test any(<(1e-6), abs.(Vf ./ Vm - ceiling)) == (I_lr == 2.5)
+    for (model, solver) in ((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))
+        sim = Simulation!(model, sys, mktempdir(), (0.0, 5.0), trip)
+        @test sim.status == PSID.BUILT
+        @test PSY.get_I_lr(avr(unit)) == I_lr
+        log = read(joinpath(sim.simulation_folder, PSID.SIMULATION_LOG_FILENAME), String)
+        @test contains(log, "field current limiter") == (I_lr == 2.15)
+        @test execute!(sim, solver; abstol = 1e-8, reltol = 1e-8) ==
+              PSID.SIMULATION_FINALIZED
+        results = read_results(sim)
+        _, Vf = get_field_voltage_series(results, name; dt = 0.01)
+        _, Vm = get_state_series(results, (name, :Vm); dt = 0.01)
+        _, Ifd = get_field_current_series(results, name; dt = 0.01)
+        limit = I_lr == 2.15 ? 21.531155669 : I_lr
+        ceiling = (limit * PSY.get_K_ci(avr(unit)) .- Ifd) .* PSY.get_K_lr(avr(unit))
+        @test maximum(Vf ./ Vm - ceiling) < 1e-6
+        @test any(<(1e-6), abs.(Vf ./ Vm - ceiling)) == (I_lr == 2.5)
+    end
 end
 
 @testset "Test that the start of ST6B refuses a limiter that no useful I_lr removes" begin
@@ -530,12 +573,14 @@ end
         @test sim.status == PSID.BUILT
         @test get_setpoints(sim)[name] == get_setpoints(first_sim)[name]
         @test maximum(abs, residual_from(sim, x0, 0.0)) < 1e-6
+        @test !occursin("field current limiter", get_log(sim))
 
         # A value of the user goes first, and here the limiter acts at the start
         PSY.set_I_lr!(avr(unit), 2.0)
         sim = restart(sys)
         @test !haskey(get_setpoints(sim)[name], "I_lr")
         @test maximum(abs, residual_from(sim, x0, 0.0)) > 1e-3
+        @test occursin("field current limiter of the ST6B in $name acts", get_log(sim))
 
         # A start without the limiter removes the value of an earlier start
         PSY.set_I_lr!(avr(unit), 2.5)

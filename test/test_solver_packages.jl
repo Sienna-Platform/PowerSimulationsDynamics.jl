@@ -98,14 +98,12 @@ end
         MassMatrixModel,
         MethodOfSteps(Rodas4(; autodiff = AutoFiniteDiff()));
         step = step,
-        JUMP_OPTIONS...,
     )
     rodas5p = run_solver_case(
         sys,
         MassMatrixModel,
         MethodOfSteps(Rodas5P(; autodiff = AutoFiniteDiff()));
         step = step,
-        JUMP_OPTIONS...,
     )
     @test max_difference(rodas4, rodas5p) < 1e-4
     # The default solver differentiates the model with respect to time with dual numbers.
@@ -114,7 +112,6 @@ end
         MassMatrixModel,
         MethodOfSteps(Rodas4());
         step = step,
-        JUMP_OPTIONS...,
     )
     @test max_difference(default, rodas4) < 1e-4
     @test max_difference(rodas4, rodas4[1:1, :] .* ones(size(rodas4, 1))) > 1e-2

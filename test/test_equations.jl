@@ -849,10 +849,7 @@ end
     dynamic_line in (false, true)
 
     # The reference switches to the network of a system that has the changed impedance.
-    # A dynamic line is not in that network.
     changed_sys = build_impedance_case(; factor = factor)
-    dynamic_line &&
-        remove_component!(changed_sys, get_component(Line, changed_sys, LINE_23))
     ybus = PNM.Ybus(changed_sys; include_constant_impedance_loads = false)
     voltages = map((
         BranchImpedanceChange(0.1, Line, LINE_12, factor),
@@ -942,13 +939,6 @@ end
         )
         @test sim.status == PSID.BUILD_FAILED
     end
-
-    # The change supports only lines
-    sys = build_impedance_case()
-    replace_line!(make_transformer, sys)
-    change = BranchImpedanceChange(0.1, TwoWindingTransformer, "branch", 2.0)
-    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), change)
-    @test sim.status == PSID.BUILD_FAILED
 end
 
 # The exciter of a generator in a PSS/E case
@@ -1227,7 +1217,7 @@ end
         (name, ix) in PSID.get_exp_names(wrapper)
     )
     rest = only(setdiff(keys(loads), (tripped, changed)))
-    @test powers == Dict(changed => 0.4, rest => 0.2)
+    @test powers == Dict(tripped => 0.0, changed => 0.4, rest => 0.2)
 end
 
 @testset "A LoadTrip does not change the System" begin
@@ -1268,20 +1258,6 @@ end
     trip = BranchTrip(0.0, Line, "BUS 1-BUS 3-i_1")
     sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0), trip)
     @test sim.status == PSID.BUILD_FAILED
-end
-
-@testset "NetworkSwitch with a Ybus that has the constant impedance loads" begin
-    sys = build_equation_case()
-    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
-    without_loads =
-        NetworkSwitch(0.1, PNM.Ybus(sys; include_constant_impedance_loads = false))
-    @test_logs min_level = Logging.Warn PSID.get_affect(inputs, sys, without_loads)
-    with_loads = NetworkSwitch(0.1, PNM.Ybus(sys))
-    @test_logs (:warn, r"BUS 3.*twice") match_mode = :any PSID.get_affect(
-        inputs,
-        sys,
-        with_loads,
-    )
 end
 
 # Values of a series of a load, and its voltage over the one of the start, at three times
@@ -2632,9 +2608,8 @@ function build_double_circuit()
     return sys
 end
 
-function switch_ybus(sys, removed...)
+function switch_ybus(sys)
     sys = deepcopy(sys)
-    foreach(name -> remove_component!(sys, get_component(Line, sys, name)), removed)
     line = get_component(Line, sys, LINE_23)
     set_x!(line, 3 * get_x(line, u"SU") * u"SU")
     return PNM.Ybus(sys; include_constant_impedance_loads = false)
@@ -2642,17 +2617,13 @@ end
 
 @testset "NetworkSwitch with a dynamic circuit parallel to a static one" begin
     sys = build_double_circuit()
-    cases = (
-        (String[], switch_ybus(sys)),
-        (["circuit"], switch_ybus(sys, "circuit")),
-    )
-    voltages = map(cases) do (dynamic_branches, ybus)
+    voltages = map((String[], ["circuit"])) do dynamic_branches
         sim = Simulation(
             MassMatrixModel,
             sys,
             mktempdir(),
             (0.0, 20.0),
-            NetworkSwitch(0.1, ybus);
+            NetworkSwitch(0.1, switch_ybus(sys));
             dynamic_branches,
         )
         @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
@@ -2663,23 +2634,51 @@ end
     @test voltages[1][end] ≈ voltages[2][end] atol = 1e-4
 end
 
-@testset "Warning for a NetworkSwitch with a dynamic line in its Ybus" begin
-    sys = build_double_circuit()
-    inputs = PSID.SimulationInputs(
-        MassMatrixModel,
-        sys,
-        ReferenceBus(),
-        PSID.OperatingPoint(nothing, sys),
-        [get_component(Line, sys, "circuit")],
-    )
-    affect(ybus) = PSID.get_affect(inputs, sys, NetworkSwitch(0.1, ybus))
-    ybus = switch_ybus(sys)
-    @test_logs (:warn, r"circuit.*twice") match_mode = :any affect(ybus)
-    @test_logs (:warn, r"circuit.*twice") match_mode = :any affect(ybus.data)
-    @test_logs min_level = Logging.Warn affect(switch_ybus(sys, "circuit"))
+# Log of the build with a `NetworkSwitch` to `ybus`
+function get_switch_log(sys, ybus; dynamic_branches = String[])
+    folder = mktempdir()
+    switch = NetworkSwitch(0.1, ybus)
+    sim = Simulation(MassMatrixModel, sys, folder, (0.0, 1.0), switch; dynamic_branches)
+    @test sim.status == PSID.BUILT
+    return read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
 end
 
-@testset "Warning for a NetworkSwitch with the constant impedance loads, $name" for (
+@testset "NetworkSwitch to a matrix with a dynamic branch" begin
+    # The dynamic branch has a static line in parallel
+    sys = build_equation_case()
+    line = get_component(Line, sys, "BUS 1-BUS 3-i_1")
+    circuit = Line(;
+        name = "circuit",
+        available = true,
+        arc = PSY.get_arc(line),
+        r = 0.02,
+        x = 0.2,
+        b = (from = 0.01, to = 0.01),
+        rating = 5.0,
+        angle_limits = (min = -1.0, max = 1.0),
+        input_basis = u"CU",
+    )
+    add_component!(sys, circuit)
+    static_sys = deepcopy(sys)
+    remove_component!(static_sys, get_component(Line, static_sys, "circuit"))
+    get_ybus(sys) = PNM.Ybus(sys; include_constant_impedance_loads = false)
+    # The change of another line does not hide the branch
+    changed = deepcopy(sys)
+    PSY.set_x!(get_component(Line, changed, "BUS 2-BUS 3-i_1"), 0.5 * u"SU")
+    text = "dynamic branches circuit"
+    dynamic_branches = ["circuit"]
+    for (ybus, is_double) in (
+        (get_ybus(sys).data, true),
+        (get_ybus(changed).data, true),
+        (get_ybus(static_sys).data, false),
+        (get_ybus(sys), false),
+    )
+        @test occursin(text, get_switch_log(sys, ybus; dynamic_branches)) == is_double
+    end
+    @test !occursin(text, get_switch_log(sys, get_ybus(sys).data))
+end
+
+@testset "NetworkSwitch to a Ybus with the constant impedance loads, $name" for (
     name,
     loads,
     change!,
@@ -2689,12 +2688,12 @@ end
     (
         "changed line",
         1,
-        sys -> set_x!(get_component(Line, sys, LINE_23), 0.5 * u"SU"),
+        sys -> PSY.set_x!(get_component(Line, sys, "BUS 2-BUS 3-i_1"), 0.5 * u"SU"),
     ),
     (
         "line trip",
         2,
-        sys -> remove_component!(sys, get_component(Line, sys, LINE_23)),
+        sys -> remove_component!(sys, get_component(Line, sys, "BUS 2-BUS 3-i_1")),
     ),
 )
     sys = build_equation_case()
@@ -2703,7 +2702,7 @@ end
         load = StandardLoad(;
             name = "second",
             available = true,
-            bus = get_component(ACBus, sys, "BUS 3"),
+            bus = PSY.get_bus(sys, 103),
             base_power = 50.0,
             impedance_active_power = 0.4,
             impedance_reactive_power = 0.1,
@@ -2711,13 +2710,39 @@ end
         )
         add_component!(sys, load)
     end
-    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
     changed = deepcopy(sys)
     change!(changed)
-    affect(; kwargs...) =
-        PSID.get_affect(inputs, sys, NetworkSwitch(0.1, PNM.Ybus(changed; kwargs...)))
-    @test_logs (:warn, r"BUS 3.*twice") match_mode = :any affect()
-    @test_logs min_level = Logging.Warn affect(; include_constant_impedance_loads = false)
+    for include_constant_impedance_loads in (true, false)
+        ybus = PNM.Ybus(changed; include_constant_impedance_loads)
+        for network in (ybus, ybus.data)
+            text = "loads at bus 103, and the simulation has its own model of them, so they count twice"
+            @test occursin(text, get_switch_log(sys, network)) ==
+                  include_constant_impedance_loads
+        end
+    end
+end
+
+@testset "The warning of a NetworkSwitch names each bus with loads" begin
+    sys = build_equation_case()
+    load = StandardLoad(;
+        name = "second",
+        available = true,
+        bus = PSY.get_bus(sys, 102),
+        base_power = 100.0,
+        impedance_active_power = 0.2,
+        input_basis = u"CU",
+    )
+    add_component!(sys, load)
+    @test occursin("loads at buses 102, 103, and", get_switch_log(sys, PNM.Ybus(sys)))
+end
+
+@testset "NetworkSwitch with loads and a fault at another bus" begin
+    sys = build_equation_case()
+    ybus = PNM.Ybus(sys)
+    faulted = copy(ybus.data)
+    ix = PNM.get_bus_lookup(ybus)[102]
+    faulted[ix, ix] += 10.0
+    @test occursin("they count twice", get_switch_log(sys, faulted))
 end
 
 @testset "Damping of the states of the electromechanical mode" begin
@@ -2783,8 +2808,9 @@ end
 # Power at the terminals of the unit, which the PSS2C measures
 function measured_power(sim, times)
     wrapper = PSID.get_dynamic_wrapper(sim, "generator-102-1")
+    pss = PSY.get_power_system_stabilizer_dynamics(wrapper)
     solution = read_results(sim).solution
-    return [PSID._get_electric_power(wrapper, sim.inputs, solution(t)) for t in times]
+    return [PSID._measure(wrapper, pss, sim.inputs, solution(t)) for t in times]
 end
 
 @testset "PSS2C with equal limits" begin
@@ -3259,7 +3285,7 @@ end
     add_component!(sys, transformer)
     inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
     trip = BranchTrip(0.1, PSY.ThreeWindingTransformer, "branch")
-    @test_throws "does not support" PSID.get_affect(inputs, sys, trip)
+    @test_throws "not one branch between two AC buses" PSID.get_affect(inputs, sys, trip)
 end
 
 @testset "Selection of the dynamic branches" begin

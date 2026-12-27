@@ -522,7 +522,7 @@ end
     load_1 = get_component(ElectricLoad, threebus_sys, "load1011")
     load_2 = get_component(ElectricLoad, threebus_sys, "load1021")
 
-    load_val = LoadChange(1.0, load_1, :P_ref, 10.0)
+    load_val = LoadChange(1.0, load_1, :P_ref_impedance, 10.0)
     load_trip = LoadTrip(1.0, load_2)
 
     inputs = PSID.SimulationInputs(ResidualModel, threebus_sys, ConstantFrequency())

@@ -61,22 +61,16 @@ end
 end
 
 # Compare the field voltage after an event with the diagram. It can jump at the times `stops`.
-function test_event_against_diagram(m, avr, event, stops; tolerance = 1e-10, atol = 1e-6)
+function test_event_against_diagram(m, avr, event, stops, model, solver; tolerance, atol)
     sim = input_simulation(
         build_rebased_case(avr),
         event;
-        model = MassMatrixModel,
+        model = model,
         tspan = (0.0, 5.0),
     )
     @test sim.status == PSID.BUILT
     sim.status == PSID.BUILT || return
-    @test execute!(
-        sim,
-        Rodas5P();
-        abstol = tolerance,
-        reltol = tolerance,
-        JUMP_OPTIONS...,
-    ) ==
+    @test execute!(sim, solver; abstol = tolerance, reltol = tolerance) ==
           PSID.SIMULATION_FINALIZED
     times = collect(0.0:0.05:5.0)
     _, Vf = get_field_voltage_series(read_results(sim), DC_UNIT; dt = times)
@@ -106,17 +100,30 @@ end
 )
     trip = BranchTrip(1.0, Line, "BUS 1-BUS 2-i_1")
     avr = m.build(; changes...)
-    test_event_against_diagram(m, avr, trip, [1.0])
+    options = (tolerance = 1e-10, atol = 1e-6)
+    test_event_against_diagram(m, avr, trip, [1.0], MassMatrixModel, Rodas5P(); options...)
 end
 
-@testset "Test ST8C with the terminal source in a step of the line impedance, $changes" for changes in
-                                                                                            (
-    (;),
-    (K_i1 = 4.0, X_l = 0.4, theta_p = -30.0),
-)
-    step = BranchImpedanceChange(1.0, Line, "BUS 1-BUS 2-i_1", 3.0)
+@testset "Test ST8C with the terminal source in a bus fault, $changes, $(nameof(typeof(solver)))" for changes in
+                                                                                                      (
+        (;),
+        (K_i1 = 4.0, X_l = 0.4, theta_p = -30.0),
+    ),
+    (model, solver, tolerance) in
+    ((MassMatrixModel, Rodas5P(), 1e-10), (ResidualModel, IDA(), 1e-9))
+
+    fault = BusFault(1.0, 1.12, 102; r = 0.05)
     avr = ST8C_TERMINAL_MODEL.build(; changes...)
-    test_event_against_diagram(ST8C_TERMINAL_MODEL, avr, step, [1.0])
+    test_event_against_diagram(
+        ST8C_TERMINAL_MODEL,
+        avr,
+        fault,
+        [1.0, 1.12],
+        model,
+        solver;
+        tolerance = tolerance,
+        atol = 1e-6,
+    )
 end
 
 @testset "$(m.name) with a current does not allocate memory, $(nameof(typeof(machine)))" for m in
@@ -158,24 +165,23 @@ st8c_flag_case(flag) = build_rebased_case(ac_st8c(; SW1_Flag = flag))
     end
 end
 
-@testset "A source flag of 0 of ST8C is the terminal source" begin
+@testset "A source flag of 0 of ST8C is the terminal source, $(nameof(typeof(solver)))" for (
+    model,
+    solver,
+) in (
+    (MassMatrixModel, Rodas5P()),
+    (ResidualModel, IDA()),
+)
     terminal_flags, constant = map(((0, 1), (2,))) do flags
         map(flags) do flag
-            step = BranchImpedanceChange(1.0, Line, "BUS 1-BUS 2-i_1", 3.0)
+            fault = BusFault(1.0, 1.12, 102; r = 0.05)
             sim = input_simulation(
                 st8c_flag_case(flag),
-                step;
-                model = MassMatrixModel,
+                fault;
+                model = model,
                 tspan = (0.0, 2.0),
             )
-            @test execute!(
-                sim,
-                Rodas5P();
-                abstol = 1e-9,
-                reltol = 1e-9,
-                saveat = 0.01,
-                JUMP_OPTIONS...,
-            ) ==
+            @test execute!(sim, solver; abstol = 1e-9, reltol = 1e-9, saveat = 0.01) ==
                   PSID.SIMULATION_FINALIZED
             results = read_results(sim)
             series = get_field_voltage_series(results, DC_UNIT; dt = 0.01)
@@ -183,7 +189,7 @@ end
         end
     end
     @test first(terminal_flags) == last(terminal_flags)
-    @test maximum(abs, last(first(terminal_flags)) - last(only(constant))) > 1e-3
+    @test maximum(abs, last(first(terminal_flags)) - last(only(constant))) > 0.1
 end
 
 @testset "Test the errors of ST8C without a voltage of its first rectifier" begin

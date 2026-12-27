@@ -137,12 +137,12 @@ end
     omib = build_two_series()
     times = t_start .+ tsteps
     sim = Simulation(
-        MassMatrixModel,
+        ResidualModel,
         omib,
         mktempdir(),
         (t_start, last(times));
     )
-    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = times) ==
+    @test execute!(sim, IDA(); abstol = 1e-8, reltol = 1e-8, saveat = times) ==
           PSID.SIMULATION_FINALIZED
     results = read_results(sim)
     # The simulation starts from the power flow, so the bias of the source changes.
@@ -167,6 +167,23 @@ end
         @test maximum(abs, values - expected) < 1e-5
         @test maximum(abs, values .- values[1]) > 1e-2
     end
+end
+
+@testset "A periodic source moves from the first instant" begin
+    omib = build_two_series()
+    start(model) = Simulation(model, omib, mktempdir(), tspan)
+    sim = start(ResidualModel)
+    # The rates of the two series at t = 0
+    states = PSID.make_global_state_map(sim.inputs)["InfBus"]
+    @test sim.problem.du0[states[:Vt]] ≈ 0.02 * 2π
+    @test sim.problem.du0[states[:θt]] ≈ 0.05 * π
+    @test execute!(sim, IDA(); abstol = 1e-9, reltol = 1e-9) == PSID.SIMULATION_FINALIZED
+
+    # The first step of a run from the start has the same rate.
+    sim = start(MassMatrixModel)
+    dx = similar(sim.x0_init)
+    sim.problem.f(dx, sim.x0_init, sim.inputs, 0.0)
+    @test dx[states[:Vt]] ≈ 0.02 * 2π
 end
 
 @testset "The solver gets the time derivative of a periodic source" begin

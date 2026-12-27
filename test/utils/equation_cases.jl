@@ -106,7 +106,6 @@ function run_load_step(sys, frequency_reference; load_step = 1.5)
         abstol = 1e-10,
         reltol = 1e-10,
         saveat = 0.01,
-        JUMP_OPTIONS...,
     ) ==
           PSID.SIMULATION_FINALIZED
     return sim

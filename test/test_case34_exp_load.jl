@@ -163,7 +163,7 @@ end
     integrator_for_test = MockIntegrator(inputs)
 
     new_P_ref = P0 + 0.1
-    pert_change = LoadChange(1.0, exp_ld, :P_ref, new_P_ref)
+    pert_change = LoadChange(1.0, exp_ld, :P_ref_power, new_P_ref)
     affect_change = PSID.get_affect(inputs, sys_exp, pert_change)
     affect_change(integrator_for_test)
 
@@ -176,9 +176,9 @@ end
     exp_params = PSID.get_exp_params(wrapped)[tuple_ix]
     @test isapprox(exp_params.P_exp, P0 + (new_P_ref - P0) * base_power_conv; atol = 1e-12)
 
-    # Trip the same exponential load and verify it is removed from the wrapper.
+    # Trip the same exponential load and verify it has no power.
     pert_trip = LoadTrip(2.0, exp_ld)
     affect_trip = PSID.get_affect(inputs, sys_exp, pert_trip)
     affect_trip(integrator_for_test)
-    @test !haskey(PSID.get_exp_names(wrapped), PSY.get_name(exp_ld))
+    @test iszero(exp_params.P_exp) && iszero(exp_params.Q_exp)
 end

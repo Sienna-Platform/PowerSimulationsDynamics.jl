@@ -31,7 +31,7 @@ flux_scale(m::Union{MarconatoMachine, SimpleMarconatoMachine}) =
 # Outputs of the unit at the state `x` of the simulation, with its field current from the rate
 function field_signals(sim, x)
     wrapper = PSID.get_dynamic_wrapper(sim.inputs, DC_UNIT)
-    out = evaluate_device(sim, wrapper, x)
+    out = PSID._evaluate_device(wrapper, sim.inputs, x)
     machine = PSY.get_synchronous_machine_dynamics(wrapper)
     avr = PSY.get_excitation_system_dynamics(wrapper)
     ix = PSID.get_local_state_ix(wrapper, typeof(machine))
@@ -135,7 +135,7 @@ end
     base_ratio = PSY.get_base_power(sim.sys) / PSY.get_base_power(wrapper.device)
     for k in 1:20
         x = sim.x0_init .+ 0.5 .* sin.(k .* eachindex(sim.x0_init))
-        out = evaluate_device(sim, wrapper, x)
+        out = PSID._evaluate_device(wrapper, sim.inputs, x)
         i_d, _ = base_ratio .* (PSID.ri_dq(x[index[:δ]]) * out.current)
         states = [0.0, 0.0, x[index[:eq_p]], 0.0, x[index[:ψ_kd]], 0.0]
         @test PSID._machine_field_current(sauer_pai, states, i_d) ≈

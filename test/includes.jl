@@ -29,10 +29,6 @@ const PSB = PowerSystemCaseBuilder
 
 const TEST_FILES_DIR = @__DIR__
 
-# The voltages jump at a change of the network. At low tolerances, a Rosenbrock solver passes the
-# jump only if it accepts its shortest steps.
-const JUMP_OPTIONS = (dtmin = 1e-8, force_dtmin = true)
-
 include("utils/get_results.jl")
 include("utils/mock_structs.jl")
 include("utils/data_utils.jl")

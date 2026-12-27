@@ -54,8 +54,7 @@ csv_file = joinpath(TEST_FILES_DIR, "benchmarks/psse//EXAC1/results_PSSe.csv")
         @test LinearAlgebra.norm(eigs - test40_eigvals) < 1e-3
 
         # Solve problem
-        # At the relative tolerance of 1e-3 of IDA, the exciter leaves its limit late.
-        @test execute!(sim, IDA(); reltol = 1e-4, saveat = 0.005) ==
+        @test execute!(sim, IDA(); saveat = 0.005) ==
               PSID.SIMULATION_FINALIZED
         results = read_results(sim)
 

@@ -794,6 +794,16 @@ end
         affect!(MockIntegrator(inputs))
         @test values(wrapper) ≈ setindex!(copy(before), 0.4, ix)
     end
+    # The error lists only the signals of this load.
+    for signal in setdiff((:P_ref, :Q_ref, ZIP_SIGNALS...), signals)
+        lists_signals(message) =
+            occursin("test-load does not accept the signal $(repr(signal)).", message) &&
+            issetequal(
+                split(match(r"Its signals are (.*)\.", message)[1], ", "),
+                repr.(signals),
+            )
+        @test_throws lists_signals LoadChange(1.0, load, signal, 0.8)
+    end
 
     inputs, wrapper = test_load_wrapper(sys)
     affect! = PSID.get_affect(inputs, sys, LoadTrip(1.0, load))
@@ -1018,7 +1028,28 @@ struct UnknownLoad <: PSY.ElectricLoad end
 PSY.get_name(::UnknownLoad) = "unknown-load"
 
 @testset "Test a load without a model gives an error" begin
-    @test_throws "unknown-load" PSID._zip_load_terms(UnknownLoad())
+    @test_throws "unknown-load" PSID._zip_load_terms(UnknownLoad(), 1.0)
+end
+
+@testset "Test the engaged blocks of a switched shunt" begin
+    sys, shunt = load_switched_shunt_case(60.0)
+    PSY.set_admittance_setting!(shunt, nothing)
+    PSY.set_Y_increase!(shunt, [0.01 + 0.2im, -0.1im])
+    PSY.set_number_of_steps!(shunt, [3, 2])
+    PSY.set_number_engaged!(shunt, [2, 1])
+    sim = build_simulation(sys)
+    test_solved_voltages(sim; atol = 1e-8)
+    wrapper = only(PSID.get_static_loads(PSID.get_simulation_inputs(sim)))
+    V = PSID.get_V_ref(wrapper)
+    @test PSID.get_P_impedance(wrapper) ≈ 0.02 * V^2
+    @test PSID.get_Q_impedance(wrapper) ≈ -0.3 * V^2
+end
+
+@testset "Test LoadTrip and LoadChange on a switched shunt give an error" begin
+    sys, shunt = load_switched_shunt_case(60.0)
+    inputs, _ = test_load_wrapper(sys)
+    @test_throws "does not support" PSID.get_affect(inputs, sys, LoadTrip(1.0, shunt))
+    @test_throws "does not support" LoadChange(1.0, shunt, :Q_ref_power, 0.5)
 end
 
 @testset "Test LoadTrip and LoadChange of a $T with a dynamic model" for T in (
@@ -1481,13 +1512,7 @@ end
             event(load);
             use_constant_power_loads_in_pf = false,
         )
-        @test execute!(
-            sim,
-            Rodas5P();
-            abstol = 1e-9,
-            reltol = 1e-9,
-            JUMP_OPTIONS...,
-        ) ==
+        @test execute!(sim, Rodas5P(); abstol = 1e-9, reltol = 1e-9, saveat = 0.05) ==
               PSID.SIMULATION_FINALIZED
         results = read_results(sim)
         t, active = get_activepower_series(results, "test-load")
@@ -1507,9 +1532,7 @@ end
             ),
         )
         losses = r .* (active .^ 2 .+ reactive .^ 2) ./ V .^ 2
-        # The solver needs some short steps after the event to reach the new voltages.
-        settled = abs.(t .- 0.1) .> 1e-4
-        @test machine[settled] ≈ (active .+ losses)[settled] atol = 1e-6
+        @test machine ≈ active .+ losses atol = 1e-6
     end
 end
 
