@@ -69,25 +69,14 @@ function with_unit_base(sys, ratio)
     return sys
 end
 
-# Name and state of each entry of the vector of variables
-function variable_names(inputs)
-    n_buses = PSID.get_bus_count(inputs)
-    names = Vector{Tuple{String, Symbol}}(undef, PSID.get_variable_count(inputs))
-    names[1:(2 * n_buses)] .= [("V_$ix", part) for part in (:R, :I) for ix in 1:n_buses]
-    for (component, states) in PSID.make_global_state_map(inputs), (state, ix) in states
-        names[ix] = (component, state)
-    end
-    return names
-end
-
 # The variables of `other` over those of `sim`, and the same for the equations. The balances of
 # the buses and the branch currents are on the system base. The mass is part of an equation.
 function base_scales(sim, other)
     systems = PSID.get_system.((sim, other))
     ratio = /(PSY.get_base_power.(systems)...)
     n = 2 * PSID.get_bus_count(sim.inputs)
-    names = variable_names(sim.inputs)
-    @test names == variable_names(other.inputs)
+    names = PSID._variable_names(sim.inputs)
+    @test names == PSID._variable_names(other.inputs)
     branches = PSY.get_name.(PSID.get_dynamic_branches(sim.inputs))
     variables = [first(name) in branches ? ratio : 1.0 for name in names]
     mass, mass_other =

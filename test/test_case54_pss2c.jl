@@ -307,7 +307,7 @@ end
             @test execute!(sim, solver; abstol = 1e-9, reltol = 1e-9) ==
                   PSID.SIMULATION_FINALIZED
             @test PSY.get_hysteresis_binary_logic(pss) == 1
-            return last(get_solution(read_results(sim)).u)
+            return get_final_operating_point(sim)
         end
         @test ends[1] ≈ ends[2] atol = 1e-8
     end
@@ -419,17 +419,26 @@ end
         ]
         return Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 20.0), events)
     end
-    analysis(sim; kwargs...) = small_signal_analysis(sim; kwargs...).eigenvalues
+    analyses = (
+        (sim; kwargs...) -> small_signal_analysis(sim; kwargs...).eigenvalues,
+        (sim; kwargs...) ->
+            linearize(
+                sim;
+                inputs = [ControlInput(name, :V_ref)],
+                outputs = [ControlOutput(name, :ω)],
+                kwargs...,
+            ).A,
+    )
     is_on(sim) = PSID._is_output_on(
         PSY.get_power_system_stabilizer_dynamics(
             PSID.get_dynamic_wrapper(sim.inputs, name),
         ),
     )
     sim = build((0.3, 0.7), P_refs)
-    expected = analysis(sim)
+    expected = [analysis(sim) for analysis in analyses]
     is_off = build((0.5, 0.7))
     @test !is_on(is_off)
-    expected_off = analysis(is_off)
+    expected_off = [analysis(is_off) for analysis in analyses]
     starts_on = P0 > 0.3
     @test is_on(sim) == starts_on
     @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
@@ -451,15 +460,17 @@ end
         # the last one.
         [(sim, (;), expected), (sim, given, expected_off), (from_start, (;), expected_off)]
     else
-        @test analysis(sim; given...) ≈ expected rtol = 1e-8
+        # With another reference, the start is not an equilibrium.
+        @test_throws "not an equilibrium" last(analyses)(sim; given...)
+        @test first(analyses)(sim; given...) ≈ first(expected) rtol = 1e-8
         [(from_start, (;), expected_off)]
     end
-    for (simulation, options, value) in cases
+    for (simulation, options, values) in cases, (analysis, value) in zip(analyses, values)
         state = is_on(simulation)
         @test analysis(simulation; options...) ≈ value rtol = 1e-8
         @test is_on(simulation) == state
     end
-    @test !isapprox(expected, expected_off; rtol = 1e-2) == starts_on
+    @test !isapprox(first(expected), first(expected_off); rtol = 1e-2) == starts_on
     @test execute!(from_start, Rodas5P()) == PSID.SIMULATION_FINALIZED
     @test !is_on(from_start)
 end

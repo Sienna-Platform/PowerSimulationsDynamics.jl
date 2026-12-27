@@ -60,6 +60,40 @@ end
     @test ranges == Set(1:3)
 end
 
+@testset "Test the transfer function of $(m.name) with a current, $changes" for (
+    m,
+    changes,
+) in COMPOUND_VARIANTS
+    avr = m.build(; changes...)
+    sys = build_rebased_case(avr)
+    bus = get_name(only(get_components(b -> get_number(b) == 102, ACBus, sys)))
+    unit = get_component(DynamicGenerator, sys, DC_UNIT)
+    ratio = PSY.get_base_power(sys) / PSY.get_base_power(unit)
+    signals = (:Vf, :eq_p, :P, :Q)
+    lin = linearize(
+        input_simulation(sys);
+        inputs = [ControlInput(DC_UNIT, :V_ref)],
+        outputs = [
+            ControlOutput(bus, :Vm);
+            [ControlOutput(DC_UNIT, signal) for signal in signals]
+        ],
+    )
+    Vt0, Vf0, _, P0, Q0 = lin.operating_point.y .* (1.0, 1.0, 1.0, ratio, ratio)
+    x, V_ref = m.start(avr, Vt0, Vf0, Vf0; P = P0, Q = Q0)
+    u = (V_ref = V_ref, Vt = Vt0, Ifd = Vf0, P = P0, Q = Q0)
+    Td0_p = PSY.get_Td0_p(ac_machine())
+    ω = exp10.(range(-2, 3; length = 40))
+    H = frequency_response(lin, ω)
+    for (k, ω_k) in enumerate(ω)
+        s = im * ω_k
+        dVt, dVf, deq_p, dP, dQ = H[:, 1, k] .* (1.0, 1.0, 1.0, ratio, ratio)
+        # The network closes the loop. The field winding gives Td0' eq_p' = Vf - Ifd
+        dIfd = dVf - s * Td0_p * deq_p
+        G = m.transfer(s, avr, x, u)
+        @test dVf ≈ G.V_ref + G.Vt * dVt + G.Ifd * dIfd + G.P * dP + G.Q * dQ rtol = 1e-6
+    end
+end
+
 # Compare the field voltage after an event with the diagram. It can jump at the times `stops`.
 function test_event_against_diagram(m, avr, event, stops, model, solver; tolerance, atol)
     sim = input_simulation(

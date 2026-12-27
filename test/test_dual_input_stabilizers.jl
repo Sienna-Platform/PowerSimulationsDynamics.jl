@@ -149,7 +149,7 @@ end
     @test sim.status == PSID.BUILT
     @test execute!(sim, IDA()) == PSID.SIMULATION_FINALIZED
     # The states without effect of the diagram: the lead-lag blocks, T6 and Tw4
-    x = last(read_results(sim).solution.u)
+    x = get_final_operating_point(sim)
     ix = PSID.get_global_index(only(PSID.get_dynamic_injectors(sim.inputs)))
     @test all(k -> abs(x[ix[Symbol("x_p", k)]]) < 1e-9, 15:(14 + length(LEAD_LAGS[name])))
 end

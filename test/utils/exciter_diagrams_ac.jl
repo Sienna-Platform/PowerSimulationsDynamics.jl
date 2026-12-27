@@ -60,6 +60,15 @@ end
 
 source_load(avr::PSY.ST8C, u) = avr.K_c2 * u.Ifd
 
+# Slopes of the rectifier output with its source voltage and with the load
+function rectifier_slopes(VE, load)
+    load <= 0.0 && return 1.0, 0.0
+    load <= 0.433 * VE && return 1.0, -0.577
+    Vf = rectifier_output(VE, load)
+    load < 0.75 * VE && return 0.75 * VE / Vf, -load / Vf
+    return 1.732, -1.732
+end
+
 # Load of the rectifier per unit of its source, which gives its range
 rectifier_load(avr::PSY.ST8C, u) =
     if avr.SW1_Flag < 2
@@ -72,6 +81,16 @@ rectifier_load(avr::PSY.ST8C, u) =
 st8c_first_gains(avr) = (avr.K_p * cis(deg2rad(avr.theta_p)), avr.K_i1, avr.X_l)
 st8c_first_source(avr, u) =
     avr.SW1_Flag < 2 ? abs(compound_source(st8c_first_gains(avr), u)) : avr.K_p
+
+# Slopes of the size of the source voltage. They are zero without a source.
+source_slopes(avr, u) = source_slopes(source_gains(avr), u)
+function source_slopes((Kp, Ki, Xl)::Tuple, u)
+    (; Vt, P, Q) = source_inputs(u)
+    X, VE = im * (Ki + Kp * Xl), compound_source((Kp, Ki, Xl), u)
+    slope(dVE) = iszero(VE) ? 0.0 : real(conj(VE) * dVE) / abs(VE)
+    dVE_dVt = Kp - X * complex(P, -Q) / Vt^2
+    return (Vt = slope(dVE_dVt), P = slope(X / Vt), Q = slope(-im * X / Vt))
+end
 
 # States of ST8C: measured voltage, integral parts of both regulators, lagged regulator output, lagged
 # field current
@@ -112,12 +131,35 @@ st8c_states(x, avr, u) = [
     lag_output(avr.K_f * u.Ifd, x[5], avr.T_f),
 ]
 
+function st8c_transfer(s, avr, x, u)
+    (; VR, VE1, VB1, VE2, VB2) = st8c_signals(x, avr, u)
+    inner = VB1 * (avr.K_pa + avr.K_ia / s) * avr.K_a / (1 + s * avr.T_a)
+    V_ref = inner * (avr.K_pr + avr.K_ir / s)
+    # Each rectifier acts directly while it is below its maximum
+    source1, load1 =
+        VR .* rectifier_slopes(VE1, avr.K_c1 * u.Ifd) .* (VB1 < avr.VB1_max)
+    source2, load2 =
+        rectifier_slopes(VE2, source_load(avr, u)) .* (0.0 < VB2 < avr.VB2_max)
+    # The constant source has no slopes
+    first_slopes =
+        (avr.SW1_Flag < 2) .* values(source_slopes(st8c_first_gains(avr), u))
+    dVt, dP, dQ = source1 .* first_slopes .+ source2 .* values(source_slopes(avr, u))
+    return (
+        V_ref = V_ref,
+        Vt = -V_ref / (1 + s * avr.Tr) + dVt,
+        Ifd = -inner * avr.K_f / (1 + s * avr.T_f) + load1 * avr.K_c1 + load2 * avr.K_c2,
+        P = dP,
+        Q = dQ,
+    )
+end
+
 const ST8C_MODEL = (
     name = "ST8C",
     build = ac_st8c,
     signals = st8c_signals,
     start = st8c_start,
     states = st8c_states,
+    transfer = st8c_transfer,
 )
 # ST8C with the source from the terminal for its first rectifier
 const ST8C_TERMINAL_MODEL = (;

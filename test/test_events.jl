@@ -1218,3 +1218,37 @@ end
     source = get_name(only(get_components(Source, sys)))
     @test_throws "Dynamic model of $source not found" get_series(read_results(sim), source)
 end
+
+@testset "The printed values at the end of a run, $model" for (model, solver) in (
+    (ResidualModel, IDA()),
+    (MassMatrixModel, Rodas5P()),
+)
+    sys = build_event_threebus()
+    line, tripped = "BUS 1-BUS 2-i_1", "generator-103-1"
+    trip = GeneratorTrip(0.5, event_device(sys, tripped))
+    options = (; dynamic_branches = [line])
+    @test_throws "no finished run" show_states_final_value(
+        event_simulation(model, sys, trip; options...),
+    )
+    sim = run_event_case(model, solver, sys, trip; options...)
+    printed = mktemp() do path, io
+        redirect_stdout(() -> show_states_final_value(sim), io)
+        flush(io)
+        return read(path, String)
+    end
+    x = last(event_solution(sim).u)
+    index = PSID.make_global_state_map(sim.inputs)
+    bar = "="^20
+    ix = PSID.get_lookup(sim.inputs)[102]
+    V = complex(x[ix], x[ix + 3])
+    @test occursin(
+        "BUS 2\n$bar\nVm $(round(abs(V); digits = 4))\nθ $(round(angle(V); digits = 4))\n",
+        printed,
+    )
+    states_of(name) = split(split(printed, "\n$name\n$bar\n")[2], "\n$bar")[1]
+    ω, Vf = (round(x[index[EVENT_GENERATOR][s]]; digits = 4) for s in (:ω, :Vf))
+    @test issubset(["ω $ω", "Vf $Vf"], split(states_of(EVENT_GENERATOR), "\n"))
+    @test all(endswith(" 0.0"), split(states_of(tripped), "\n"))
+    Il_R = round(x[index[line][:Il_R]]; digits = 5)
+    @test occursin("Line $line\nIl_R $Il_R\n", printed)
+end

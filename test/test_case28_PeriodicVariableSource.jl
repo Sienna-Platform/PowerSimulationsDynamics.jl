@@ -187,6 +187,10 @@ end
     dx = similar(sim.x0_init)
     sim.problem.f(dx, sim.x0_init, sim.inputs, 0.0)
     @test dx[states[:Vt]] ≈ 0.02 * 2π
+    # The source is at rest before the start, so a linear model accepts it.
+    input = ControlInput("generator-102-1", :P_ref)
+    lin = linearize(sim; inputs = [input], outputs = [ControlOutput("generator-102-1", :ω)])
+    @test all(isfinite, lin.A)
 end
 
 @testset "The solver gets the time derivative of a periodic source" begin

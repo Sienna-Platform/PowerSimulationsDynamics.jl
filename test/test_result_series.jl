@@ -205,7 +205,7 @@ end
     step = ControlReferenceChange(0.1, generator, :V_ref, 1.1)
     options = (all_lines_dynamic = false,)
     first_sim = run_fault_case(model, solver, sys, step; tspan = (0.0, 5.0), options...)
-    x_end = last(get_solution(read_results(first_sim)).u)
+    x_end = get_final_operating_point(first_sim)
     sim = run_fault_case(
         model,
         solver,
