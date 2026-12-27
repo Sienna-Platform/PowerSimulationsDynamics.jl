@@ -1,3 +1,7 @@
+# Time and units of the loss of synchronism that stopped a run
+const LossOfSynchronism =
+    Union{Nothing, @NamedTuple{time::Float64, units::Tuple{String, String}}}
+
 """
 Container for the output of a dynamic simulation run.
 
@@ -20,6 +24,7 @@ struct SimulationResults
     operating_point::OperatingPoint
     state_event_times::Vector{Pair{StateEvent, Float64}}
     dynamic_injectors::Vector{DynamicWrapper}
+    loss_of_synchronism::LossOfSynchronism
     function SimulationResults(
         inputs::SimulationInputs,
         system::PSY.System,
@@ -28,6 +33,7 @@ struct SimulationResults
         perturbations::Vector{<:Perturbation},
         changes::Vector{Tuple{Float64, Perturbation}},
         state_event_times::Vector{Pair{StateEvent, Float64}},
+        loss_of_synchronism::LossOfSynchronism,
     )
         new(
             make_global_state_map(inputs),
@@ -43,6 +49,7 @@ struct SimulationResults
             get_operating_point(inputs),
             state_event_times,
             get_dynamic_injectors(inputs),
+            loss_of_synchronism,
         )
     end
 end
@@ -68,6 +75,16 @@ order in which they acted. The time is the end of the delay, when the action ran
 empty if no state event acted.
 """
 get_state_event_times(res::SimulationResults) = res.state_event_times
+
+"""
+    get_loss_of_synchronism(res::SimulationResults)
+
+The loss of synchronism that stopped a run with an `angle_limit` in [`execute!`](@ref), or `nothing`
+if none did. The result is `(time = t, units = (a, b))`: at the end of the step at `t`, in seconds,
+the angle of the unit `a` was ahead of that of `b` by more than the limit. They have the largest
+difference in the system.
+"""
+get_loss_of_synchronism(res::SimulationResults) = res.loss_of_synchronism
 
 """
 Series of the [`InputSignal`](@ref) of a control signal of a device, or zeros without one.

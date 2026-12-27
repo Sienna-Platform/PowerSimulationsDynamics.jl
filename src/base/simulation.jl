@@ -755,10 +755,12 @@ function _execute!(sim::Simulation, solver; kwargs...)
     # The stops and callbacks of the user go with those of the perturbations.
     solver_kwargs = _filter_kwargs(kwargs)
     tstops = append!(copy(sim.tstops), pop!(solver_kwargs, :tstops, Float64[]))
+    loss = Ref{LossOfSynchronism}(nothing)
     callbacks = SciMLBase.CallbackSet(
         sim.callbacks...,
         extra_callbacks...,
         pop!(solver_kwargs, :callback, nothing),
+        _get_synchronism_callback(sim, get(kwargs, :angle_limit, Inf), loss),
     )
 
     _hold_start_sides!(get_simulation_inputs(sim))
@@ -795,6 +797,7 @@ function _execute!(sim::Simulation, solver; kwargs...)
             sim.perturbations,
             sim.event_queue.made,
             sim.event_queue.acted,
+            loss[],
         )
     end
     if SciMLBase.successful_retcode(integrator.sol) && !isempty(missed)
@@ -804,6 +807,11 @@ function _execute!(sim::Simulation, solver; kwargs...)
         sim.status = SIMULATION_FAILED
     elseif SciMLBase.successful_retcode(integrator.sol)
         sim.status = SIMULATION_FINALIZED
+        if !isnothing(loss[])
+            a, b = loss[].units
+            @info "The run stopped at $(loss[].time) s, because $a and $b lost synchronism."
+            return
+        end
     else
         @error(
             "The simulation failed with return code $(integrator.sol.retcode)$(_explain_failure(sim, integrator))"
@@ -847,6 +855,7 @@ Solves the time-domain dynamic simulation model.
 - `enable_progress_bar::Bool` : Default: `true`. Enables progress bar for the integration routine.
 - `console_level::Logging` : Default: the level of the [`Simulation`](@ref). Sets the level of logging output to the console.
 - `auto_abstol::Bool` : Default: `false`. Scales `abstol` with the largest state during the run; it has no effect on the error control of `IDA`.
+- `angle_limit::Float64` : Default: `Inf`. The run stops when the largest difference of the rotor angles in an island passes this limit, in rad, and [`get_loss_of_synchronism`](@ref) gives the time, which is the end of the step of the solver, and the units. The usual limit is `π`, 180 degrees. See [Loss of Synchronism](@ref).
 - `abstol`, `reltol` : Default: `1e-6` each. At looser tolerances, a state can leave its limit late and give a large error.
 - The options that all the solvers have in common, except `maxtime`, which the solvers ignore, and `save_idxs`, because the results need all the states. See [Common Solver Options](https://diffeq.sciml.ai/stable/basics/common_solver_opts/) in the `DifferentialEquations.jl` documentation for more details. Other options throw an `ArgumentError`.
 """

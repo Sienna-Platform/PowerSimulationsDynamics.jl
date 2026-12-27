@@ -224,6 +224,7 @@ const DIFFEQ_SOLVE_KWARGS = [
 ]
 const EXECUTE_ACCEPTED_KWARGS = [
     DIFFEQ_SOLVE_KWARGS
+    :angle_limit
     :auto_abstol
     :enable_progress_bar
     :console_level

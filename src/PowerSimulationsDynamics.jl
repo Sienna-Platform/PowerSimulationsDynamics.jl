@@ -12,6 +12,7 @@ export Simulation!
 export SimulationResults
 
 export execute!
+export critical_clearing_time
 export read_results
 
 # Frequency reference options
@@ -62,6 +63,7 @@ export get_activepower_branch_flow
 export get_reactivepower_branch_flow
 export get_frequency_series
 export get_state_event_times
+export get_loss_of_synchronism
 export get_setpoints
 export get_solution
 export is_valid
@@ -133,6 +135,7 @@ include("base/event_solve.jl")
 include("base/failure_diagnosis.jl")
 include("base/output_functions.jl")
 include("base/switched_blocks.jl")
+include("base/synchronism.jl")
 include("base/simulation_initialization.jl")
 include("base/small_signal.jl")
 include("base/model_validation.jl")
