@@ -414,8 +414,24 @@ const EVENT_SETUPS = (
 load_at_bus(sys, number) =
     only(get_components(l -> get_number(get_bus(l)) == number, PSY.StandardLoad, sys))
 
-# The current of these loads has no path, or needs a voltage without a limit.
-@testset "An island without a source stops the simulation, $model, $options" for (
+# Its voltage goes to zero, and the bus 101 keeps its source.
+function test_dead_event_island(sim, buses = (102, 103))
+    log = event_log(sim)
+    @test count(
+        "buses $(join(buses, ", ")) has no connected source, so its voltage goes to zero",
+        log,
+    ) == 1
+    results = read_results(sim)
+    for bus in buses
+        ts, V = get_voltage_magnitude_series(results, bus)
+        @test all(iszero, V[ts .> 0.5])
+    end
+    @test last(last(get_voltage_magnitude_series(results, 101))) > 0.9
+    return
+end
+
+# The current of these loads has no path at a voltage other than zero.
+@testset "An island without a source has zero voltage, $model, $options" for (
         model,
         solver,
         options,
@@ -434,8 +450,9 @@ load_at_bus(sys, number) =
     ]
     append!(events, LoadTrip.(0.5, load_at_bus.(Ref(sys), buses_without_load)))
     sim = event_simulation(model, sys, events; tspan = (0.0, 0.6), options...)
-    @test execute!(sim, solver; console_level = Logging.Error + 1) == PSID.SIMULATION_FAILED
-    @test occursin("no solution after the perturbation at time 0.5", event_log(sim))
+    @test execute!(sim, solver; console_level = Logging.Error + 1) ==
+          PSID.SIMULATION_FINALIZED
+    test_dead_event_island(sim)
 end
 
 # The buses 102 and 103 lose bus 101 and their machines, and keep two loads with this power.
@@ -453,7 +470,7 @@ function island_events(sys, power)
 end
 
 # An entry that stays between the island and the source would give a voltage below the limit.
-@testset "An island of small loads without a source stops the simulation, $model, $options" for (
+@testset "An island of small loads without a source has zero voltage, $model, $options" for (
         model,
         solver,
         options,
@@ -463,8 +480,9 @@ end
     sys = build_event_threebus(; loads = transform_load_to_constant_power)
     events = island_events(sys, power)
     sim = event_simulation(model, sys, events; tspan = (0.0, 0.6), options...)
-    @test execute!(sim, solver; console_level = Logging.Error + 1) == PSID.SIMULATION_FAILED
-    @test occursin("no solution after the perturbation at time 0.5", event_log(sim))
+    @test execute!(sim, solver; console_level = Logging.Error + 1) ==
+          PSID.SIMULATION_FINALIZED
+    test_dead_event_island(sim)
 end
 
 # Four buses in a ring, and bus 104 has no device.
@@ -501,7 +519,7 @@ function build_event_ring()
 end
 
 # The rows of this Ybus do not sum to zero in single precision, so Newton finds voltages.
-@testset "An island in a ring without a source stops the simulation, $model, $options" for (
+@testset "An island in a ring without a source has zero voltage, $model, $options" for (
     model,
     solver,
     options,
@@ -514,8 +532,9 @@ end
         tspan = (0.0, 0.6),
         options...,
     )
-    @test execute!(sim, solver; console_level = Logging.Error + 1) == PSID.SIMULATION_FAILED
-    @test occursin("no solution after the perturbation at time 0.5", event_log(sim))
+    @test execute!(sim, solver; console_level = Logging.Error + 1) ==
+          PSID.SIMULATION_FINALIZED
+    test_dead_event_island(sim, (102, 103, 104))
 end
 
 # From the voltages of a bolted fault, Newton finds the low voltage solution of the load.

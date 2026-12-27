@@ -12,6 +12,7 @@ include(joinpath(TEST_FILES_DIR, "utils/bess_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/event_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/fault_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/island_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/exciter_diagrams_ac.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/jacobian_cases.jl"))
@@ -117,6 +118,37 @@ const JACOBIAN_EVENTS = (
     @test SparseArrays.rowvals(pattern) ==
           SparseArrays.rowvals(sim.problem.f.jac.Jv) ==
           SparseArrays.rowvals(PSID._get_jacobian(sim).Jv)
+end
+
+@testset "The sparse Jacobian with a dead island, $model" for (model, solver) in
+                                                              JACOBIAN_SOLVERS
+    sys = build_two_areas()
+    add_modeled_load!(sys, "motor", 7, 0.1, small_motor)
+    add_modeled_load!(sys, "active", 7, 0.1, ActiveLoad)
+    add_modeled_load!(sys, "dynamic", 7, 0.1, recovery_load)
+    add_island_load!(sys, "power", 7, 0.1; kind = :constant)
+    trip(number) = GeneratorTrip(0.1, get_dynamic_injector(unit_at(sys, number)))
+    sim = event_simulation(
+        model,
+        sys,
+        [trip(1); trip(2); open_ties(sys, 0.1, (7, 8))];
+        tspan = (0.0, 0.2),
+        frequency_reference = ConstantFrequency(),
+        dynamic_branches = get_name.(branches_between(sys, 6, 7)),
+        sparse_jacobian = true,
+    )
+    @test sim.status == PSID.BUILT
+    pattern = copy(sim.problem.f.jac.Jv)
+    @test execute!(sim, solver; abstol = 1e-6, reltol = 1e-6) == PSID.SIMULATION_FINALIZED
+    test_jacobians(sim)
+    @test SparseArrays.rowvals(pattern) == SparseArrays.rowvals(sim.problem.f.jac.Jv)
+    # Each variable of the dead island has only its own equation.
+    x = get_final_operating_point(sim)
+    J = Matrix(sim.problem.f.jac.Jv)
+    sim.problem.f.jac(J, x)
+    ix = PSID.get_lookup(sim.inputs)[7]
+    @test findall(!iszero, J[ix, :]) == [ix]
+    @test J[ix, ix] == -1.0
 end
 
 # The voltage of the two buses without capacitance needs the derivative of their currents.
