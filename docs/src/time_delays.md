@@ -14,6 +14,7 @@ The following models include time delays:
 
   - `DEGOV`
   - `DEGOV1` with a delay `Td` larger than zero
+  - `GeneralGovModel` (GGOV1) with a delay `T_eng` larger than zero
 
 There is currently limited support for including models with time delays. The following limitations apply:
 

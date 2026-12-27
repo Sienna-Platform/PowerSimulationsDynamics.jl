@@ -278,3 +278,111 @@ Note that this model includes:
   - Modified integrator with rate limiting for gate servo
   - Water column dynamics with surge tank effects
   - Nonlinear gate-to-power characteristic curve
+
+## IEEEG1 [`PowerSystems.IEEETurbineGov1`](@extref)
+
+The IEEE Type 1 speed governor with a steam turbine of four stages, with 6 states.
+Equations checked against public block diagrams.
+
+```math
+\begin{align}
+T_1 \dot{x}_{g1} &= K \left(1 - \frac{T_2}{T_1}\right) \Delta\omega - x_{g1} \tag{11a} \\
+\dot{x}_{g2} &= \text{clamp}\left(\frac{P_{ref} - y - x_{g2}}{T_3}, U_c, U_0\right) \tag{11b} \\
+T_4 \dot{x}_{g3} &= x_{g2} - x_{g3} \tag{11c} \\
+T_5 \dot{x}_{g4} &= x_{g3} - x_{g4} \tag{11d} \\
+T_6 \dot{x}_{g5} &= x_{g4} - x_{g5} \tag{11e} \\
+T_7 \dot{x}_{g6} &= x_{g5} - x_{g6} \tag{11f}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+\Delta\omega &= \omega - 1.0 \\
+y &= x_{g1} + K \frac{T_2}{T_1} \Delta\omega \\
+P_m &= K_1 x_{g3} + K_3 x_{g4} + K_5 x_{g5} + K_7 x_{g6} \\
+\tau_m &= \frac{P_m}{\omega}
+\end{align*}
+```
+
+The valve position ``x_{g2}`` has the non-windup limits `valve_position_limits`, in per unit on the base power of the machine.
+There is no dead band and no valve curve, as in the PSS/E model.
+
+  - ``P_{ref}`` is a valve position: the mechanical power divided by ``K_1 + K_3 + K_5 + K_7``. The initialization sets it.
+  - `T3` must be positive. `T1`, `T4`, `T5`, `T6` and `T7` can be zero, and `T1 = 0` needs `T2 = 0`.
+  - `U_c` is the closing rate, so it is zero or negative.
+  - The model has one unit, on the high pressure shaft. `K2`, `K4`, `K6` and `K8` drive a second unit, so the build stops if one of them is not zero.
+
+## GGOV1 [`PowerSystems.GeneralGovModel`](@extref)
+
+The General Electric general governor and turbine, with 10 states, and one more for its acceleration limiter.
+A low value select takes the smallest of the speed control, the load limiter and the acceleration limiter.
+Equations checked against public block diagrams.
+
+```math
+\begin{align}
+T_{pelec} \dot{P}_e &= c \, \tau_e - P_e \tag{12a} \\
+T_{d,gov} \dot{x}_{g1} &= -\left(\frac{K_{d,gov}}{T_{d,gov}} e + x_{g1}\right) \tag{12b} \\
+\dot{x}_{g2} &= \frac{K_{i,gov}}{K_{p,gov}} (f_{sr} - x_{g2}) \tag{12c} \\
+\dot{x}_{g3} &= \text{clamp}\left(\frac{f_{sr} - x_{g3}}{T_{act}}, R_{close}, R_{open}\right) \tag{12d} \\
+T_b \dot{x}_{g4} &= \left(1 - \frac{T_c}{T_b}\right) K_{turb} (W_f(t - T_{eng}) - W_{fnl}) - x_{g4} \tag{12e} \\
+T_{f,load} \dot{x}_{g5} &= x_{g9} + \frac{T_{sa}}{T_{sb}} W_h - x_{g5} \tag{12f} \\
+\dot{x}_{g6} &= \frac{K_{i,load}}{K_{p,load}} (f_{sr} - x_{g6}) \tag{12g} \\
+\dot{x}_{g7} &= 0 \tag{12h} \\
+T_a \dot{x}_{g8} &= \Delta\omega - x_{g8} \tag{12i} \\
+T_{sb} \dot{x}_{g9} &= \left(1 - \frac{T_{sa}}{T_{sb}}\right) W_h - x_{g9} \tag{12j} \\
+T_l \dot{x}_{g10} &= f_{sel} - x_{g10} \tag{12k}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+\Delta\omega &= \omega - 1.0 \\
+c &= \frac{S_{machine}}{T_{rate}} \\
+e &= \text{clamp}\left(\text{deadband}(P_{ref} + x_{g7} - \Delta\omega - R \, s, -db, db), e_{min}, e_{max}\right) \\
+s &= \begin{cases} P_e & R_{select} = 1 \\ x_{g3} & R_{select} = -1 \\ 0 & R_{select} = 0 \end{cases} \\
+f_{srn} &= K_{p,gov} e + \frac{K_{d,gov}}{T_{d,gov}} e + x_{g1} + x_{g2} \\
+f_{srt} &= \min\left(1, K_{p,load} \left(\frac{L_{dref}}{K_{turb}} + W_{fnl} - x_{g5}\right) + x_{g6}\right) \\
+a &= \frac{\Delta\omega - x_{g8}}{T_a} \\
+f_{sra} &= \begin{cases} x_{g10} + K_a T_l (A_{set} - a) & K_a > 0 \text{ and } A_{set} > 0 \\ \infty & \text{otherwise} \end{cases} \\
+f_{sel} &= \min(f_{srn}, f_{srt}, f_{sra}) \\
+f_{sr} &= \text{clamp}(f_{sel}, V_{min}, V_{max}) \\
+W_f &= \begin{cases} x_{g3} & fuel\_flag = 0 \\ x_{g3} \, \omega & fuel\_flag = 1 \end{cases} \\
+W_h &= \begin{cases} W_f \, \omega^{D_m} & D_m < 0 \\ W_f & D_m \ge 0 \end{cases} \\
+P_m &= x_{g4} + \frac{T_c}{T_b} K_{turb} (W_f(t - T_{eng}) - W_{fnl}) - \max(D_m, 0) \Delta\omega \\
+\tau_m &= \frac{P_m}{c \, \omega}
+\end{align*}
+```
+
+The governor is in per unit of the turbine rating `T_rate`, in MW. With `T_rate = 0` it uses the base power of the machine, so ``c = 1``.
+
+  - The integrators (12c) and (12g) follow the selected signal ``f_{sr}``, which prevents windup. With a proportional gain of zero, the integrator takes the error times the integral gain, inside the valve limits.
+  - ``P_{ref}`` is the droop signal ``s`` times ``R``. The initialization sets it.
+  - The droop reads the electric torque ``\tau_e`` in place of the electric power. At nominal speed it is the terminal power plus the armature loss.
+  - The acceleration limiter does not act at rest. See [Acceleration Limiter](@ref).
+  - The model has no supervisory control, so `Ki_mw` must be zero and ``x_{g7}`` stays at zero. This gives an eigenvalue of zero.
+  - `Rselect = -2`, the droop from the governor output, is not available.
+  - `R_lim` has no effect.
+  - `T_act`, `K_turb` and `Ta` must be positive. `Tpelec` and `Tf_load` can be zero. `Td_gov`, `Tb` and `Tsb` can be zero if `Kd_gov`, `Tc` and `Tsa` are zero.
+  - A delay `T_eng` larger than zero needs a solver for [time delays](@ref "Delays").
+
+### Acceleration Limiter
+
+While the acceleration limiter acts, the fuel signal rises by ``K_a (A_{set} - a)`` per second, and falls if the acceleration ``a`` of the shaft is above ``A_{set}``.
+The published diagram writes this with the time step ``\Delta t`` of the simulator:
+
+```math
+f_{sra}(t) = f_{sel}(t - \Delta t) + K_a \Delta t (A_{set} - a(t))
+```
+
+A solver with a variable step has no such ``\Delta t``.
+Here the lag ``x_{g10}`` takes the place of the signal one step ago, with the time constant ``T_l`` = 1 ms in the place of ``\Delta t``.
+While the limiter acts, ``f_{sel} = f_{sra}``, so equation (12k) gives ``\dot{x}_{g10} = K_a (A_{set} - a)`` for each ``T_l``, and the result does not depend on the steps of the solver.
+
+  - The state `:x_g10` comes after the 10 states of the data. Without the limiter, for `Ka = 0` or `A_set = 0`, the simulation does not add it. Neither of them can be negative.
+  - The lag makes the limiter late by about 1 ms. Against the exact limiter this changes the power by up to 0.0001 pu after a step of the reference and 0.0025 pu after a fault next to the unit.
+  - At rest the limiter has a margin of only ``K_a T_l A_{set}``, 0.0001 pu with the usual data. So it acts in each event that raises the fuel signal faster than ``K_a (A_{set} - a)``, also a small one. With the usual data, a step of 0.02 of ``P_{ref}`` with ``R_{open} = 1`` gives up to 0.16 pu less power than without the limiter.
+  - The linear model leaves the limiter out, because it does not act at rest. The state adds one eigenvalue of ``-1 / T_l`` = -1000, which moves no other state.

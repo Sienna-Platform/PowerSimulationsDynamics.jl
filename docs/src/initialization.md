@@ -93,9 +93,12 @@ Do so also after a change of a control flag.
 [`Simulation!`](@ref) writes the set points of the equilibrium in the components of `sys`, and [`Simulation`](@ref) works on a copy, so `sys` keeps its values.
 
 With set points from `Simulation!`, a system starts at rest without initialization.
-The initialization also replaces `I_lr` of an `ST6B` whose field current limiter acts at the operating point, and `Simulation!` keeps the value in the `ext` of the exciter.
-Without this value, the start uses the data, and gives a warning if the limiter acts there.
-[`get_setpoints`](@ref) of the first simulation gives this value. A change of `I_lr` in the data goes before the value in `ext`.
+The initialization also replaces two parameters of the exciters, and `Simulation!` keeps their values in the `ext` of the exciter:
+
+  - `Ke` of an `IEEET1`, `ESDC1A` or `ESDC2A` with `Ke = 0`. Without this value, a start from given states is an error.
+  - `I_lr` of an `ST6B` whose field current limiter acts at the operating point. Without this value, the start uses the data, and gives a warning if the limiter acts there.
+
+[`get_setpoints`](@ref) of the first simulation gives both values. A change of the parameter in the data goes before the value in `ext`.
 
 ## Loads in the initial power flow
 

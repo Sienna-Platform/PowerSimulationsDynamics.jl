@@ -360,3 +360,5 @@ These corrections change the results of the model, or its start:
   - [Large Systems](@ref): the option `sparse_jacobian`, and KLU for `IDA`.
   - The second simulation of a session starts faster, because systems of all sizes share the compiled Jacobian of a model.
   - The option `power_flow` of [`Simulation`](@ref): start from your own power flow.
+  - Exciters: `IEEET1`, `ESDC1A`, `ESDC2A`, `ESAC6A`, `ESAC8B`, `ESST4B`, `EXAC1A`, `EXAC2`, `EXPIC1` and `EX4VSA`. `ST8C` can take its source from the terminal. See [Automatic Voltage Regulators (AVR)](@ref).
+  - Governors: `IEEETurbineGov1` and `GeneralGovModel`. See [Prime Movers and Turbine Governors (TG)](@ref).

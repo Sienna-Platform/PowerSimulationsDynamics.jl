@@ -294,3 +294,317 @@ V_{r1} = \max((I_{lr} K_{ci} - X_{ad} I_{fd}) K_{lr}, V_{r_{min}})
   - Current limiting is active when field current exceeds the reference value ``I_{lr}``
   - The exciter output is the minimum of voltage-limited and current-limited values
   - If the current limiter is active at the operating point, the simulation uses ten times the field current as ``I_{lr}``, with a warning. The data of the user does not change
+
+## Excitation System IEEET1 [`PowerSystems.IEEET1`](@extref)
+
+The IEEE Type 1 DC exciter of 1968, with 4 states.
+Equations checked against public block diagrams.
+
+```math
+\begin{align}
+T_r \dot{V}_t &= V_h - V_t \tag{10a} \\
+T_a \dot{V}_{r1} &= K_a (V_{ref} + V_s - V_t - V_F) - V_{r1} \tag{10b} \\
+T_e \dot{V}_f &= V_r - K_e V_f - S(V_f) \tag{10c} \\
+T_f \dot{V}_{r2} &= -V_F \tag{10d}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+V_F &= V_{r2} + \frac{K_f}{T_f} V_f \\
+V_r &= \text{clamp}(V_{r1}, V_{r_{min}}, V_{r_{max}}) \\
+S(V_f) &= \left\{\begin{array}{cl} B (V_f - A)^2 & \text{ if } V_f > A \\ 0 & \text{otherwise} \end{array} \right.
+\end{align*}
+```
+
+``V_{r1}`` has a non-windup limit, ``V_h`` is the terminal voltage, ``V_s`` is the PSS output and ``A, B`` are the saturation coefficients.
+
+  - `Te`, `Tf` and `Ka` must be positive.
+  - `Ke = 0` selects the PSS/E automatic setting: ``K_e = V_{r_{max}}/(10 V_{f0}) - S(V_{f0})/V_{f0}``. The simulation keeps the computed value to itself, so your system keeps `Ke = 0`, and each simulation computes it again.
+  - `Vr_lim.max = 0` (PSS/E automatic limit) is not supported.
+  - Set both `Se` to zero for no saturation. A single zero gives an error.
+  - `switch` has no effect.
+
+## Excitation System ESDC1A [`PowerSystems.ESDC1A`](@extref)
+
+The IEEE Type DC1A exciter, with 5 states: IEEET1 with a lead-lag before the regulator.
+Equations checked against public block diagrams.
+
+```math
+\begin{align}
+T_r \dot{V}_t &= V_h - V_t \tag{11a} \\
+T_b \dot{V}_{r1} &= \left(1 - \frac{T_c}{T_b}\right) V_{in} - V_{r1} \tag{11b} \\
+T_a \dot{V}_{r2} &= K_a \left(V_{r1} + \frac{T_c}{T_b} V_{in}\right) - V_{r2} \tag{11c} \\
+T_e \dot{V}_f &= V_r - K_e V_f - S(V_f) \tag{11d} \\
+T_f \dot{V}_{r3} &= -V_F \tag{11e}
+\end{align}
+```
+
+with ``V_{in} = V_{ref} + V_s - V_t - V_F``, ``V_F = V_{r3} + \frac{K_f}{T_f} V_f``, ``V_r = \text{clamp}(V_{r2}, V_{r_{min}}, V_{r_{max}})`` and ``S`` as in IEEET1.
+
+``V_{r2}`` has a non-windup limit and ``V_f`` has a non-windup lower limit of 0.
+The notes of IEEET1 apply, and `Tb = 0` needs `Tc = 0`.
+The underexcitation limiter input of the standard is not modeled.
+
+## Excitation System ESDC2A [`PowerSystems.ESDC2A`](@extref)
+
+The IEEE Type DC2A exciter.
+It is ESDC1A, equations (11a) to (11e), with regulator limits proportional to the terminal voltage ``V_h`` (not the sensed ``V_t``):
+
+```math
+V_r = \text{clamp}(V_{r2}, V_h V_{r_{min}}, V_h V_{r_{max}})
+```
+
+Equations checked against public block diagrams.
+``V_{r2}`` follows its limits when the terminal voltage changes.
+
+## Excitation System ESAC6A [`PowerSystems.ESAC6A`](@extref)
+
+The IEEE Type AC6A exciter, an alternator with a rectifier, with 5 states.
+Equations checked against public block diagrams.
+
+```math
+\begin{align}
+T_r \dot{V}_m &= V_h - V_m \tag{12a} \\
+T_a \dot{V}_{r1} &= K_a \left(1 - \frac{T_k}{T_a}\right) V_{in} - V_{r1} \tag{12b} \\
+T_b \dot{V}_{r2} &= \left(1 - \frac{T_c}{T_b}\right) y_1 - V_{r2} \tag{12c} \\
+T_e \dot{V}_e &= V_R - V_{FE} \tag{12d} \\
+T_h \dot{V}_{r3} &= \left(1 - \frac{T_j}{T_h}\right) V_H - V_{r3} \tag{12e}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+V_{in} &= V_{ref} + V_s - V_m \\
+y_1 &= V_{r1} + K_a \frac{T_k}{T_a} V_{in} \\
+V_A &= \text{clamp}\left(V_{r2} + \frac{T_c}{T_b} y_1, V_{a_{min}}, V_{a_{max}}\right) \\
+V_{FE} &= K_d X_{ad}I_{fd} + K_e V_e + S(V_e) \\
+V_H &= \text{clamp}(K_h (V_{FE} - V_{FE_{lim}}), 0, V_{H_{max}}) \\
+V_R &= \text{clamp}\left(V_A - V_{r3} - \frac{T_j}{T_h} V_H, V_h V_{r_{min}}, V_h V_{r_{max}}\right) \\
+V_f &= V_e f\left(\frac{K_c X_{ad}I_{fd}}{V_e}\right)
+\end{align*}
+```
+
+``S`` is as in IEEET1, and ``f`` is the rectifier function of ESAC1A.
+``f`` jumps by 1.5e-4 at ``I_N = 0.433``, so a start at that point is not exact, and the states drift.
+In one case, the residual of the start was 4e-5, and the states drifted by 1e-4.
+Other data give other values.
+
+The limits of ``V_A`` are non-windup limits of a lead-lag block, with the rule of [Limiters](@ref).
+They hold ``V_{r2}`` only while ``y_1`` is outside the limits.
+``V_e`` has a non-windup lower limit of 0.
+The limits of ``V_R`` follow the terminal voltage ``V_h``, not the sensed ``V_m``.
+`Ta = 0`, `Tb = 0` and `Th = 0` need a zero lead time constant in the same block.
+
+ESAC6A reads the field current of the machine, like the other exciters with a rectifier or a field current limiter.
+See [Field Current](@ref) for its equation in each machine model.
+
+## Excitation System ESAC8B [`PowerSystems.ESAC8B`](@extref)
+
+The IEEE Type AC8B exciter in its PTI form, a PID controller with a simple exciter, with 5 states.
+Equations checked against public block diagrams.
+
+```math
+\begin{align}
+T_r \dot{V}_m &= V_h - V_m \tag{13a} \\
+\dot{x}_i &= V_{in} \tag{13b} \\
+T_d \dot{x}_d &= -\left(\frac{K_d}{T_d} V_{in} + x_d\right) \tag{13c} \\
+T_a \dot{V}_r &= K_a \left(K_p V_{in} + K_i x_i + \frac{K_d}{T_d} V_{in} + x_d\right) - V_r \tag{13d} \\
+T_e \dot{E}_{fd} &= \text{clamp}(V_r, V_{r_{min}}, V_{r_{max}}) - K_e E_{fd} - S(E_{fd}) \tag{13e}
+\end{align}
+```
+
+with ``V_{in} = V_{ref} + V_s - V_m``, ``V_f = E_{fd}`` and ``S`` as in IEEET1.
+
+``V_r`` has a non-windup limit and ``E_{fd}`` has a non-windup lower limit of 0.
+``x_i`` has no limit in this form, so it winds up while ``V_r`` is at a limit.
+
+  - `Kd > 0` needs `Td > 0`, and `Ki = 0` needs `Kp > 0`.
+  - `Ki = 0` keeps ``x_i`` at zero, and gives an eigenvalue of zero.
+  - The GE and IEEE forms of this exciter use the same parameter names with another diagram. Their data does not fit this model.
+
+## Excitation System ESST4B [`PowerSystems.ESST4B`](@extref)
+
+The IEEE Type ST4B exciter, a static exciter with a voltage regulator and an inner field voltage regulator, with 4 states.
+Equations checked against public block diagrams.
+
+```math
+\begin{align}
+T_r \dot{V}_t &= V_h - V_t \tag{14a} \\
+\dot{V}_{r1} &= V_{in} \tag{14b} \\
+T_a \dot{V}_{r2} &= \text{clamp}(K_{pr} V_{in} + K_{ir} V_{r1}, V_{r_{min}}, V_{r_{max}}) - V_{r2} \tag{14c} \\
+\dot{V}_m &= V_{r2} - K_g V_f \tag{14d}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+V_{in} &= V_{ref} + V_s - V_t \\
+V_E &= \left|\bar{K}_p \bar{V} + j (K_i + \bar{K}_p X_l) \bar{I}\right|, \quad \bar{K}_p = K_p e^{j \theta_p} \\
+V_B &= \min\left(V_E f\left(\frac{K_c X_{ad}I_{fd}}{V_E}\right), V_{B_{max}}\right) \\
+V_f &= V_B \, \text{clamp}\left(\frac{K_{pm} V_{r2} + K_{im} V_m}{1 + K_{pm} K_g V_B}, V_{m_{min}}, V_{m_{max}}\right)
+\end{align*}
+```
+
+``f`` is the rectifier function of ESAC1A.
+The division in ``V_f`` solves the algebraic loop of the inner regulator with the feedback ``K_g V_f``.
+
+``\bar{V}`` and ``\bar{I}`` are the phasors of the terminal voltage and of the current that the machine gives, per unit of the machine.
+
+``V_{r1}`` and ``V_m`` hold while the output of their regulator is at a limit and their input pushes it out.
+
+  - `K_ir = 0` needs `K_pr > 0`, and `K_im = 0` needs `K_pm > 0`. The unused state stays at zero, and gives an eigenvalue of zero.
+  - ``K_g V_f`` has no upper limit.
+
+## Excitation System EXAC1A [`PowerSystems.EXAC1A`](@extref)
+
+The modified IEEE Type AC1 exciter, an alternator with a rectifier, with 5 states.
+It is EXAC1 with the rate feedback from the field voltage.
+Equations checked against public block diagrams.
+
+```math
+\begin{align}
+T_r \dot{V}_m &= V_h - V_m \tag{15a} \\
+T_b \dot{V}_{r1} &= \left(1 - \frac{T_c}{T_b}\right) V_{in} - V_{r1} \tag{15b} \\
+T_a \dot{V}_{r2} &= K_a \left(V_{r1} + \frac{T_c}{T_b} V_{in}\right) - V_{r2} \tag{15c} \\
+T_e \dot{V}_e &= V_R - V_{FE} \tag{15d} \\
+T_f \dot{V}_{r3} &= -V_F \tag{15e}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+V_{in} &= V_{ref} + V_s - V_m - V_F \\
+V_F &= V_{r3} + \frac{K_f}{T_f} V_f \\
+V_A &= \text{clamp}(V_{r2}, V_{a_{min}}, V_{a_{max}}) \\
+V_R &= \text{clamp}(V_A, V_{r_{min}}, V_{r_{max}}) \\
+V_{FE} &= K_d X_{ad}I_{fd} + K_e V_e + S(V_e) \\
+V_f &= V_e f\left(\frac{K_c X_{ad}I_{fd}}{V_e}\right)
+\end{align*}
+```
+
+``S`` is as in IEEET1, and ``f`` is the rectifier function of ESAC1A.
+``V_{r2}`` has a non-windup limit, and ``V_e`` has a non-windup lower limit of 0.
+
+  - The public diagrams have one pair of limits, on the amplifier. Set `Va_lim` and `Vr_lim` to this pair.
+  - `Ka`, `Te` and `Tf` must be positive, and `Tb = 0` needs `Tc = 0`.
+  - The note of ESAC6A on the start applies.
+
+## Excitation System EXAC2 [`PowerSystems.EXAC2`](@extref)
+
+The IEEE Type AC2 exciter of 1981, an alternator with a rectifier and a field current limiter, with 5 states.
+Equations checked against public block diagrams.
+
+It has equations (15a) to (15e) of EXAC1A, with another rate feedback and another path to the exciter:
+
+```math
+\begin{align*}
+V_F &= V_{r3} + \frac{K_f}{T_f} V_{FE} \\
+V_L &= K_l (V_{lr} - V_{FE}) \\
+V_R &= \text{clamp}\left(K_b \min(V_A - K_h V_{FE}, V_L), V_{r_{min}}, V_{r_{max}}\right)
+\end{align*}
+```
+
+``V_L`` limits the field current of the exciter: it takes the control when it is lower than ``V_A - K_h V_{FE}``.
+The limit of ``V_R`` acts only on the output.
+
+  - `Ka`, `Kb`, `Te` and `Tf` must be positive, and `Tb = 0` needs `Tc = 0`.
+  - The build fails if the field current limiter is active at the operating point, because the voltage reference then has no effect.
+  - The note of ESAC6A on the start applies.
+
+## Excitation System EXPIC1 [`PowerSystems.EXPIC1`](@extref)
+
+A proportional-integral exciter with a filter, an optional source voltage and an optional rotating exciter, with 6 states.
+Equations checked against public block diagrams.
+
+```math
+\begin{align}
+T_r \dot{V}_m &= V_h - V_m \tag{16a} \\
+\dot{V}_{r1} &= V_{in} \tag{16b} \\
+T_d \dot{V}_{r2} &= \left(1 - \frac{T_{a3}}{T_d}\right) V_A - V_{r2} \tag{16c} \\
+T_e \dot{V}_f &= E_0 - K_e V_f - S(V_f) \tag{16d} \\
+T_{f1} \dot{V}_{r3} &= V_R - V_{r3} \tag{16e} \\
+T_{f2} \dot{V}_{r4} &= -V_F \tag{16f}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+V_F &= V_{r4} + \frac{K_f}{T_{f2}} V_{r3} \\
+V_{in} &= V_{ref} + V_s - V_m - V_F \\
+V_A &= \text{clamp}(K_a T_a V_{in} + K_a V_{r1}, V_{a_{min}}, V_{a_{max}}) \\
+V_R &= \text{clamp}\left(V_{r2} + \frac{T_{a3}}{T_d} V_A, V_{r_{min}}, V_{r_{max}}\right) \\
+V_E &= \left|K_p \bar{V} + j K_i \bar{I}\right| \\
+V_B &= V_E f\left(\frac{K_c X_{ad}I_{fd}}{V_E}\right) \\
+E_0 &= \text{clamp}(V_B V_R, E_{fd_{min}}, E_{fd_{max}})
+\end{align*}
+```
+
+``T_d`` is the one of `Ta_2` and `Ta_4` that is not zero.
+``\bar{V}`` and ``\bar{I}`` are as in ESST4B.
+``S`` is as in IEEET1, and ``f`` is the rectifier function of ESAC1A.
+``V_{r1}`` holds while the output of the regulator is at a limit and its input pushes it out.
+The limits of ``V_R`` and ``E_0`` act only on the output, as in the diagram.
+They do not stop the integrator, so ``V_{r1}`` continues until ``V_A`` is at its limit, and the exciter can leave a limit of ``V_R`` or ``E_0`` seconds late.
+A `Va_lim` near `Vr_lim` makes this time shorter.
+
+  - `Ta` is the lead time constant of the regulator, not a lag.
+  - `Ta_2` or `Ta_4` must be zero, because the data type has one state for the two lags. Other values give an error at the build.
+  - With `Te = 0` the field voltage is ``E_0``, and `Ke` and the saturation have no effect.
+  - With `Kp = 0` and `Ki = 0` the source voltage ``V_B`` is 1.
+  - `Ka` must be positive, `Ta_2 = Ta_4 = 0` needs `Ta_3 = 0`, and `Kf > 0` needs one of `Tf_1` and `Tf_2` above zero. With `Tf_2 = 0`, the two feedback time constants change places.
+
+## Excitation System EX4VSA [`PowerSystems.EX4VSA`](@extref)
+
+A simple exciter for voltage stability studies, with 3 states: a lead-lag regulator, a first-order exciter, and a limiter that takes over the regulator input after a delay when the field current is too high.
+No public document describes a model with this name.
+The equations are those of the model [GENERIC1](https://stepss.sps-lab.org/models/exciters/generic/) of the STEPSS documentation (CC BY 4.0), which has the same list of parameters, without its stabilizer.
+The [slides of T. Van Cutsem on the Nordic test system](https://orbi.uliege.be/bitstream/2268/171162/2/14PESGM0110.pdf) have a similar limiter.
+Its timer has no upper limit, so it lets go later, and it acts from ``x_{oel} = 0`` and not only above it.
+
+```math
+\begin{align}
+T_b \dot{V}_{ll} &= G \left(1 - \frac{T_a}{T_b}\right) V_{in} - V_{ll} \tag{17a} \\
+T_e \dot{V}_{ex} &= V_{ll} + G \frac{T_a}{T_b} V_{in} - V_{ex} \tag{17b} \\
+\dot{x}_{oel} &= \begin{cases}
+-1 & \Delta I < d \\
+0 & d \le \Delta I < 0 \\
+f + S_{par} \Delta I & \Delta I \ge 0
+\end{cases} \tag{17c}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+\Delta I &= X_{ad}I_{fd} - I_{flim} \\
+V_{err} &= V_{ref} + V_s - V_h \\
+V_{in} &= \begin{cases}
+V_{err} & x_{oel} \le 0 \\
+\min(V_{err}, K_2 \Delta I) & x_{oel} > 0
+\end{cases} \\
+V_f &= V_{ex}
+\end{align*}
+```
+
+``V_{ex}`` has the non-windup limits `E_lim`, and the timer ``x_{oel}`` has the non-windup limits `Oel_lim`.
+The timer starts at its lower limit, so a constant ``\Delta I \ge 0`` gives the delay ``-O_{el_{min}} / (f + S_{par} \Delta I)``: a fixed one for ``S_{par} = 0``, and an inverse-time one for ``S_{par} > 0``.
+The solver stops at each change of the rate of the timer, and when the limiter starts and stops to act.
+
+  - `d` and `K2` must be negative, and `f` and `Spar` cannot be negative or both zero. The limits need `Oel_min < 0 < Oel_max`.
+  - `K1` is not used, and the build warns if it is not zero.
+  - `Iflim` is in the base of the field current ``X_{ad}I_{fd}``.
+  - In the steady state, the limiter gives ``\Delta I = V_f / (G K_2)``. If this is below `d`, the timer runs down and the limiter lets go and acts again in a cycle.
+  - If the field current is above `Iflim` at the start, the build warns. The start is then not steady, because the timer runs from the start.
+  - `G` must be positive, and `Tb = 0` needs `Ta = 0`.
