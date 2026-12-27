@@ -694,3 +694,57 @@ get_coi_rocof_series(
     _sample_times(dt),
     unique_timestamps,
 )
+
+# The current of the battery follows the voltage.
+_internal_impedance(::PSY.ActiveOuterBESSController, ::Any, ::Any) = nothing
+
+# The current of the inverter follows the voltage.
+_internal_impedance(::PSY.ActiveRenewableControllerAD, ::Any, ::Any) = nothing
+
+# The internal voltage behind the coupling impedance turns at the frequency of the droop.
+_internal_impedance(device::PSY.REGFMA1) = _coupling_impedance(device)
+
+function compute_frequency(
+    res::SimulationResults,
+    device::PSY.REGFMA1,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    name = PSY.get_name(device)
+    state(s) = post_proc_state_series(res, (name, s), dt, unique_timestamps)
+    ts, Pinv = state(:Pinv)
+    _, x_Pmax = state(:x_Pmax)
+    _, x_Pmin = state(:x_Pmin)
+    P_ref = _reference_series(res, name, :P_ref, PSY.get_P_ref(device), ts)
+    ω0 = _frequency_ref_pu(device, PSY.get_frequency(get_system(res)))
+    ω_ref = _reference_series(res, name, :ω_ref, ω0, ts)
+    Δω = first.(_frequency_droop.(Ref(device), Pinv, x_Pmax, x_Pmin, P_ref))
+    return ts, ω_ref .+ Δω
+end
+
+_internal_impedance(device::PSY.REGFMB1) = complex(PSY.get_Re(device), PSY.get_XL(device))
+
+# At the active current limit, `ω_m` is not the speed of the internal voltage.
+_inertias(device::PSY.REGFMB1) = ((nothing, PSY.get_H(device)),)
+
+# Speed of the internal voltage. It is the virtual speed `ω_m` while the angle is free, and the
+# speed of the PLL plus that of the limit while the active current limit holds the angle.
+function compute_frequency(
+    res::SimulationResults,
+    device::PSY.REGFMB1,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    name = PSY.get_name(device)
+    _, V_R, V_I, _, _ =
+        post_proc_voltage_current_series(res, name, dt, unique_timestamps)
+    ts, states = _states_series(res, device, dt, unique_timestamps)
+    ω0 = 2 * π * PSY.get_frequency(get_system(res))
+    ω = map(states, V_R, V_I) do x, V_r, V_i
+        Id_max, _ = _current_limits(device, x[2], x[3])
+        Δω_PLL, _, speed_PLL = _pll(device, x, complex(V_r, V_i))
+        _, dδ_dt = _internal_angle(device, x, Id_max, Δω_PLL, ω0)
+        return 1.0 + speed_PLL + dδ_dt / ω0
+    end
+    return ts, ω
+end

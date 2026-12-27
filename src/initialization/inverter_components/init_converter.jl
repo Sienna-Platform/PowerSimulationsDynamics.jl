@@ -164,3 +164,50 @@ function initialize_converter!(
     inner_vars[Iq_ic_var] = -Iq
     return
 end
+
+function initialize_converter!(
+    device_states,
+    ::PSY.StaticInjection,
+    ::OperatingPoint,
+    dynamic_device::DynamicWrapper{<:REGCInverter},
+    inner_vars::AbstractVector,
+)
+    converter = PSY.get_converter(dynamic_device)
+    Z = _source_impedance(PSY.get_filter(dynamic_device))
+    V0 = complex(inner_vars[Vr_filter_var], inner_vars[Vi_filter_var])
+    I0 = complex(inner_vars[Ir_cnv_var], inner_vars[Ii_cnv_var])
+    Vm, δ = abs(V0), angle(V0)
+    I = I0 * cis(-δ)
+    E = Vm + Z * I
+    check_start_limits(
+        dynamic_device,
+        "current of its RenewableEnergyConverterTypeC",
+        abs(I),
+        (0.0, PSY.get_I_max(converter)),
+    )
+    check_start_limits(
+        dynamic_device,
+        "terminal voltage of its RenewableEnergyConverterTypeC",
+        Vm,
+        (PSY.get_V_frz(converter), Inf),
+    )
+
+    start = Dict(
+        :Vmeas => Vm,
+        :ξ_Ip => real(I),
+        :ξ_Iq => -imag(I),
+        :Ed => real(E),
+        :Eq => imag(E),
+        :ξ_pll => 0.0,
+        :δ_pll => δ,
+        :Ip => real(I),
+        :Iq => -imag(I),
+        :Ip_rl => PSY.get_Rate_Flag(converter) ? real(I) * Vm : real(I),
+        :Iq_rl => -imag(I),
+    )
+    local_ix = get_local_state_ix(dynamic_device, PSY.RenewableEnergyConverterTypeC)
+    device_states[local_ix] .= getindex.(Ref(start), PSY.get_states(converter))
+    inner_vars[Id_ic_var] = real(I)
+    inner_vars[Iq_ic_var] = -imag(I)
+    return
+end

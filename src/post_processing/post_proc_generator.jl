@@ -1501,3 +1501,18 @@ function _mechanical_torque(
     ts, τm = post_proc_state_series(res, (name, :τm), dt, unique_timestamps)
     return ts, τm
 end
+
+function _field_voltage(
+    avr::PSY.ESST3A,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, Vm = post_proc_state_series(res, (name, :Vm), dt, unique_timestamps)
+    _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
+    V, I = _terminal_phasor_series(res, name, dt, unique_timestamps)
+    V_E = _compound_source_voltage.(Ref(avr), V, I)
+    V_B = _source_voltage.(Ref(avr), V_E, Ifd)
+    return ts, V_B .* clamp.(Vm, PSY.get_Vm_lim(avr)...)
+end

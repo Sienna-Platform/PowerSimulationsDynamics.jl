@@ -239,10 +239,13 @@ function _check_inverter_data(
     device::PSY.DynamicInverter,
 )
     name, reactive = PSY.get_name(device), get_reactive_power_control(outer)
+    active = get_active_power_control(outer)
+    _check_plant_flag(active, reactive, name)
+    PSY.get_Plant_Flag(active) || return
     T_fv = PSY.get_T_fv(reactive)
     T_fv > 0.0 ||
         error("Device $name: T_fv = $T_fv of its plant control must be above zero.")
-    _warn_plant_data(get_active_power_control(outer), reactive, name)
+    _warn_plant_data(active, reactive, name)
     return
 end
 
@@ -284,38 +287,279 @@ function is_valid(device::PSY.AggregateDistributedGenerationA)
     return
 end
 
-# PowerSystems has these fields, and the models do not use them: without an error the results
-# would be wrong.
-_check_data_without_model(::PSY.DynamicInjection) = nothing
-
-function _check_data_without_model(device::PSY.DynamicGenerator)
-    _refuse_data(device, "R_comp", !iszero(PSY.get_R_comp(device)))
-    _refuse_data(device, "X_comp", !iszero(PSY.get_X_comp(device)))
-    return
-end
-
-function _check_data_without_model(device::PSY.DynamicInverter)
-    _check_data_without_model(device, PSY.get_active_power_control(device))
-    _check_data_without_model(device, PSY.get_reactive_power_control(device))
-    _check_data_without_model(device, PSY.get_inner_control(device))
-    return
-end
-
-_check_data_without_model(::PSY.DynamicInverter, ::PSY.DynamicInverterComponent) = nothing
-
-_check_data_without_model(
-    device::PSY.DynamicInverter,
-    control::Union{PSY.ActiveRenewableControllerAB, PSY.ReactiveRenewableControllerAB},
-) = _refuse_data(device, "Plant_Flag", !PSY.get_Plant_Flag(control))
-
-_check_data_without_model(device::PSY.DynamicInverter, control::PSY.RECurrentControlB) =
-    _refuse_data(device, "Ke", !iszero(PSY.get_Ke(control)))
-
-function _refuse_data(device, field, is_used::Bool)
-    is_used || return
-    throw(
+# Errors for the flag and the gains that both outer controls of a plant control have
+function _check_plant_flag(active, reactive, name)
+    PSY.get_Plant_Flag(active) == PSY.get_Plant_Flag(reactive) || throw(
         IS.ConflictingInputsError(
-            "Device $(PSY.get_name(device)) uses the field `$field`, which has no model in this version.",
+            "Device $name: Plant_Flag is $(PSY.get_Plant_Flag(active)) in its $(nameof(typeof(active))) and $(PSY.get_Plant_Flag(reactive)) in its $(nameof(typeof(reactive))). Use the same value.",
         ),
     )
+    PSY.get_Plant_Flag(active) || return
+    gains = (
+        PSY.get_K_pg(active),
+        PSY.get_K_ig(active),
+        PSY.get_K_p(reactive),
+        PSY.get_K_i(reactive),
+    )
+    all(iszero, gains) && throw(
+        IS.ConflictingInputsError(
+            "Device $name: Plant_Flag = true, and K_pg, K_ig, K_p and K_i of its plant control are zero. Give the data of the plant control, or use Plant_Flag = false.",
+        ),
+    )
+    return
+end
+
+# The control of REEC_D divides by these values. A power factor replaces its reactive part.
+function _check_plant_control(active, reactive, name)
+    _check_plant_flag(active, reactive, name)
+    PSY.get_Plant_Flag(active) || return
+    for (is_used, control, limit, getters) in (
+        (
+            PSY.get_Freq_Flag(active),
+            active,
+            "fe_lim",
+            (PSY.get_K_ig, PSY.get_T_p, PSY.get_T_g),
+        ),
+        (
+            !PSY.get_PF_Flag(reactive),
+            reactive,
+            "e_lim",
+            (PSY.get_K_i, PSY.get_T_fltr, PSY.get_T_fv),
+        ),
+    )
+        is_used || continue
+        for getter in getters
+            value = getter(control)
+            advice = if getter == first(getters)
+                " For a plant control without this part, set it to 1.0 and $limit to (min = 0.0, max = 0.0), which holds the output."
+            else
+                ""
+            end
+            value > 0.0 || throw(
+                IS.ConflictingInputsError(
+                    "Device $name: $(chopprefix(string(nameof(getter)), "get_")) = $value of its plant control must be above zero.$advice",
+                ),
+            )
+        end
+    end
+    _warn_plant_data(active, reactive, name)
+    return
+end
+
+function _check_bess_inner_control(inner::PSY.RECurrentControlB, name)
+    PSY.get_Q_Flag(inner) || return
+    throw(
+        IS.ConflictingInputsError(
+            "Device $name: the battery plant control needs Q_Flag = false in its RECurrentControlB. With Q_Flag = true, the current control follows a voltage reference that this plant control does not give.",
+        ),
+    )
+end
+
+_check_bess_inner_control(inner::PSY.InnerControl, name) = throw(
+    IS.ConflictingInputsError(
+        "Device $name: the battery plant control needs a RECurrentControlB. A $(nameof(typeof(inner))) takes other signals.",
+    ),
+)
+
+_check_bess_frequency(::PSY.ReferenceFrameRotation, FL_P, name) = nothing
+
+function _check_bess_frequency(::PSY.FixedFrequency, FL_P, name)
+    iszero(FL_P) && return
+    throw(
+        IS.ConflictingInputsError(
+            "Device $name: the battery plant control with FL_P = $FL_P acts on the frequency that the inverter measures, and a FixedFrequency does not measure it. Use a PLL, such as KauraPLL or ReducedOrderPLL.",
+        ),
+    )
+end
+
+function _check_inverter_data(
+    outer_control::BESSOuterControl,
+    device::PSY.DynamicInverter,
+)
+    name = PSY.get_name(device)
+    active = get_active_power_control(outer_control)
+    _check_bess_inner_control(PSY.get_inner_control(device), name)
+    _check_bess_frequency(
+        PSY.get_reference_frame_rotation(device),
+        PSY.get_FL_P(active),
+        name,
+    )
+    # `P_lim` also limits the changes of the power, and `dP_lim` must let the reference rest.
+    for (limits, (low, high)) in
+        (("P_lim", PSY.get_P_lim(active)), ("dP_lim", PSY.get_dP_lim(active)))
+        low <= 0.0 <= high || throw(
+            IS.ConflictingInputsError(
+                "Device $name: the limits $limits = ($low, $high) of the battery plant control must contain zero.",
+            ),
+        )
+    end
+    return
+end
+
+_command_limit(control::PSY.RECurrentControlD) = PSY.get_I_max(control)
+
+# The three parts of REEC_D work only together.
+_works_with(::PSY.ActiveRenewableControllerAD, ::PSY.ReactiveRenewableControllerAD) = true
+
+_works_with(::PSY.ActiveRenewableControllerAD, ::PSY.ReactivePowerControl) = false
+
+_works_with(::PSY.ActivePowerControl, ::PSY.ReactiveRenewableControllerAD) = false
+
+_gives_references(::PSY.ActiveRenewableControllerAD, ::PSY.RECurrentControlD) = true
+
+_gives_references(::PSY.ActiveRenewableControllerAD, ::PSY.InnerControl) = false
+
+_gives_references(::PSY.ActivePowerControl, ::PSY.RECurrentControlD) = false
+
+function _check_inverter_data(outer::RECDOuterControl, device::PSY.DynamicInverter)
+    name = PSY.get_name(device)
+    inner = PSY.get_inner_control(device)
+    control = get_reactive_power_control(outer)
+    _check_plant_control(get_active_power_control(outer), control, name)
+    PSY.get_P_Flag(get_active_power_control(outer)) && throw(
+        IS.ConflictingInputsError(
+            "Device $name: P_Flag = true of its ActiveRenewableControllerAD needs the speed of a wind turbine, and an inverter does not have it. Use P_Flag = false.",
+        ),
+    )
+    PSY.get_PF_Flag(control) &&
+        _has_voltage_reference(control, inner) &&
+        throw(
+            IS.ConflictingInputsError(
+                "Device $name: it has PF_Flag = true and Q_Flag = true with V_Flag = false, so a power factor would give a voltage reference. Use V_Flag = true or Q_Flag = false.",
+            ),
+        )
+    PSY.get_V_Flag(control) &&
+        !PSY.get_Q_Flag(inner) &&
+        throw(
+            IS.ConflictingInputsError(
+                "Device $name: V_Flag = true of its ReactiveRenewableControllerAD has no effect with Q_Flag = false of its RECurrentControlD, and its integrator would drift: set V_Flag = false, which is the same model.",
+            ),
+        )
+    return
+end
+
+function _check_inverter_data(control::PSY.RECurrentControlD, device::PSY.DynamicInverter)
+    name = PSY.get_name(device)
+    0.0 <= PSY.get_Ke(control) <= 1.0 || throw(
+        IS.ConflictingInputsError(
+            "Device $name: Ke = $(PSY.get_Ke(control)) of its RECurrentControlD must be between 0 and 1.",
+        ),
+    )
+    min(PSY.get_T_hld2(control), PSY.get_T_blk(control)) < 0.0 && throw(
+        IS.ConflictingInputsError(
+            "Device $name: T_hld2 and T_blk of its RECurrentControlD must not be negative.",
+        ),
+    )
+    iszero(PSY.get_T_rv(control)) &&
+        _has_sides(control) &&
+        throw(
+            IS.ConflictingInputsError(
+                "Device $name: its RECurrentControlD has T_rv = 0. The current that the voltage dip logic and the block change would then step the voltage that they measure. Use T_rv > 0.",
+            ),
+        )
+    for table in (PSY.get_VDL_q(control), PSY.get_VDL_p(control))
+        issorted(table; by = point -> point.x, lt = <=) || throw(
+            IS.ConflictingInputsError(
+                "Device $name: the voltages of a VDL table of its RECurrentControlD must increase from each point to the next one.",
+            ),
+        )
+    end
+    any(point -> point.y < 0.0, PSY.get_VDL_p(control)) && throw(
+        IS.ConflictingInputsError(
+            "Device $name: the table VDL_p of its RECurrentControlD has a current below zero. The limit of the active current must not be negative.",
+        ),
+    )
+    return
+end
+
+_source_impedance(filter::PSY.RLFilter) = complex(PSY.get_rf(filter), PSY.get_lf(filter))
+
+_check_source_impedance(::PSY.Filter, name) = throw(
+    IS.ConflictingInputsError(
+        "Device $name: the converter RenewableEnergyConverterTypeC needs an RLFilter, which holds its source impedance.",
+    ),
+)
+
+function _check_source_impedance(filter::PSY.RLFilter, name)
+    iszero(_source_impedance(filter)) || return
+    throw(
+        IS.ConflictingInputsError(
+            "Device $name: the converter RenewableEnergyConverterTypeC needs a source impedance above zero in its RLFilter.",
+        ),
+    )
+end
+
+# Current limit of an electrical control that has one
+_command_limit(::PSY.InnerControl) = 0.0
+
+_command_limit(control::PSY.RECurrentControlB) = PSY.get_I_max(control)
+
+function _check_inverter_data(
+    converter::PSY.RenewableEnergyConverterTypeC,
+    device::PSY.DynamicInverter,
+)
+    name = PSY.get_name(device)
+    _check_source_impedance(PSY.get_filter(device), name)
+    for (field, limits) in
+        (("w_lim", PSY.get_w_lim(converter)), ("Iqr_lims", PSY.get_Iqr_lims(converter)))
+        limits.min <= 0.0 <= limits.max || throw(
+            IS.ConflictingInputsError(
+                "Device $name: $field = $limits of its RenewableEnergyConverterTypeC must have a minimum of zero or less and a maximum of zero or more.",
+            ),
+        )
+    end
+    I_max, limit = PSY.get_I_max(converter), _command_limit(PSY.get_inner_control(device))
+    I_max < limit &&
+        @warn "Device $name: I_max = $I_max of its RenewableEnergyConverterTypeC is below I_max = $limit of its electrical control. The WECC memo asks for consistent values, and the current can swing slowly at the limit."
+    return
+end
+
+_label(device) = "$(nameof(typeof(device))) $(PSY.get_name(device))"
+
+function _check_parameter(device, is_right::Bool, text)
+    is_right && return
+    throw(IS.ConflictingInputsError("$(_label(device)) needs $text."))
+end
+
+_check_coupling_reactance(device) = _check_parameter(
+    device,
+    PSY.get_XL(device) > 0.0,
+    "a coupling reactance `XL` above zero",
+)
+
+is_valid(device::PSY.REGFMA1) = _check_coupling_reactance(device)
+
+function is_valid(device::PSY.REGFMB1)
+    _check_coupling_reactance(device)
+    require(is_right, text) = _check_parameter(device, is_right, text)
+    XL, ImaxSS = PSY.get_XL(device), PSY.get_ImaxSS(device)
+    require(PSY.get_H(device) > 0.0, "an inertia constant `H` above zero")
+    require(
+        !PSY.get_FFlag(device) || PSY.get_mp(device) > 0.0,
+        "a droop gain `mp` above zero",
+    )
+    require(XL * ImaxSS <= 1.0, "a current limit `ImaxSS` up to `1 / XL`")
+    ImaxF = PSY.get_ImaxF(device)
+    require(iszero(ImaxF) || ImaxSS <= ImaxF, "a current limit `ImaxSS` up to `ImaxF`")
+    require(0.0 <= PSY.get_kf(device) <= 1.0, "a factor `kf` between 0 and 1")
+    require(0.0 <= PSY.get_Ke(device) <= 1.0, "a factor `Ke` between 0 and 1")
+    require(PSY.get_kiv(device) > 0.0, "a gain `kiv` above zero")
+    require(PSY.get_kpPLL(device) > 0.0, "a gain `kpPLL` above zero")
+    require(PSY.get_kI(device) > 0.0, "a gain `kI` above zero")
+    require(PSY.get_wD(device) >= 0.0, "a corner `wD` of zero or more")
+    for (name, limits) in
+        (("dw_lim", PSY.get_dw_lim(device)), ("dwPLL_lim", PSY.get_dwPLL_lim(device)))
+        require(limits.min < 0.0 < limits.max, "limits `$name` below and above zero")
+    end
+    if iszero(PSY.get_kf(device))
+        @warn "$(_label(device)) has `kf = 0`, and the simulation uses 1."
+    end
+    for (name, T) in (("TIf", PSY.get_TIf(device)), ("TVf", PSY.get_TVf(device)))
+        T < MIN_LIMIT_FILTER_TIME &&
+            @warn "$(_label(device)) has `$name = $T`, and the simulation uses $MIN_LIMIT_FILTER_TIME s. The limits need a delay."
+    end
+    if iszero(PSY.get_wD(device)) && !iszero(PSY.get_D2(device))
+        @warn "$(_label(device)) has `wD = 0`, so `D2` is a permanent damping, and it changes the droop."
+    end
+    return
 end

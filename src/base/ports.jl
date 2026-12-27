@@ -109,3 +109,32 @@ function Ports(::PSY.InnerControl)
     inner_input = [Vr_filter_var, Vi_filter_var, V_oc_var, ω_oc_var]
     return Ports(state_input, inner_input)
 end
+
+const RECDOuterControl =
+    OuterControl{PSY.ActiveRenewableControllerAD, PSY.ReactiveRenewableControllerAD}
+
+const RECDInverter = PSY.DynamicInverter{
+    <:PSY.Converter,
+    PSY.ActiveRenewableControllerAD,
+    PSY.ReactiveRenewableControllerAD,
+    PSY.RECurrentControlD,
+}
+
+const BESSOuterControl =
+    OuterControl{PSY.ActiveOuterBESSController, PSY.ReactiveOuterBESSController}
+
+const BESSInverter = PSY.DynamicInverter{
+    <:PSY.Converter,
+    PSY.ActiveOuterBESSController,
+    PSY.ReactiveOuterBESSController,
+}
+
+const REGCInverter = PSY.DynamicInverter{
+    PSY.RenewableEnergyConverterTypeC,
+    <:PSY.ActivePowerControl,
+    <:PSY.ReactivePowerControl,
+    <:PSY.InnerControl,
+    <:PSY.DCSource,
+    <:PSY.ReferenceFrameRotation,
+    PSY.RLFilter,
+}

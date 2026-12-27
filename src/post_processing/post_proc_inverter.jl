@@ -317,3 +317,98 @@ function _output_current(
 
     return ts, base_power_ratio * real(I_filt), base_power_ratio * imag(I_filt)
 end
+
+function _output_current(
+    filter::PSY.RLFilter,
+    ::PSY.RenewableEnergyConverterTypeC,
+    name::String,
+    V_R::Vector{Float64},
+    V_I::Vector{Float64},
+    base_power_ratio::Float64,
+    res::SimulationResults,
+    ::PSY.DynamicInverter,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    series(state) = post_proc_state_series(res, (name, state), dt, unique_timestamps)
+    ts, Ip = series(:Ip)
+    I = base_power_ratio .* _network_current.(Ip, last(series(:Iq)), last(series(:δ_pll)))
+    return ts, real.(I), imag.(I)
+end
+
+# Per unit of the network over per unit of the device
+_base_power_ratio(device, res::SimulationResults) =
+    PSY.get_base_power(device) / PSY.get_base_power(get_system(res))
+
+# Current in per unit on the base of the device
+function _current_series(res, device, V_R, V_I, dt, unique_timestamps)
+    name = PSY.get_name(device)
+    state(s) = post_proc_state_series(res, (name, s), dt, unique_timestamps)
+    ts, δ_droop = state(:δ_droop)
+    _, Qinv = state(:Qinv)
+    _, x_Qmax = state(:x_Qmax)
+    _, x_Qmin = state(:x_Qmin)
+    V_ref = _reference_series(res, name, :V_ref, PSY.get_V_ref(device), ts)
+    Q_ref = _reference_series(res, name, :Q_ref, PSY.get_Q_ref(device), ts)
+    V_cmd =
+        first.(
+            _voltage_droop.(Ref(device), Qinv, x_Qmax, x_Qmin, V_ref, Q_ref),
+        )
+    E_min, E_max = PSY.get_E_lim(device)
+    if PSY.get_VFlag(device)
+        _, Vinv = state(:Vinv)
+        _, x_E = state(:x_E)
+        kpv, kiv = PSY.get_kpv(device), PSY.get_kiv(device)
+        E = first.(_limited_pi.(V_cmd .- Vinv, x_E, kpv, kiv, E_min, E_max))
+    else
+        E = clamp.(V_cmd, E_min, E_max)
+    end
+    return ts, _limited_source_current.(Ref(device), E, δ_droop, V_R, V_I)
+end
+
+function compute_output_current(
+    res::SimulationResults,
+    device::PSY.REGFMA1,
+    V_R::Vector{Float64},
+    V_I::Vector{Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, unit_current = _current_series(res, device, V_R, V_I, dt, unique_timestamps)
+    ratio = _base_power_ratio(device, res)
+    return ts, ratio .* first.(unit_current), ratio .* last.(unit_current)
+end
+
+# States of the device at each time
+function _states_series(res::SimulationResults, device::PSY.REGFMB1, dt, unique_timestamps)
+    name = PSY.get_name(device)
+    series = map(PSY.get_states(device)) do state
+        post_proc_state_series(res, (name, state), dt, unique_timestamps)
+    end
+    return first(first(series)),
+    [getindex.(last.(series), k) for k in eachindex(first(first(series)))]
+end
+
+function compute_output_current(
+    res::SimulationResults,
+    device::PSY.REGFMB1,
+    V_R::Vector{Float64},
+    V_I::Vector{Float64},
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    name = PSY.get_name(device)
+    ts, states = _states_series(res, device, dt, unique_timestamps)
+    V_ref = _reference_series(res, name, :V_ref, PSY.get_V_ref(device), ts)
+    Q_ref = _reference_series(res, name, :Q_ref, PSY.get_Q_ref(device), ts)
+    ratio = _base_power_ratio(device, res)
+    current = map(eachindex(ts)) do k
+        x, V = states[k], complex(V_R[k], V_I[k])
+        Id_max, Iq_max = _current_limits(device, x[2], x[3])
+        E, _ = _internal_voltage(device, x, Iq_max, V_ref[k], Q_ref[k])
+        # The rated speed acts only on derivatives.
+        δ, _ = _internal_angle(device, x, Id_max, first(_pll(device, x, V)), 1.0)
+        return ratio .* _limited_source_current(device, E, x[12] + δ, V_R[k], V_I[k])
+    end
+    return ts, first.(current), last.(current)
+end

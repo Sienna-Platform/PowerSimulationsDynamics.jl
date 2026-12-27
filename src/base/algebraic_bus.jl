@@ -205,3 +205,6 @@ function _make_algebraic_buses(
     end
     return buses[is_differentiated], buses[.!is_differentiated]
 end
+
+# The current is a state, so it does not set the voltage of a bus without other elements.
+_hides_voltage(::PSY.RLFilter, ::DynamicWrapper{<:REGCInverter}, mass_matrix) = true

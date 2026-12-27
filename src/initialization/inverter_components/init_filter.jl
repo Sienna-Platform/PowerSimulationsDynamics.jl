@@ -133,3 +133,5 @@ function initialize_filter!(
     inner_vars[Ii_filter_var] = imag(I_cnv)
     return
 end
+
+_source_current(::PSY.RenewableEnergyConverterTypeC, V_cnv) = zero(V_cnv)

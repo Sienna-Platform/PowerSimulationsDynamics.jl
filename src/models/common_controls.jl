@@ -1700,3 +1700,51 @@ function three_level_power_to_gate_map(
         return ((g3 - g2) / (p3 - p2)) * (power_input - p2) + g2
     end
 end
+
+# Rate (pu/s) that means "no ramp limit"
+const NO_RAMP_LIMIT = 99.0
+
+_has_ramp_limit(limits) = limits.max < NO_RAMP_LIMIT || limits.min > -NO_RAMP_LIMIT
+
+# Time constant (s) of the approach to the input of a rate limit
+const RAMP_APPROACH_TIME = 1e-3
+
+# Rate of the output `y` of a rate limit with the input `u`
+_rate_limit(u, y, dy_min, dy_max) = clamp((u - y) / RAMP_APPROACH_TIME, dy_min, dy_max)
+
+# Time constant (s) of the approach of an integrator to its limit. A jump of the derivative at
+# the limit can trap a Rosenbrock solver there with very small steps.
+const INTEGRATOR_APPROACH_TIME = 1e-3
+
+# Derivative of an integrator `x` with limits, from the derivative without them and the speeds of
+# the limits. The integrator stops at its limit, and moves with a limit that moves.
+_limited_derivative(dx_dt, x, y_min, y_max, dy_min_dt = 0.0, dy_max_dt = 0.0) = _clamp(
+    dx_dt,
+    dy_min_dt + (y_min - x) / INTEGRATOR_APPROACH_TIME,
+    dy_max_dt + (y_max - x) / INTEGRATOR_APPROACH_TIME,
+)
+
+# PI controller with the same limits on its integrator and its output
+function _limited_pi(u, x, kp::Float64, ki::Float64, y_min, y_max)
+    return _clamp(kp * u + _clamp(x, y_min, y_max), y_min, y_max),
+    _limited_derivative(ki * u, x, y_min, y_max)
+end
+
+# The derivative of `abs` is not a number at zero.
+function _magnitude(z::Complex)
+    z2 = abs2(z)
+    return iszero(z2) ? z2 : sqrt(z2)
+end
+
+# Voltage and current of the converter in the network frame, as the WECC controls see them
+_terminal_phasors(inner_vars) = (
+    complex(inner_vars[Vr_filter_var], inner_vars[Vi_filter_var]),
+    complex(inner_vars[Ir_cnv_var], inner_vars[Ii_cnv_var]),
+)
+
+# Active and reactive power and voltage at this point
+function _converter_power(inner_vars)
+    V, I = _terminal_phasors(inner_vars)
+    S = V * conj(I)
+    return real(S), imag(S), sqrt(abs2(V))
+end

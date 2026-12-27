@@ -1004,3 +1004,55 @@ function initialize_avr!(
     avr_states .= (Vll0, Vf0, oel0)
     return
 end
+
+function initialize_avr!(
+    device_states,
+    ::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESST3A, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    Efd0 = inner_vars[Vf_var]
+    Ifd0 = inner_vars[Xad_Ifd_var]
+    Vt0 = hypot(inner_vars[VR_gen_var], inner_vars[VI_gen_var])
+    Ka, Km = PSY.get_Ka(avr), PSY.get_Km(avr)
+    _check_positive(name, "Ka", Ka)
+    _check_positive(name, "Km", Km)
+    _check_positive(name, "Tm", PSY.get_Tm(avr))
+
+    # The start of the machine comes before that of the exciter
+    V_E0 = _compound_source_voltage(avr, device_states, inner_vars, dynamic_device)
+    V_B0 = _source_voltage(avr, V_E0, Ifd0)
+    V_B0 > 0.0 || _error_no_rectifier_voltage(
+        "rectifier of the ESST3A",
+        name,
+        V_E0,
+        Ifd0;
+        gains = "Kp = $(PSY.get_Kp(avr)) and Ki = $(PSY.get_Ki(avr))",
+        limit = "VB_max" => PSY.get_VB_max(avr),
+        Kc = "Kc" => PSY.get_Kc(avr),
+    )
+    Vm0 = Efd0 / V_B0
+    limits = PSY.get_Vm_lim(avr)
+    check_start_limits(dynamic_device, "inner regulator output Vm", Vm0, limits)
+    Vr20 = Vm0 / Km + min(PSY.get_Kg(avr) * Efd0, PSY.get_VG_max(avr))
+    limits = PSY.get_Vr_lim(avr)
+    check_start_limits(dynamic_device, "regulator output Vr", Vr20, limits)
+    Vi0 = Vr20 / Ka
+    check_start_limits(dynamic_device, "voltage error Vi", Vi0, PSY.get_Vi_lim(avr))
+    lead, lag = ("Tc", PSY.get_Tc(avr)), ("Tb", PSY.get_Tb(avr))
+    Vr10 = _lead_lag_start(name, Vi0, lead, lag)
+
+    V_ref = Vt0 + Vi0
+    PSY.set_V_ref!(avr, V_ref)
+    set_V_ref(dynamic_device, V_ref)
+    avr_states = @view device_states[get_local_state_ix(dynamic_device, PSY.ESST3A)]
+    avr_states .= (Vt0, Vr10, Vr20, Vm0)
+    return
+end

@@ -200,12 +200,14 @@ include("models/inverter_models/output_current_limiter_models.jl")
 #Injection Models
 include("models/load_models.jl")
 include("models/source_models.jl")
+include("models/grid_forming_models.jl")
 
 #Saturation Models
 include("models/saturation_models.jl")
 
 #Initialization Parameters
 include("initialization/init_device.jl")
+include("initialization/init_grid_forming.jl")
 
 #Initialization Generator
 include("initialization/generator_components/init_machine.jl")

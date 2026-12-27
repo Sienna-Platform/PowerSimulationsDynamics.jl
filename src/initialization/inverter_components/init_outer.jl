@@ -446,3 +446,115 @@ function _initialize_outer_AB!(device_states, dynamic_device, inner_vars)
     inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
     return
 end
+
+# Smallest active power (pu) with a power factor to hold. A battery needs it at the bus and behind
+# the filter: an idle one has only the loss of its filter behind it, which has no limit of its own.
+const MIN_POWER_FACTOR_POWER = 0.01
+
+function initialize_outer!(
+    device_states,
+    ::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{<:BESSInverter},
+    inner_vars::AbstractVector,
+)
+    P0, Q0, V0 = _converter_power(inner_vars)
+    outer_control = get_outer_control(dynamic_device)
+    active = get_active_power_control(outer_control)
+    reactive = get_reactive_power_control(outer_control)
+    check_start_limits(dynamic_device, "active power", P0, PSY.get_P_lim(active))
+    check_start_limits(dynamic_device, "reactive power", Q0, PSY.get_Q_lim(reactive))
+    if PSY.get_FL_Q(reactive) == 1
+        P_bus =
+            inner_vars[Vr_inv_var] * inner_vars[Ir_filter_var] +
+            inner_vars[Vi_inv_var] * inner_vars[Ii_filter_var]
+        min(abs(P_bus), abs(P0)) < MIN_POWER_FACTOR_POWER && error(
+            "$(PSY.get_name(dynamic_device)) starts with an active power of $P_bus pu at the bus and $P0 pu behind the filter, below $MIN_POWER_FACTOR_POWER pu, so FL_Q = 1 has no power factor to hold. Use FL_Q = 0 or 2.",
+        )
+        PSY.set_QP_ratio!(reactive, Q0 / P0)
+    end
+
+    PSY.set_P_ref!(active, P0)
+    set_P_ref(dynamic_device, P0)
+    PSY.set_Q_ref!(reactive, Q0)
+    set_Q_ref(dynamic_device, Q0)
+    PSY.set_V_ref!(reactive, V0)
+    set_V_ref(dynamic_device, V0)
+    PSY.set_Q_ref!(PSY.get_converter(dynamic_device), Q0)
+
+    start = Dict(:P_rl => P0, :P_m => P0, :V_m => V0)
+    names = [PSY.get_states(active); PSY.get_states(reactive)]
+    local_ix = get_local_state_ix(dynamic_device, BESSOuterControl)
+    device_states[local_ix] .= get.(Ref(start), names, 0.0)
+    inner_vars[P_ES_var] = P0
+    inner_vars[Id_oc_var] = P0 / V0
+    inner_vars[Iq_oc_var] = Q0 / V0
+    return
+end
+
+function initialize_outer!(
+    device_states,
+    ::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{<:RECDInverter},
+    inner_vars::AbstractVector,
+)
+    outer = get_outer_control(dynamic_device)
+    active = get_active_power_control(outer)
+    reactive = get_reactive_power_control(outer)
+    inner = PSY.get_inner_control(dynamic_device)
+    V, I = _terminal_phasors(inner_vars)
+    P0, Q0, V0 = _converter_power(inner_vars)
+    PSY.set_Q_ref!(PSY.get_converter(dynamic_device), Q0)
+    inner_vars[P_ES_var] = P0
+
+    _check_start(dynamic_device, active, "power order", P0, PSY.get_P_lim_inner(active))
+    I_icv = _start_reactive_current!(dynamic_device, Q0, V0)
+    V_local = _local_voltage(inner, V, I)
+    is_voltage = _has_voltage_reference(reactive, inner)
+    u = if is_voltage
+        V_local - PSY.get_V_ref1(reactive)
+    else
+        PSY.get_Q_Flag(inner) ? Q0 : V0 * I_icv
+    end
+    PSY.get_Q_Flag(inner) && _check_start(
+        dynamic_device,
+        reactive,
+        "voltage control",
+        V_local,
+        PSY.get_V_lim(reactive),
+    )
+    _check_start(dynamic_device, reactive, "reference", u, PSY.get_Q_lim_inner(reactive))
+    if PSY.get_PF_Flag(reactive)
+        abs(P0) < MIN_POWER_FACTOR_POWER && error(
+            "$(PSY.get_name(dynamic_device)) starts with an active power of $P0 pu, below $MIN_POWER_FACTOR_POWER pu, so PF_Flag = true of its ReactiveRenewableControllerAD has no power factor to hold. Use PF_Flag = false.",
+        )
+        PSY.set_QP_ratio!(reactive, u / P0)
+    end
+    Q_ref, V_ref = is_voltage ? (Q0, u) : (u, V0)
+    _uses_plant(reactive) &&
+        ((Q_ref, V_ref) = (Q0, _compensated_voltage(reactive, inner_vars)))
+    PSY.set_P_ref!(active, P0)
+    set_P_ref(dynamic_device, P0)
+    PSY.set_Q_ref!(reactive, Q_ref)
+    set_Q_ref(dynamic_device, Q_ref)
+    PSY.set_V_ref!(reactive, V_ref)
+    set_V_ref(dynamic_device, V_ref)
+
+    states = view(device_states, get_local_state_ix(dynamic_device, RECDOuterControl))
+    _set_start_states!(
+        states,
+        outer,
+        Dict(:P_ord => P0, :P_rl => P0, :ξ_Q => V_local, :P_filt => P0),
+    )
+    if _uses_plant(active)
+        _check_start(dynamic_device, active, "plant control", P0, PSY.get_P_lim(active))
+        _set_plant_start!(states, P0, P0, PSY.get_K_ig(active))
+    end
+    if _uses_plant(reactive)
+        _check_start(dynamic_device, reactive, "plant control", u, PSY.get_Q_lim(reactive))
+        plant_states = view(states, (PSY.get_n_states(active) + 1):length(states))
+        y = PSY.get_Ref_Flag(reactive) ? V_ref : Q0
+        lead = PSY.get_T_ft(reactive) / PSY.get_T_fv(reactive)
+        _set_plant_start!(plant_states, y, u, PSY.get_K_i(reactive), lead)
+    end
+    return
+end

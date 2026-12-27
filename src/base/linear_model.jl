@@ -139,10 +139,12 @@ _dead_bands(tg::PSY.GeneralGovModel) = (P_ref = (-PSY.get_db(tg), PSY.get_db(tg)
 _dead_bands(::PSY.ActivePowerControl) = (;)
 _dead_bands(::PSY.ReactivePowerControl) = (;)
 _dead_bands(control::PSY.ActiveRenewableControllerAB) =
-    (ω_ref = PSY.get_fdbd_pnts(control),)
+    _has_plant_control(control) ? (ω_ref = PSY.get_fdbd_pnts(control),) : (;)
 # Its flags choose which of the two references passes the dead band
-_dead_bands(control::PSY.ReactiveRenewableControllerAB) =
-    (V_ref = PSY.get_dbd_pnts(control), Q_ref = PSY.get_dbd_pnts(control))
+function _dead_bands(control::PSY.ReactiveRenewableControllerAB)
+    _has_plant_control(control) || return (;)
+    return (V_ref = PSY.get_dbd_pnts(control), Q_ref = PSY.get_dbd_pnts(control))
+end
 
 """
 Dead band that hides a signal at the operating point, or `nothing`. The signal must act outside it.
@@ -371,4 +373,19 @@ function frequency_response(m::LinearModel, ω::AbstractVector{Float64})
         response[:, :, k] .= m.D .- m.C * ((A - im * ω_k * LinearAlgebra.I) \ m.B)
     end
     return response
+end
+
+_dead_bands(reactive::PSY.ReactiveOuterBESSController) =
+    if PSY.get_FL_Q(reactive) == 2
+        (V_ref = (-PSY.get_db_q(reactive), PSY.get_db_q(reactive)),)
+    else
+        (;)
+    end
+
+_dead_bands(control::PSY.ActiveRenewableControllerAD) =
+    _uses_plant(control) ? (ω_ref = PSY.get_fdbd_pnts(control),) : (;)
+
+function _dead_bands(control::PSY.ReactiveRenewableControllerAD)
+    _uses_plant(control) || return (;)
+    return (V_ref = PSY.get_dbd_pnts(control), Q_ref = PSY.get_dbd_pnts(control))
 end

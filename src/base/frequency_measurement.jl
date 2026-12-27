@@ -24,6 +24,15 @@ _measures_frequency(control::PSY.ActiveRenewableControllerAB) =
     !(iszero(PSY.get_D_dn(control)) && iszero(PSY.get_D_up(control)))
 
 _get_measurement_time(::PSY.DynamicInjection) = FREQUENCY_MEASUREMENT_TIME
+_get_measurement_time(generator::PSY.DynamicGenerator) =
+    _get_measurement_time(PSY.get_power_system_stabilizer_dynamics(generator))
+_get_measurement_time(inverter::PSY.DynamicInverter) =
+    _get_measurement_time(PSY.get_active_power_control(inverter))
+_get_measurement_time(::PSY.PowerSystemStabilizerDynamics) = FREQUENCY_MEASUREMENT_TIME
+_get_measurement_time(::PSY.ActivePowerControl) = FREQUENCY_MEASUREMENT_TIME
+_get_measurement_time(pss::Union{PSY.IEEEST, PSY.PSS2A, PSY.PSS2B, PSY.PSS2C}) =
+    PSY.get_T_freq(pss)
+_get_measurement_time(control::PSY.ActiveRenewableControllerAB) = PSY.get_T_freq(control)
 # Only a DERA without a droop can have a `Trf` of zero, and the frequency has no effect on it.
 _get_measurement_time(dera::PSY.AggregateDistributedGenerationA) =
     PSY.get_Trf(dera) > 0.0 ? PSY.get_Trf(dera) : FREQUENCY_MEASUREMENT_TIME
@@ -61,10 +70,23 @@ end
 _get_filter_error(wrapper::DynamicWrapper, device_states, V_r, V_i) =
     _get_angle_from(device_states[_get_frequency_index(wrapper, device_states)], V_r, V_i)
 
+# PowerSystems does not check `T_freq` in a part of a device.
+function _check_measurement_time(device::PSY.DynamicInjection)
+    _measures_frequency(device) || return
+    T = _get_measurement_time(device)
+    T > 0.0 || error(
+        "Device $(PSY.get_name(device)): `T_freq` = $T. The measurement of the frequency needs a time constant above zero.",
+    )
+    return
+end
+# `is_valid` checks its `Trf`.
+_check_measurement_time(::PSY.AggregateDistributedGenerationA) = nothing
+
 # The angle of the filter is between -π and π, which limits the output.
 function _warn_measurement_range(device::PSY.DynamicInjection, base_frequency)
     _measures_frequency(device) || return
-    range = 1 / (2 * _get_measurement_time(device) * base_frequency)
+    T = _get_measurement_time(device)
+    range = 1 / (2 * T * base_frequency)
     range < SMALL_FREQUENCY_RANGE &&
         @warn "Device $(PSY.get_name(device)): the filter of the frequency measures at most $(round(range; sigdigits = 2)) per unit above or below nominal, because its time constant is $(_get_measurement_time(device)) s. Use a smaller one for larger deviations."
     return
@@ -202,3 +224,8 @@ function _set_states!(
     x[get_global_index(wrapper)[:θ_freq]] = atan(V_i, V_r) - angle
     return
 end
+
+# Without a droop, the frequency has no effect.
+_measures_frequency(control::PSY.ActiveRenewableControllerAD) =
+    _uses_plant(control) &&
+    !(iszero(PSY.get_D_dn(control)) && iszero(PSY.get_D_up(control)))

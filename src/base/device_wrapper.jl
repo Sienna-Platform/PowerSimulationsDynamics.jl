@@ -144,7 +144,7 @@ struct DynamicWrapper{T <: PSY.DynamicInjection}
         ext::Dict{String, Any},
     ) where {T <: PSY.DynamicInjection}
         is_valid(device)
-        _check_data_without_model(device)
+        _check_measurement_time(device)
 
         new{T}(
             device,
@@ -834,3 +834,13 @@ end
 
 get_connection_status(wrapper::Union{StaticWrapper, DynamicWrapper}) =
     wrapper.connection_status[]
+
+# The set point of the reactive power is the one of the last initialization.
+_start_Q_ref(control::PSY.ReactiveRenewableControllerAD, _, _, _, _) =
+    PSY.get_Q_ref(control)
+
+# Without initialization, the start uses the references of the component, as `Q_ref` can be zero.
+_start_Q_ref(device::PSY.REGFMA1, static, op, ω_ref) = PSY.get_Q_ref(device)
+
+# Without initialization, the start uses the references of the component, as `Q_ref` can be zero.
+_start_Q_ref(device::PSY.REGFMB1, static, op, ω_ref) = PSY.get_Q_ref(device)

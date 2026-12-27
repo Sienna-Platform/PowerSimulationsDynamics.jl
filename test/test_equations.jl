@@ -1851,23 +1851,6 @@ end
         1e-3
 end
 
-@testset "The build refuses `$field` of $name" for (name, field, number, get_part, value) in
-                                                   (
-    ("a generator", :R_comp, 101, identity, 0.01),
-    ("a generator", :X_comp, 101, identity, 0.05),
-    ("RECurrentControlB", :Ke, 102, PSY.get_inner_control, 1.0),
-    ("the active control", :Plant_Flag, 102, PSY.get_active_power_control, false),
-    ("the reactive control", :Plant_Flag, 102, PSY.get_reactive_power_control, false),
-)
-    sys = frame_renewable()
-    @test last(build_log(sys)) == PSID.BUILT
-    unit = get_component(DynamicInjection, sys, "generator-$number-1")
-    setproperty!(get_part(unit), field, value)
-    log, status = build_log(sys)
-    @test status == PSID.BUILD_FAILED
-    @test occursin("generator-$number-1 uses the field `$field`", log)
-end
-
 @testset "A model of 50 Hz in a System of 60 Hz gives one warning" begin
     folder = joinpath(TEST_FILES_DIR, "benchmarks/psse/STAB1")
     sys, _ = load_case(

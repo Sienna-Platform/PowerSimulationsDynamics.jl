@@ -1503,3 +1503,83 @@ function mdl_avr_ode!(
     inner_vars[Vf_var] = Vex
     return
 end
+
+function mass_matrix_avr_entries!(
+    mass_matrix,
+    avr::PSY.ESST3A,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    mass_matrix[global_index[:Vt], global_index[:Vt]] = PSY.get_Tr(avr)
+    mass_matrix[global_index[:Vr1], global_index[:Vr1]] = PSY.get_Tb(avr)
+    mass_matrix[global_index[:Vr2], global_index[:Vr2]] = PSY.get_Ta(avr)
+    mass_matrix[global_index[:Vm], global_index[:Vm]] = PSY.get_Tm(avr)
+    return
+end
+
+function _compound_source_voltage(avr::PSY.ESST3A, V, I)
+    Kp = PSY.get_Kp(avr) * cis(deg2rad(PSY.get_thetap(avr)))
+    return _compound_source_voltage(Kp, PSY.get_Ki(avr), PSY.get_Xl(avr), V, I)
+end
+
+# Voltage of the rectifier bridge
+_source_voltage(avr::PSY.ESST3A, V_E, Ifd) =
+    min(rectified_voltage(V_E, PSY.get_Kc(avr) * Ifd), PSY.get_VB_max(avr))
+
+function mdl_avr_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, PSY.ESST3A, TG, P}},
+    h,
+    t,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, PSY.ESST3A)
+    Vt, Vr1, Vr2, Vm = @view device_states[local_ix]
+    Ifd = inner_vars[Xad_Ifd_var]
+    V_th = hypot(inner_vars[VR_gen_var], inner_vars[VI_gen_var])
+    V_E = _compound_source_voltage(avr, device_states, inner_vars, dynamic_device)
+
+    Vr_min, Vr_max = PSY.get_Vr_lim(avr)
+    Vm_min, Vm_max = PSY.get_Vm_lim(avr)
+    Efd = _source_voltage(avr, V_E, Ifd) * clamp(Vm, Vm_min, Vm_max)
+
+    _, dVt_dt = low_pass_mass_matrix(V_th, Vt, 1.0, PSY.get_Tr(avr))
+    V_error = get_V_ref(dynamic_device) + inner_vars[V_pss_var] - Vt
+    y_ll, dVr1_dt = lead_lag_mass_matrix(
+        clamp(V_error, PSY.get_Vi_lim(avr)...),
+        Vr1,
+        1.0,
+        PSY.get_Tc(avr),
+        PSY.get_Tb(avr),
+    )
+    Vr, dVr2_dt = low_pass_nonwindup_mass_matrix(
+        y_ll,
+        Vr2,
+        PSY.get_Ka(avr),
+        PSY.get_Ta(avr),
+        Vr_min,
+        Vr_max,
+    )
+    _, dVm_dt = low_pass_nonwindup_mass_matrix(
+        Vr - min(PSY.get_Kg(avr) * Efd, PSY.get_VG_max(avr)),
+        Vm,
+        PSY.get_Km(avr),
+        PSY.get_Tm(avr),
+        Vm_min,
+        Vm_max,
+    )
+
+    output_ode[local_ix[1]] = dVt_dt
+    output_ode[local_ix[2]] = dVr1_dt
+    output_ode[local_ix[3]] = dVr2_dt
+    output_ode[local_ix[4]] = dVm_dt
+
+    inner_vars[Vf_var] = Efd
+    return
+end

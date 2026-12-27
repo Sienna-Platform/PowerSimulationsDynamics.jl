@@ -254,3 +254,57 @@ function initialize_inner!(
     end
     return
 end
+
+# Reactive current before the injection at the start, which also sets the reference of the injection
+function _start_reactive_current!(dynamic_device, Q0, V0)
+    control = PSY.get_inner_control(dynamic_device)
+    _set_start_voltage!(dynamic_device, control, V0)
+    V_ref0 = _start_voltage(dynamic_device, control)
+    return Q0 / V0 - _get_reactive_injection(control, V_ref0, V0)
+end
+
+_check_start(dynamic_device, control, name, value, limits) = check_start_limits(
+    dynamic_device,
+    "$name of its $(nameof(typeof(control)))",
+    value,
+    limits,
+)
+
+# Set the states of `control` that `start` has
+_set_start_states!(states, control, start) =
+    states .= get.(Ref(start), PSY.get_states(control), 0.0)
+
+function initialize_inner!(
+    device_states,
+    ::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{<:RECDInverter},
+    inner_vars::AbstractVector,
+)
+    control = PSY.get_inner_control(dynamic_device)
+    V, I = _terminal_phasors(inner_vars)
+    P0, Q0, V0 = _converter_power(inner_vars)
+    check(name, value, limits) = _check_start(dynamic_device, control, name, value, limits)
+    check("terminal voltage", V0, PSY.get_Vdip_lim(control))
+    check("terminal voltage for a block", V0, PSY.get_V_blk_lim(control))
+
+    I_icv = _start_reactive_current!(dynamic_device, Q0, V0)
+    commands =
+        _limit_commands(control, VoltageLogic(), V0, P0 / V0, (I_min, I_max) -> Q0 / V0)
+    check("active current", P0 / V0, commands.Ip_lim)
+    check("reactive current", Q0 / V0, commands.Iq_lim)
+    check("reactive current without the injection", I_icv, commands.Iq_lim)
+
+    _set_start_states!(
+        view(device_states, get_local_state_ix(dynamic_device, PSY.RECurrentControlD)),
+        control,
+        Dict(
+            :Vt_filt => V0,
+            :V_cmp => _local_voltage(control, V, I),
+            :ξ_icv => I_icv,
+            :I_icv => I_icv,
+        ),
+    )
+    inner_vars[Id_ic_var] = P0 / V0
+    inner_vars[Iq_ic_var] = Q0 / V0
+    return
+end

@@ -11,9 +11,10 @@ end
 #####################################################
 
 ### Plant control REPC_A ###
-# Whether the outer control has the plant control, or takes the references without it. PowerSystems
-# has no flag for it yet.
-_has_plant_control(::Union{PSY.ActivePowerControl, PSY.ReactivePowerControl}) = true
+# Whether the outer control has the plant control, or takes the references without it.
+_has_plant_control(
+    control::Union{PSY.ActiveRenewableControllerAB, PSY.ReactiveRenewableControllerAB},
+) = PSY.get_Plant_Flag(control)
 
 # It gives the references of the electrical control, and its states are the first ones of the
 # active and of the reactive control.
@@ -774,3 +775,336 @@ function _mdl_outer_ode_AB!(device_states, output_ode, inner_vars, ω_sys, dynam
     inner_vars[Iq_oc_var] = Q_ext / V_div
     return
 end
+
+const _Damping = Union{Val{1}, Val{3}}
+
+const _Regulation = Union{Val{2}, Val{3}}
+
+# Damping branch of Figure 3, with the states x_w, x_l and x_lg
+_damping_power!(output_ode, states, Δf, active, ::Val) = zero(Δf)
+
+function _damping_power!(output_ode, states, Δf, active, ::_Damping)
+    T_w = PSY.get_T_w(active)
+    K = PSY.get_K_osc(active) * PSY.get_K_w(active) * T_w
+    y_w, output_ode[1] = high_pass_mass_matrix(Δf, states[1], K, T_w)
+    y_l, output_ode[2] = lead_lag_mass_matrix(
+        y_w,
+        states[2],
+        1.0,
+        PSY.get_T_l1(active),
+        PSY.get_T_l2(active),
+    )
+    y_lg, output_ode[3] = lead_lag_mass_matrix(
+        y_l,
+        states[3],
+        1.0,
+        PSY.get_T_lg1(active),
+        PSY.get_T_lg2(active),
+    )
+    return _clamp(y_lg, PSY.get_P_lim(active)...)
+end
+
+# Frequency regulation of Figure 3. The PI control has the state x_i, the last one.
+_regulation_power!(output_ode, states, Δf, active, ::Val) = zero(Δf)
+
+function _regulation_power!(output_ode, states, Δf, active, ::_Regulation)
+    P_min, P_max = PSY.get_P_lim(active)
+    K_d = PSY.get_K_d(active)
+    if !iszero(K_d)
+        db = PSY.get_db_p(active)
+        return _clamp(K_d * deadband_function(-Δf, -db, db), P_min, P_max)
+    end
+    y = -PSY.get_K_pf(active) * Δf + states[end]
+    ΔP = _clamp(y, P_min, P_max)
+    output_ode[end] = -PSY.get_K_if(active) * Δf + PSY.get_K_wd(active) * (ΔP - y)
+    return ΔP
+end
+
+# Measured frequency deviation. Without a use for it, there is no state.
+_frequency_deviation!(output_ode, states, deviation, active, ::Val{0}) = zero(deviation)
+
+function _frequency_deviation!(output_ode, states, deviation, active, ::Val)
+    output_ode[1] = deviation - states[1]
+    return states[1]
+end
+
+# Figure 3: reference of the active power
+function _bess_active_power!(output_ode, states, active, deviation, P_ref)
+    mode = Val(PSY.get_FL_P(active))
+    dP_lim = PSY.get_dP_lim(active)
+    n = _has_ramp_limit(dP_lim) ? 1 : 0
+    frequency_range = (n + 1):length(states)
+    dx, x = view(output_ode, frequency_range), view(states, frequency_range)
+    Δf = _frequency_deviation!(dx, x, deviation, active, mode)
+    damping_range = 2:length(x)
+    P_pod =
+        _damping_power!(view(dx, damping_range), view(x, damping_range), Δf, active, mode)
+    P = P_ref + _regulation_power!(dx, x, Δf, active, mode)
+    if n == 1
+        output_ode[1] = _rate_limit(P, states[1], dP_lim...)
+        P = states[1]
+    end
+    return _clamp(P - P_pod, PSY.get_P_lim(active)...)
+end
+
+# Figure 4 before its limits. The second state depends on the mode.
+_bess_reactive_power!(output_ode, states, reactive, P, V_ref, Q_ref, ::Val{0}) = Q_ref
+
+function _bess_reactive_power!(output_ode, states, reactive, P, V_ref, Q_ref, ::Val{1})
+    output_ode[2] = P - states[2]
+    return PSY.get_QP_ratio(reactive) * states[2]
+end
+
+function _bess_reactive_power!(output_ode, states, reactive, P, V_ref, Q_ref, ::Val{2})
+    db = PSY.get_db_q(reactive)
+    error = deadband_function(V_ref - states[1], -db, db)
+    Q, output_ode[2] =
+        pi_block(error, states[2], PSY.get_Kp_vr(reactive), PSY.get_Ki_vr(reactive))
+    return Q_ref + Q
+end
+
+function mass_matrix_outer_entries!(
+    mass_matrix,
+    outer_control::BESSOuterControl,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    active = get_active_power_control(outer_control)
+    reactive = get_reactive_power_control(outer_control)
+    for (state, T) in (
+        (:Δf_m, PSY.get_T_rf(active)),
+        (:x_w, PSY.get_T_w(active)),
+        (:x_l, PSY.get_T_l2(active)),
+        (:x_lg, PSY.get_T_lg2(active)),
+        (:V_m, PSY.get_T_rv(reactive)),
+        (:P_m, PSY.get_T_p(reactive)),
+    )
+        haskey(global_index, state) || continue
+        mass_matrix[global_index[state], global_index[state]] = T
+    end
+    return
+end
+
+function mdl_outer_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ω_sys::ACCEPTED_REAL_TYPES,
+    dynamic_device::DynamicWrapper{<:BESSInverter},
+    h,
+    t,
+)
+    outer_control = get_outer_control(dynamic_device)
+    active = get_active_power_control(outer_control)
+    reactive = get_reactive_power_control(outer_control)
+    local_ix = get_local_state_ix(dynamic_device, BESSOuterControl)
+    n_active = PSY.get_n_states(active)
+    active_ix = view(local_ix, 1:n_active)
+    reactive_ix = view(local_ix, (n_active + 1):length(local_ix))
+
+    # The frequency estimator runs before the outer control.
+    P_ref = _bess_active_power!(
+        view(output_ode, active_ix),
+        view(device_states, active_ix),
+        active,
+        inner_vars[ω_freq_estimator_var] - get_ω_ref(dynamic_device),
+        get_P_ref(dynamic_device),
+    )
+
+    P, _, V = _converter_power(inner_vars)
+    reactive_ode = view(output_ode, reactive_ix)
+    reactive_states = view(device_states, reactive_ix)
+    reactive_ode[1] = V - reactive_states[1]
+    Q_ref = _bess_reactive_power!(
+        reactive_ode,
+        reactive_states,
+        reactive,
+        P,
+        get_V_ref(dynamic_device),
+        get_Q_ref(dynamic_device),
+        Val(PSY.get_FL_Q(reactive)),
+    )
+
+    # Equation (15) of the paper, with the sign of the reactive current of RECurrentControlB
+    V_m = max(reactive_states[1], VOLTAGE_DIVISION_LOWER_BOUND)
+    inner_vars[Id_oc_var] = P_ref / V_m
+    inner_vars[Iq_oc_var] = _clamp(Q_ref, PSY.get_Q_lim(reactive)...) / V_m
+    return
+end
+
+# Whether the output of the plant control acts. Its three states are then the first ones.
+_uses_plant(control::PSY.ActiveRenewableControllerAD) =
+    PSY.get_Plant_Flag(control) && PSY.get_Freq_Flag(control)
+
+_uses_plant(control::PSY.ReactiveRenewableControllerAD) =
+    PSY.get_Plant_Flag(control) && !PSY.get_PF_Flag(control)
+
+_count_plant_states(control) = _uses_plant(control) ? 3 : 0
+
+# The reference of the electrical control is a voltage.
+_has_voltage_reference(
+    control::PSY.ReactiveRenewableControllerAD,
+    inner::PSY.RECurrentControlD,
+) =
+    PSY.get_Q_Flag(inner) && !PSY.get_V_Flag(control)
+
+# Voltage reference of the reactive power control, or `u` itself if it is a voltage. `u` is the
+# reference after its limits.
+function _voltage_reference!(ode, states, control, inner, inner_states, u, Q, Ip, logic)
+    V_lim = PSY.get_V_lim(control)
+    PSY.get_V_Flag(control) || return clamp(u + PSY.get_V_ref1(control), V_lim...)
+    n = _count_plant_states(control) + 1
+    V_ref, dξ_Q_dt = _limited_pi(
+        u - Q,
+        states[n],
+        PSY.get_K_qp(control),
+        PSY.get_K_qi(control),
+        V_lim...,
+    )
+    bounds = _reference_rate_bounds(inner, logic, inner_states, V_ref, Ip)
+    ode[n] = logic.is_dip ? zero(dξ_Q_dt) : _clamp(dξ_Q_dt, bounds...)
+    return V_ref
+end
+
+# Reference of the reactive power or of the voltage, before its limits
+function _reactive_reference!(ode, states, control, inner, dynamic_device, inner_vars, S)
+    if PSY.get_PF_Flag(control)
+        P, P_filt = real(S), states[end]
+        ode[end] = low_pass_mass_matrix(P, P_filt, 1.0, PSY.get_T_p(control))[2]
+        return PSY.get_QP_ratio(control) * P_filt
+    elseif _uses_plant(control)
+        return _mdl_ode_plant_reactive_control!(
+            ode,
+            states,
+            imag(S),
+            Val(PSY.get_Ref_Flag(control)),
+            control,
+            dynamic_device,
+            inner_vars,
+        )
+    end
+    _has_voltage_reference(control, inner) &&
+        return oftype(real(S), get_V_ref(dynamic_device))
+    return oftype(real(S), get_Q_ref(dynamic_device))
+end
+
+function _active_reference!(ode, states, control, P_ref)
+    dP_lim = PSY.get_dP_lim(control)
+    _has_ramp_limit(dP_lim) || return P_ref
+    ode[end] = _rate_limit(P_ref, states[end], dP_lim...)
+    return states[end]
+end
+
+# Reference of the electrical control
+function _plant_active_reference!(ode, states, control, dynamic_device, P, ω_plant)
+    _uses_plant(control) || return oftype(P, get_P_ref(dynamic_device))
+    return _mdl_ode_plant_active_control!(
+        ode,
+        states,
+        P,
+        ω_plant,
+        control,
+        dynamic_device,
+    )
+end
+
+# Power order divided by the voltage
+function _active_current!(ode, states, control, P_ref, Vt_filt, logic)
+    n = _count_plant_states(control) + 1
+    P_ord, T_pord = states[n], PSY.get_T_pord(control)
+    P_ord_sat, dP_ord_dt = low_pass_nonwindup_mass_matrix(
+        _active_reference!(ode, states, control, P_ref),
+        P_ord,
+        1.0,
+        T_pord,
+        PSY.get_P_lim_inner(control)...,
+    )
+    ode[n] = logic.is_dip ? _frozen_rate(T_pord, logic.P_ord, P_ord) : dP_ord_dt
+    return P_ord_sat / max(Vt_filt, VOLTAGE_DIVISION_LOWER_BOUND)
+end
+
+function mdl_outer_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ω_sys::ACCEPTED_REAL_TYPES,
+    dynamic_device::DynamicWrapper{<:RECDInverter},
+    h,
+    t,
+)
+    outer = get_outer_control(dynamic_device)
+    active = get_active_power_control(outer)
+    reactive = get_reactive_power_control(outer)
+    inner = PSY.get_inner_control(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, RECDOuterControl)
+    states, ode = view(device_states, local_ix), view(output_ode, local_ix)
+    n = PSY.get_n_states(active)
+    active_ix, reactive_ix = 1:n, (n + 1):length(local_ix)
+    inner_states =
+        view(device_states, get_local_state_ix(dynamic_device, PSY.RECurrentControlD))
+    Vt_filt = inner_states[1]
+    logic = _voltage_logic(dynamic_device)
+    V, I = _terminal_phasors(inner_vars)
+    S = V * conj(I)
+
+    active_ode, active_states = view(ode, active_ix), view(states, active_ix)
+    ω_plant = _get_plant_frequency(dynamic_device, device_states, inner_vars, ω_sys)
+    P_ref = _plant_active_reference!(
+        active_ode,
+        active_states,
+        active,
+        dynamic_device,
+        real(S),
+        ω_plant,
+    )
+    Ip = _active_current!(active_ode, active_states, active, P_ref, Vt_filt, logic)
+    inner_vars[Id_oc_var] = Ip
+
+    reactive_ode, reactive_states = view(ode, reactive_ix), view(states, reactive_ix)
+    u = clamp(
+        _reactive_reference!(
+            reactive_ode,
+            reactive_states,
+            reactive,
+            inner,
+            dynamic_device,
+            inner_vars,
+            S,
+        ),
+        PSY.get_Q_lim_inner(reactive)...,
+    )
+    if PSY.get_Q_Flag(inner)
+        inner_vars[V_oc_var] = _voltage_reference!(
+            reactive_ode,
+            reactive_states,
+            reactive,
+            inner,
+            inner_states,
+            u,
+            imag(S),
+            Ip,
+            logic,
+        )
+    else
+        inner_vars[Iq_oc_var] = u / max(Vt_filt, VOLTAGE_DIVISION_LOWER_BOUND)
+    end
+    return
+end
+
+function _set_masses!(mass_matrix, global_index, masses...)
+    for (state, T) in masses
+        haskey(global_index, state) || continue
+        mass_matrix[global_index[state], global_index[state]] = T
+    end
+    return
+end
+
+mass_matrix_outer_entries!(
+    mass_matrix,
+    outer::RECDOuterControl,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+) = _set_masses!(
+    mass_matrix,
+    global_index,
+    :P_ord => PSY.get_T_pord(get_active_power_control(outer)),
+    :P_filt => PSY.get_T_p(get_reactive_power_control(outer)),
+)

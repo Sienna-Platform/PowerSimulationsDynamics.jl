@@ -309,3 +309,159 @@ function mdl_converter_ode!(
     inner_vars[Vi_cnv_var] = Ei_cnv
     return
 end
+
+# A control that blocks the converter at a very low or high voltage has its own method.
+_is_blocked(::PSY.InnerControl, ::DynamicWrapper) = false
+
+_has_active_ramp_limit(Rrpwr) = Rrpwr < NO_RAMP_LIMIT
+
+# Limit of the current phasor `I` in the frame of the voltage `V`. The axis with priority is first.
+function _limit_phasor(I, V, I_max::Float64, active_priority::Bool)
+    abs2(I) <= I_max^2 && return I
+    Vm = _magnitude(V)
+    axis = iszero(Vm) ? one(V) : V / Vm
+    I_dq = I * conj(axis)
+    if active_priority
+        I_d = clamp(real(I_dq), -I_max, I_max)
+        rest = _remaining_current(I_max, I_d)
+        return complex(I_d, _clamp(imag(I_dq), -rest, rest)) * axis
+    end
+    I_q = clamp(imag(I_dq), -I_max, I_max)
+    rest = _remaining_current(I_max, I_q)
+    return complex(_clamp(real(I_dq), -rest, rest), I_q) * axis
+end
+
+# Time constant (s) of the limit of the current at the network
+const CURRENT_LIMIT_TIME = 1e-3
+
+# Current out of the converter in the network frame. The phase-locked loop has the angle `δ`.
+_network_current(Ip, Iq, δ) = complex(Ip, -Iq) * complex(cos(δ), sin(δ))
+
+# References of the current loops after the rate limits
+function _limited_active_reference!(output_ode, states, converter, Ip_cmd, Vmeas)
+    Vm = if PSY.get_Rate_Flag(converter)
+        max(Vmeas, VOLTAGE_DIVISION_LOWER_BOUND)
+    else
+        one(Vmeas)
+    end
+    Rrpwr = PSY.get_Rrpwr(converter)
+    _has_active_ramp_limit(Rrpwr) || return Ip_cmd
+    limits = _active_rate_limits(states[10], Rrpwr)
+    output_ode[10] = _rate_limit(Ip_cmd * Vm, states[10], limits...)
+    return states[10] / Vm
+end
+
+function _limited_reactive_reference!(output_ode, states, converter, Iq_cmd)
+    Iqr_lims = PSY.get_Iqr_lims(converter)
+    _has_ramp_limit(Iqr_lims) || return Iq_cmd
+    limits = _reactive_rate_limits(PSY.get_Q_ref(converter), Iqr_lims...)
+    output_ode[end] = _rate_limit(Iq_cmd, states[end], limits...)
+    return states[end]
+end
+
+function mass_matrix_converter_entries!(
+    mass_matrix,
+    converter::PSY.RenewableEnergyConverterTypeC,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    mass_matrix[global_index[:Vmeas], global_index[:Vmeas]] = PSY.get_T_fltr(converter)
+    mass_matrix[global_index[:Ed], global_index[:Ed]] = PSY.get_T_e(converter)
+    mass_matrix[global_index[:Eq], global_index[:Eq]] = PSY.get_T_e(converter)
+    return
+end
+
+function _update_inner_vars!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ω_sys::ACCEPTED_REAL_TYPES,
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{<:REGCInverter},
+)
+    Z = _source_impedance(PSY.get_filter(dynamic_device))
+    local_ix = get_local_state_ix(dynamic_device, PSY.RenewableEnergyConverterTypeC)
+    δ_pll, Ip, Iq = @view device_states[local_ix[7:9]]
+    V = complex(inner_vars[Vr_inv_var], inner_vars[Vi_inv_var])
+    I = _network_current(Ip, Iq, δ_pll)
+
+    # Turn of the network frame. The phase-locked loop adds its speed in the converter equations.
+    ω0 = 2 * π * get_system_base_frequency(dynamic_device)
+    output_ode[local_ix[7]] = ω0 * (1.0 - ω_sys)
+
+    # The filter gets the source voltage that gives this current.
+    V_cnv = V + Z * I
+    inner_vars[Vr_cnv_var], inner_vars[Vi_cnv_var] = real(V_cnv), imag(V_cnv)
+    inner_vars[Vr_filter_var], inner_vars[Vi_filter_var] = real(V), imag(V)
+    for (r, i) in (
+        (Ir_cnv_var, Ii_cnv_var),
+        (Ir_filter_var, Ii_filter_var),
+        (Ir_inv_var, Ii_inv_var),
+    )
+        inner_vars[r], inner_vars[i] = real(I), imag(I)
+    end
+    return
+end
+
+function mdl_converter_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{<:REGCInverter},
+    h,
+    t,
+)
+    converter = PSY.get_converter(dynamic_device)
+    Z = _source_impedance(PSY.get_filter(dynamic_device))
+    local_ix = get_local_state_ix(dynamic_device, PSY.RenewableEnergyConverterTypeC)
+    states = @view device_states[local_ix]
+    ode = @view output_ode[local_ix]
+    Vmeas, ξ_Ip, ξ_Iq, Ed, Eq, ξ_pll, δ_pll, Ip, Iq = @view states[1:9]
+
+    # Voltage and current in the frame of the phase-locked loop. The current is Ip - j Iq.
+    V_network = complex(inner_vars[Vr_filter_var], inner_vars[Vi_filter_var])
+    V = V_network * complex(cos(δ_pll), -sin(δ_pll))
+    ode[1] =
+        low_pass_mass_matrix(_magnitude(V), Vmeas, 1.0, PSY.get_T_fltr(converter))[2]
+
+    # Current loops
+    Ip_cmd, Iq_cmd = inner_vars[Id_ic_var], inner_vars[Iq_ic_var]
+    Ip_ref = _limited_active_reference!(ode, states, converter, Ip_cmd, Vmeas)
+    Iq_ref = _limited_reactive_reference!(ode, states, converter, Iq_cmd)
+    K_ip, K_ii, I_max =
+        PSY.get_K_ip(converter), PSY.get_K_ii(converter), PSY.get_I_max(converter)
+    Ip_loop, ode[2] = _limited_pi(Ip_ref - Ip, ξ_Ip, K_ip, K_ii, -I_max, I_max)
+    Iq_loop, ode[3] = _limited_pi(Iq_ref - Iq, ξ_Iq, K_ip, K_ii, -I_max, I_max)
+
+    # A blocked converter gives no current, and its integrators go to zero.
+    is_blocked = _is_blocked(PSY.get_inner_control(dynamic_device), dynamic_device)
+    if is_blocked
+        ode[2] = -ξ_Ip / CURRENT_LIMIT_TIME
+        ode[3] = -ξ_Iq / CURRENT_LIMIT_TIME
+    end
+
+    # Source voltage
+    E = V + Z * complex(Ip_loop, -Iq_loop)
+    ode[4] = real(E) - Ed
+    ode[5] = imag(E) - Eq
+
+    # Phase-locked loop
+    ω_pll, dξ_pll_dt = _limited_pi(
+        imag(V),
+        ξ_pll,
+        PSY.get_K_ppll(converter),
+        PSY.get_K_ipll(converter),
+        PSY.get_w_lim(converter)...,
+    )
+    ode[6] = Vmeas < PSY.get_V_frz(converter) ? zero(dξ_pll_dt) : dξ_pll_dt
+    ode[7] += ω_pll
+
+    # Limit of the current at the network
+    I_source = (complex(Ed, Eq) - V) / Z
+    I_limited = if is_blocked
+        zero(I_source)
+    else
+        _limit_phasor(I_source, V, I_max, PSY.get_PQ_Flag(converter))
+    end
+    ode[8] = (real(I_limited) - Ip) / CURRENT_LIMIT_TIME
+    ode[9] = (-imag(I_limited) - Iq) / CURRENT_LIMIT_TIME
+    return
+end
