@@ -70,7 +70,7 @@ Formatter (self-activates its own environment):
 julia --project=scripts/formatter -e 'include("scripts/formatter/formatter_code.jl")'
 ```
 
-Tests use a custom `@includetests` runner (a TestSetExtensions-style macro copied into `test/runtests.jl`) driven by `ARGS`; test files live in `test/` as `test_case*.jl` / `test_base.jl`. The full suite also runs Aqua checks. Always use `--project=test`.
+Tests run with ParallelTestRunner: each `test/test_*.jl` runs in a worker process, in its own module with only `test/includes.jl`. A name in `ARGS` selects all the tests that start with it, `--jobs=N` sets the number of workers, and `--list` shows the names. The full suite also runs Aqua checks. Always use `--project=test`.
 
 ```sh
 julia --project=test -e 'using Pkg; Pkg.instantiate()'   # first time / when deps change
