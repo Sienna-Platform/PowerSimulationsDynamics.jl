@@ -253,10 +253,13 @@ end
 
 function _write_system(sim::Simulation, system::PSY.System, file::String; kwargs...)
     logger = configure_logging(sim, "a"; kwargs...)
-    Logging.with_logger(logger) do
-        PSY.to_file(system, joinpath(sim.simulation_folder, file))
+    try
+        Logging.with_logger(logger) do
+            PSY.to_file(system, joinpath(sim.simulation_folder, file))
+        end
+    finally
+        close(logger)
     end
-    close(logger)
     return
 end
 

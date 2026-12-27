@@ -239,7 +239,7 @@ end
             artifact,
             sys,
         )
-    expected = PSID.OperatingPoint(artifact, sys)
+    expected = PSID.OperatingPoint(nothing, sys)
     for bus in get_components(ACBus, sys)
         @test all(
             isapprox.(
