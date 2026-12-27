@@ -224,6 +224,24 @@ end
     end
 end
 
+@testset "Test a tolerance smaller than the distance of two numbers" begin
+    n_runs = Ref(0)
+    function fault(duration)
+        n_runs[] += 1
+        n_runs[] > 4 && error("The search does not end")
+        return bolted_fault(duration > 0.5 ? 0.8 : 0.05)
+    end
+    interval = (0.5, nextfloat(0.5))
+    result = clearing_time(
+        fault,
+        build_clearing_case(),
+        last(CLEARING_SOLVERS),
+        interval;
+        tolerance = 1e-20,
+    )
+    @test (result.stable, result.unstable) == interval
+end
+
 @testset "Test the errors of the clearing time" begin
     sys = build_clearing_case()
     search(interval; f = bolted_fault, kwargs...) =

@@ -297,7 +297,7 @@ A `PowerNetworkMatrices.Ybus` has the entries of each branch. A matrix tells onl
 The two kinds of Ybus are different if the simulation has dynamic branches:
 
 - A matrix holds only the static elements, so it must not contain the dynamic branches. If it does, they act twice, and the build gives a warning.
-- A `PowerNetworkMatrices.Ybus` is the complete network. The simulation takes its dynamic branches out of it, and the build gives an error if one of them is missing, or has another series impedance or ratio. It does not find another line charging `b`: the difference stays in the network as a shunt. Make the `NetworkSwitch` before you change the `System` again, because the matrix does not hold the data of each branch.
+- A `PowerNetworkMatrices.Ybus` is the complete network. The simulation takes its dynamic branches out of it, and the build gives an error if one of them is missing, or has another impedance, ratio or line charging `b`. Make the `NetworkSwitch` before you change the `System` again, because the matrix does not hold the data of each branch.
 
 Build a `PowerNetworkMatrices.Ybus` with `include_constant_impedance_loads = false`. The simulation has its own model of the loads, so with the default they count twice, and the build gives a warning.
 

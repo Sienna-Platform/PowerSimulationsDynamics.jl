@@ -1464,6 +1464,24 @@ end
     end
 end
 
+@testset "A NetworkSwitch cannot change the $name of a dynamic line" for (name, change!) in
+                                                                         (
+    ("charging", change_charging!),
+    ("reactance", halve_line_reactance!),
+)
+    sys = build_parallel_line()
+    switch = switch_without(sys, 0.1; change!)
+    sim = build_branch_simulation(
+        sys,
+        switch;
+        dynamic_branches = [LINE_12],
+        console_level = Logging.Error + 1,
+    )
+    @test sim.status == PSID.BUILD_FAILED
+    log = read(joinpath(sim.simulation_folder, PSID.SIMULATION_LOG_FILENAME), String)
+    @test contains(log, "must contain the dynamic branch $LINE_12 as it is")
+end
+
 @testset "A BranchImpedanceChange after a NetworkSwitch keeps the tap, the shift and the shunts" begin
     data = (tap = 1.07, alpha = 0.1, shunt = 0.02 - 0.3im)
     scale!(T, options) =
