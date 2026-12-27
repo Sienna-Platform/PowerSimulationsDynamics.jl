@@ -443,6 +443,31 @@ function _get_jacobian(sim::Simulation{T}) where {T <: SimulationModel}
     )
 end
 
+_get_sparse_option(::Type{MassMatrixModel}) = "`sparse_jacobian = true` in the Simulation"
+_get_sparse_option(::Type{ResidualModel}) =
+    "`sparse_jacobian = true` in the Simulation and the solver `IDA(; linear_solver = :KLU)`"
+
+_recommend_sparse_jacobian(::Type, ::SparseArrays.SparseMatrixCSC) = nothing
+function _recommend_sparse_jacobian(T::Type{<:SimulationModel}, J::Matrix)
+    n = size(J, 1)
+    if n >= LARGE_SYSTEM_SIZE
+        @warn "The system has $n states, and a dense Jacobian is slow at this size. Use $(_get_sparse_option(T))."
+    elseif n >= SPARSE_JACOBIAN_SIZE
+        @info "The system has $n states and a dense Jacobian. A run can be faster with $(_get_sparse_option(T))."
+    end
+    return
+end
+
+# A search with many runs gives the advice about the solver only in its first run.
+_is_solver_known() = get(task_local_storage(), :PSID_IS_SOLVER_KNOWN, false)
+_without_solver_advice(f) = task_local_storage(f, :PSID_IS_SOLVER_KNOWN, true)
+
+# The extension of Sundials has the method for the dense factors of `IDA`.
+_recommend_linear_solver(solver, J) = nothing
+
+# The extension of Sundials has the method for KLU.
+_set_up_linear_solver!(solver, integrator) = nothing
+
 function _build_perturbations!(
     sim::Simulation,
     model::SystemModel,
@@ -668,6 +693,7 @@ function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
                 TimerOutputs.@timeit BUILD_TIMER "Calculate Jacobian" begin
                     jacobian = _get_jacobian(sim)
                 end
+                _is_solver_known() || _recommend_sparse_jacobian(T, jacobian.Jv)
                 TimerOutputs.@timeit BUILD_TIMER "Make Model Function" begin
                     model = T(simulation_inputs, get_initial_conditions(sim), SimCache)
                 end
@@ -748,6 +774,7 @@ end
 function _execute!(sim::Simulation, solver; kwargs...)
     @debug "status before execute" sim.status
     simulation_pre_step!(sim; kwargs...)
+    _is_solver_known() || _recommend_linear_solver(solver, sim.problem.f.jac.Jv)
     sim.status = SIMULATION_STARTED
     time_log = Dict{Symbol, Any}()
     extra_callbacks =
@@ -784,6 +811,7 @@ function _execute!(sim::Simulation, solver; kwargs...)
         solver_kwargs...,
     )
     integrator = start.value
+    _set_up_linear_solver!(solver, integrator)
     missed = nothing
     try
         run = @timed SciMLBase.solve!(integrator)
@@ -837,11 +865,16 @@ function _mark_failure(solution, missed)
 end
 
 """
-What to do after an error of the KLU linear solver in Sundials.
+What to do after an error of the KLU linear solver in Sundials or LinearSolve.
 """
-function _explain_error(e::Exception)
-    startswith(sprint(showerror, e), "Sparsity Pattern") || return ""
-    return ". An event added an entry to the Jacobian, and the KLU linear solver needs the same entries in the whole run. Use the dense solver, `IDA()`."
+function _explain_error(e::Exception, sim::Simulation)
+    message = sprint(showerror, e)
+    if startswith(message, "Sparsity Pattern")
+        return ". An event added an entry to the Jacobian, and the KLU linear solver needs the same entries in the whole run. Use the dense solver, `IDA()`."
+    elseif !sim.sparse_jacobian && occursin(r"nonzeros|nzval", message)
+        return ". The KLU linear solver needs a sparse Jacobian. Use `sparse_jacobian = true` in the Simulation."
+    end
+    return ""
 end
 
 """
@@ -872,7 +905,7 @@ function execute!(sim::Simulation, solver; kwargs...)
         sim.status = SIMULATION_FAILED
         _rethrow_interrupt(e)
         Logging.with_logger(logger) do
-            @error "Execution failed$(_explain_error(e))" exception =
+            @error "Execution failed$(_explain_error(e, sim))" exception =
                 (e, catch_backtrace())
         end
     finally

@@ -22,6 +22,12 @@ SciMLBase = "0bca4576-84f4-4d90-8ffe-ffa030f20462"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
 
+[weakdeps]
+Sundials = "c3572dad-4567-51f8-b174-8c6c989267f4"
+
+[extensions]
+PowerSimulationsDynamicsSundialsExt = "Sundials"
+
 [sources]
 InfrastructureSystems = {url = "https://github.com/Sienna-Platform/InfrastructureSystems.jl.git", rev = "IS4"}
 PowerFlows = {url = "https://github.com/Sienna-Platform/PowerFlows.jl.git", rev = "psy6"}
@@ -46,4 +52,5 @@ LinearAlgebra = "1"
 Logging = "1"
 Random = "1"
 SparseArrays = "1"
+Sundials = "6"
 julia = "^1.10"

@@ -148,6 +148,10 @@ const MAX_INIT_RESIDUAL = 10.0
 # Time that gives the equilibrium: a `PeriodicVariableSource` is at rest before t = 0
 const REST_TIME = -Inf
 const MAX_NLSOLVE_INTERATIONS = 10
+# With this number of states, a run was twice as fast with a sparse Jacobian.
+const SPARSE_JACOBIAN_SIZE = 100
+# From this number of states, a sparse `Rodas5P` run was more than 8 times as fast.
+const LARGE_SYSTEM_SIZE = 500
 const BOUNDS_TOLERANCE = 1e-6
 # Largest difference between `frequency_ref` and the frequency of the system without a warning
 const FREQUENCY_REF_TOLERANCE = 0.05

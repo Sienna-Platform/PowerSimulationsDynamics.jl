@@ -234,16 +234,18 @@ function critical_clearing_time(
             "The system is already unstable at the smallest clearing time $stable. Use an interval that starts earlier.",
         ),
     )
-    is_stable(unstable) && throw(
-        IS.ConflictingInputsError(
-            "The system is still stable at the largest clearing time $unstable. Use an interval that ends later, or a longer time span.",
-        ),
-    )
-    # Two neighboring numbers have no time between them
-    while unstable - stable > max(tolerance, eps(unstable))
-        middle = (stable + unstable) / 2
-        found = "The runs before it put the critical clearing time between $stable and $unstable. "
-        is_stable(middle, found) ? (stable = middle) : (unstable = middle)
+    return _without_solver_advice() do
+        is_stable(unstable) && throw(
+            IS.ConflictingInputsError(
+                "The system is still stable at the largest clearing time $unstable. Use an interval that ends later, or a longer time span.",
+            ),
+        )
+        # Two neighboring numbers have no time between them
+        while unstable - stable > max(tolerance, eps(unstable))
+            middle = (stable + unstable) / 2
+            found = "The runs before it put the critical clearing time between $stable and $unstable. "
+            is_stable(middle, found) ? (stable = middle) : (unstable = middle)
+        end
+        return (; stable, unstable)
     end
-    return (; stable, unstable)
 end
