@@ -56,7 +56,9 @@ It is important to note that both current commands coming from the inner control
 \end{align*}
 ```
 
-This correction factor looks like a reference transformation that must be used to properly inject current into the grid. With that the output current is computed as:
+This correction factor looks like a reference transformation that must be used to properly inject current into the grid.
+The angle ``\theta`` and the voltage of the gain ``G_{lv}`` come from a [lag of the voltage](@ref "Lag of the Voltage"), and not from the voltage itself.
+With that the output current is computed as:
 
 ```math
 \begin{align}
@@ -75,3 +77,68 @@ This current source is usually modeled as a Norton equivalent using a parallel i
     v_r^\text{cv} + jv_i^\text{cv} &= \frac{I_{cv} + \frac{v^\text{grid}}{Z_f}}{\frac{1}{Z_{sorce}} + \frac{1}{Z_f}} \tag{2i}
 \end{align*}
 ```
+
+## Lag of the Voltage
+
+Two models are current sources that follow the voltage of their bus:
+
+  - `RenewableEnergyConverterTypeA`, the REGCA. Its form as a voltage source, `RenewableEnergyVoltageConverterTypeA`, has no lag.
+  - `AggregateDistributedGenerationA`, the DERA.
+
+The simulation adds a first-order lag (a low-pass filter) with the time constant ``T`` to them.
+Its states come after those of the data:
+
+| Model                             | New states           | The lag sets                                                     |
+|:--------------------------------- |:-------------------- |:---------------------------------------------------------------- |
+| `RenewableEnergyConverterTypeA`   | `:Vr_lag`, `:Vi_lag` | The angle of the current, and the voltage of the gain ``G_{lv}`` |
+| `AggregateDistributedGenerationA` | `:θ_lag`             | The angle of the current                                         |
+
+With the slip ``s = \Omega_b (\omega_{\text{sys}} - 1)`` of the network frame, the equations are:
+
+```math
+\begin{align}
+    T \dot{V}_{r,\text{lag}} &= V_r - V_{r,\text{lag}} + T s V_{i,\text{lag}} \tag{3a} \\
+    T \dot{V}_{i,\text{lag}} &= V_i - V_{i,\text{lag}} - T s V_{r,\text{lag}} \tag{3b} \\
+    T \dot{\theta}_{\text{lag}} &= \text{angle}\left((V_r + jV_i) e^{-j\theta_{\text{lag}}}\right) - T s \tag{3c}
+\end{align}
+```
+
+The REGCA has (3a) and (3b), and the DERA has (3c).
+The terms with ``s`` keep the results the same in all frames.
+At the start, the states are equal to the voltage of the bus, so the operating point does not change.
+
+**Time constant.** The default is 1 ms.
+Each device can have its own value in seconds, in the `ext` of the converter or of the DERA:
+
+```julia
+import PowerSystems as PSY
+
+PSY.get_ext(PSY.get_converter(inverter))["voltage_filter_time_constant"] = 0.002
+PSY.get_ext(dera)["voltage_filter_time_constant"] = 0.0
+```
+
+Set the value before you make the `Simulation`, because a `Simulation` copies the System and reads the value when it is built.
+In the `ext` of the `DynamicInverter`, the value has no effect, and the build gives a warning.
+A value that is negative, not finite or not a number is an error.
+
+**Zero gives the published model.** Equations (3) are then algebraic, and the lag states are equal to the voltage.
+Use it to compare with another program that has no lag.
+The run can then stop after a fault, because the network equations can have no solution, and the start can be unstable with dynamic lines.
+
+**Reason for the lag.** Without it, the current turns with the voltage at once, and the voltage depends on this current.
+After a fault, the states of the unit can ask for a current for which these equations have no solution, and the run stops.
+The low voltage gain ``G_{lv}`` has the same effect, because the active current falls with the voltage at once.
+With the lag, the angle and the gain are states, so they do not change with the voltage at once.
+The high voltage current ``I_\text{q,extra}`` has no lag.
+
+**Error away from the nominal frequency.** When the frequency differs by ``\Delta f`` in Hz, the angle of the current is late by ``2\pi \Delta f T``.
+With 1 ms, this is 0.36 degrees for 1 Hz, and it moves the reactive power by about 0.6 % of the active power.
+
+**Other programs.** The published REGC_A and DER_A have no such lag, so small differences from other programs are normal.
+
+  - The [WECC documents of REGC_A](https://transmission.bpa.gov/business/operations/GridModeling/WECC%20Second%20Generation%20Wind%20Turbine%20Models%20012314.pdf) (January 2014, page A-2) slow the voltage of ``G_{lv}`` in the iterations of the network solution. This is not a state.
+  - The [EPRI guide 3002014083](https://restservice.epri.com/publicdownload/000000003002014083/0/Product) (2018, page 2-13) says that a current source is numerically unstable at a bus with a low short circuit level.
+  - The [WECC specification of DER_A](https://www.wecc.org/sites/default/files/documents/meeting/2024/DER_A_Model_Spec_Final_061919.pdf) (June 2019, page 4) puts the current behind a reactance, without a delay.
+  - REGC_B has a lag ``T_e`` of 0 to 0.02 s on both components of its internal voltage: see the [WECC memo Rev27b](https://www.wecc.org/sites/default/files/documents/meeting/2024/Memo_RES_Modeling_Updates_021623_Rev27b.pdf) (February 2023, pages 3 to 5).
+
+These models are for static lines. For dynamic lines, see [Converters with Dynamic Lines](@ref).

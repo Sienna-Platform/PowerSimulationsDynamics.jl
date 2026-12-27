@@ -49,7 +49,7 @@ The log then gives the time and the bus.
 Two causes are common:
 
   - The network is too weak for the loads at constant power, for example after the trip of a line.
-  - The current of a device follows the angle of its voltage without a delay, after a fault nearby. An `AggregateDistributedGenerationA` and a `RenewableEnergyConverterTypeA` do so.
+  - The current of a device follows the angle of its voltage without a delay, after a fault nearby. An `AggregateDistributedGenerationA` and a `RenewableEnergyConverterTypeA` do so if `ext["voltage_filter_time_constant"]` is `0.0`.
 
 This check uses the saved states of the run.
 The log can give no bus, or only the return code, if you use `saveat`, `save_everystep = false` or `save_on = false`.

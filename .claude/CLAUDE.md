@@ -43,6 +43,7 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 - `simulation_inputs.jl`: `SimulationInputs`, with the wrappers, the Ybus, the mass matrix and the index ranges.
 - `simulation_model.jl`, `system_model.jl`: the formulations, and `SystemModel`, the function that the solver calls, with its inputs and its cache.
 - `frequency_reference.jl`: `ReferenceBus` and `ConstantFrequency`, which give the speed of the network frame.
+- `voltage_lag.jl`: extra states for the lag of the voltage of a bus.
 - `switched_blocks.jl`: blocks that change their equations at a limit. Only events change their side.
 - `perturbations.jl`, `network_perturbations.jl`, `load_perturbations.jl`: perturbation types and their effect on the inputs. The network file also has the entries of the Ybus.
 - `event_queue.jl`, `events.jl`, `state_events.jl`: the events that a run still has to do, their callbacks, and the events that start at a condition on the states.

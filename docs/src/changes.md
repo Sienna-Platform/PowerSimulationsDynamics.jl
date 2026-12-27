@@ -259,8 +259,16 @@ jacobian = get_jacobian(ResidualModel, sys; sparse_jacobian = false)
 
   - With a voltage source at any bus, the network frame has constant speed. 0.16 looked only at the reference bus.
   - With several units at the reference bus, [`ReferenceBus`](@ref) uses the largest one. 0.16 used the smallest.
+  - The entry `"is_not_reference"` in the `ext` of an `ActivePowerDroop` or an `ActiveVirtualOscillator` has no effect. 0.16 kept the angle of the unit constant with the value 0.
 
 ### States
+
+A result file or an index into the state vector can change, because some models have more states:
+
+| Model                             | New states           | Reason                                                       |
+|:--------------------------------- |:-------------------- |:------------------------------------------------------------ |
+| `RenewableEnergyConverterTypeA`   | `:Vr_lag`, `:Vi_lag` | [Lag of the Voltage](@ref), so a run continues after a fault |
+| `AggregateDistributedGenerationA` | `:θ_lag`             | [Lag of the Voltage](@ref)                                   |
 
 Use [`get_state_series`](@ref) or [`get_state_index`](@ref) with the name of the state, not a number.
 
@@ -362,3 +370,4 @@ These corrections change the results of the model, or its start:
   - The option `power_flow` of [`Simulation`](@ref): start from your own power flow.
   - Exciters: `IEEET1`, `ESDC1A`, `ESDC2A`, `ESAC6A`, `ESAC8B`, `ESST4B`, `EXAC1A`, `EXAC2`, `EXPIC1` and `EX4VSA`. `ST8C` can take its source from the terminal. See [Automatic Voltage Regulators (AVR)](@ref).
   - Governors: `IEEETurbineGov1` and `GeneralGovModel`. See [Prime Movers and Turbine Governors (TG)](@ref).
+  - Other models: [`DynamicExponentialLoad`](@ref "Dynamic loads") and [`PriorityOutputCurrentLimiter`](@ref "Priority Output Current Limiter [`PowerSystems.PriorityOutputCurrentLimiter`](@extref)").

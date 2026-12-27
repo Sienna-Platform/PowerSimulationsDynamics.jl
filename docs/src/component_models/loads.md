@@ -138,7 +138,7 @@ These models are the same in both modes:
 
 A load with a dynamic model starts from the power of its static load at the solved voltage:
 
-  - An induction machine needs the default. Its power depends on the voltage, but the power flow holds its static load at constant power.
+  - An induction machine and a `DynamicExponentialLoad` need the default. Their power depends on the voltage, but the power flow holds their static load at constant power.
   - An `ActiveConstantPowerLoad` works in both modes, because its control holds the active power. Its reactive power is not constant: the control holds the reactive current of the converter, so the reactive power changes with the voltage. The power flow does not see this change.
   - Any other dynamic model needs the default.
 
@@ -243,3 +243,58 @@ The complete model is given by:
 ```
 
 Equations (4a)--(4c)  describes the PLL dynamics to lock the active load to the grid. Equations (4d)-(4e)  describes the DC Voltage Controller to steer the DC voltage to ``v_\text{DC}^\star``, while equation (4f) describes the DC voltage dynamics at the capacitor assuming an ideal converter. Finally, equations (4g)--(4j) describes the dynamics of the AC Current Controller. Additionally six states are defined for the LCL filter in a similar fashion of GFM inverters.
+
+### Dynamic Exponential Load [`PowerSystems.DynamicExponentialLoad`](@extref)
+
+This load follows the transient exponents ``\alpha`` and ``\beta`` after a change of the voltage, and recovers to the static exponents ``a`` and ``b``.
+The states ``x_p`` and ``x_q`` are the recovery factors.
+The model is the one of W. Xu and Y. Mansour, [Voltage stability analysis using generic dynamic load models](https://doi.org/10.1109/59.317575), with the equations of [arXiv 2108.02409](https://arxiv.org/pdf/2108.02409).
+That paper has fitted polynomials for the transient characteristics, equations (6) and (7). The exponential form ``v^\alpha`` is the choice of this model:
+
+```math
+\begin{align}
+T_p \dot{x}_p &= v^a - x_p f_\alpha(v) \tag{5a} \\
+T_q \dot{x}_q &= v^b - x_q f_\beta(v) \tag{5b} \\
+P &= P_0 x_p f_\alpha(v) \tag{5c} \\
+Q &= Q_0 x_q f_\beta(v) \tag{5d}
+\end{align}
+```
+
+with ``v = V / V_0`` and
+
+```math
+\begin{align*}
+f_n(v) =
+\begin{cases}
+v^n & \text{if } v \ge 0.7 \\
+0.7^n \left(\dfrac{v}{0.7}\right)^2 & \text{otherwise}
+\end{cases}
+\end{align*}
+```
+
+``P_0``, ``Q_0`` and ``V_0`` are the power of the static load and its voltage in the power flow, and the start is ``x_p = x_q = 1``.
+Around the start, the response is:
+
+```math
+\begin{align*}
+\frac{\Delta P}{\Delta V} = \frac{P_0}{V_0} \cdot \frac{a + \alpha s T_p}{1 + s T_p}, \qquad
+\frac{\Delta Q}{\Delta V} = \frac{Q_0}{V_0} \cdot \frac{b + \beta s T_q}{1 + s T_q}
+\end{align*}
+```
+
+  - Below 0.7 per unit of ``V_0``, the response to a fast change is that of a constant impedance.
+    So the current is zero at a voltage of zero, and a bolted fault has a solution if ``T_p`` and ``T_q`` are above zero.
+    The limit and its value are a choice of `PowerSimulationsDynamics.jl`, and not a part of the equations of the reference.
+  - The static characteristics have no limit.
+    At each voltage, the load recovers to ``P_0 v^a`` and ``Q_0 v^b``.
+  - **A voltage collapse is a valid result.**
+    If the network cannot supply the static power, the recovery factors grow and the voltage falls slowly, with the time constants ``T_p`` and ``T_q``.
+  - With ``a \ge 0`` and a voltage below ``V_0``, ``x_p`` grows by at most ``1 / T_p`` each second, so a short fault changes it little.
+    With ``a < 0`` it grows very fast at a low voltage, and the voltage can stay near zero after a deep fault.
+  - The recovery takes a time ``T_p / f_\alpha(v)``, so it is slower at a low voltage.
+    At a voltage of zero the two states stop.
+  - With ``T_p = 0`` or ``T_q = 0``, the load takes its static power at once, at each voltage.
+    A deep fault can then have no solution, and the run stops with an error.
+    The run also fails if the bus loses its connection, because a voltage of zero gives no value for ``x_p`` or ``x_q``.
+  - A [`LoadTrip`](@ref) and a [`LoadChange`](@ref) do not apply to a load with a dynamic model.
+    Use a [`GeneratorTrip`](@ref) of the model to disconnect it, and a [`ControlReferenceChange`](@ref) of `:P_ref` or `:Q_ref` to change ``P_0`` or ``Q_0``, in per unit of the base power of the load.

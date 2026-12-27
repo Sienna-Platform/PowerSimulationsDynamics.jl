@@ -362,10 +362,10 @@ It has an entry for each pair of the states of the device, the voltage of its bu
 [`ReferenceBus`](@ref) and [`ConstantFrequency`](@ref) get the speed from these functions.
 Define a method for your type when the default is wrong:
 
-| Function                                                     | Returns                                                                                                                  | Default                                                    |
-|:------------------------------------------------------------ |:------------------------------------------------------------------------------------------------------------------------ |:---------------------------------------------------------- |
-| `PSID._get_frequency_state(::PSID.DynamicWrapper{MyDevice})` | The global index of the state with the speed of the device in per unit. `nothing` if the device cannot be the reference. | The state `:ω`, or else `:ω_oc`, or else `nothing`         |
-| `PSID._is_infinite_source(::PSID.DynamicWrapper{MyDevice})`  | `true` if the device holds its voltage at constant frequency. The frame of the whole system then has constant speed.     | `false`, so the voltage of the device turns with the frame |
+| Function                                                     | Returns                                                                                                                                                     | Default                                                    |
+|:------------------------------------------------------------ |:----------------------------------------------------------------------------------------------------------------------------------------------------------- |:---------------------------------------------------------- |
+| `PSID._get_frequency_state(::PSID.DynamicWrapper{MyDevice})` | The global index of the state with the speed of the device in per unit. `0` for a frame at constant speed. `nothing` if the device cannot be the reference. | The state `:ω`, or else `:ω_oc`, or else `nothing`         |
+| `PSID._is_infinite_source(::PSID.DynamicWrapper{MyDevice})`  | `true` if the device holds its voltage at constant frequency. The frame of the whole system then has constant speed.                                        | `false`, so the voltage of the device turns with the frame |
 
 The default of `_get_frequency_state` goes by the name of the state.
 Define a method if your device has a state `:ω` or `:ω_oc` that is not its speed in per unit.

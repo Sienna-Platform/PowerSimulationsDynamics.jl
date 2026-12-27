@@ -55,6 +55,43 @@ i_{d,\text{cv}} + ji_{q,\text{cv}} = (i_{r,\text{cv}} + ji_{i,\text{cv}})e^{-j\d
 \end{align*}
 ```
 
+### Priority Output Current Limiter [`PowerSystems.PriorityOutputCurrentLimiter`](@extref)
+
+A current limiter of the inverter acts on the current reference (1i)-(1j), before the current controller.
+This one keeps the magnitude ``I_\text{max}`` and takes a fixed angle ``\phi_I``, measured from the ``d`` axis ([arXiv 2607.09058](https://arxiv.org/pdf/2607.09058), equation 5).
+At the limit it also stops the integrators ``\xi_d`` and ``\xi_q``:
+
+```math
+\begin{align}
+    \lambda &= \text{clamp}\left(1 + \frac{\left|i_{d,\text{cv}}^{\text{ref}} + ji_{q,\text{cv}}^{\text{ref}}\right| - I_\text{max}}{0.001 I_\text{max}}, 0, 1\right) \tag{1m} \\
+    i_{d}^{\text{lim}} + ji_{q}^{\text{lim}} &= (1 - \lambda) \left(i_{d,\text{cv}}^{\text{ref}} + ji_{q,\text{cv}}^{\text{ref}}\right) + \lambda I_\text{max} e^{j\phi_I} \tag{1n} \\
+    \dot{\xi}_d + j\dot{\xi}_q &= (1 - \lambda) \left(v_{d,\text{vi}}^{\text{ref}} - v_d + j\left(v_{q,\text{vi}}^{\text{ref}} - v_q\right)\right) \tag{1o}
+\end{align}
+```
+
+  - The ``d`` axis is on the voltage reference, so the reactive power is about ``-v_d i_q``.
+    A positive ``\phi_I`` absorbs reactive power, and a negative one supports the voltage in a fault.
+  - The band of ``0.001 I_\text{max}`` is a choice of `PowerSimulationsDynamics.jl`.
+    In the paper, ``\lambda`` changes from 0 to 1 at once when the reference passes ``I_\text{max}``.
+    The reference can then move to the limit from both sides, and a solver with a variable step cannot continue.
+    In the band, the reference stays where the two sides are in balance.
+    At ``I_\text{max}`` and above it, the equations are those of the paper.
+  - The inverter can stay at the limit after a fault, with a high voltage, although the integrators stop.
+    The paper reports this too.
+  - **A fast oscillation around the limit can continue for seconds after the fault.**
+    It comes from the rule that stops the integrators, and not from the band or the solver, and the paper reports it too.
+    In a test with the 240 bus system, one inverter passed the limit some hundred times each second, more than two seconds after a severe fault.
+    The run is then slow, and can stop with the return code `MaxIters`.
+    A larger `maxiters` in [`execute!`](@ref) lets the run finish, but the oscillation stays.
+    Another ``\phi_I`` can remove it: in this test, it was gone with ``\phi_I = 0``.
+    But with ``\phi_I = 0`` the inverter gives no reactive power at its limit, so it does not support the voltage in the fault.
+    With ``\phi_I = -\pi/2`` it moved to other inverters, so look at the result of each inverter.
+  - In some faults, a small change of the data gives a very different result.
+  - The build fails if the current at the power flow solution is not below ``0.999 I_\text{max}``.
+  - The build fails if the filter has no state for the capacitor voltage: with a ``c_f`` of zero, or with `is_filter_differential` set to zero in the `ext` of the `LCLFilter`.
+  - Only `VoltageModeControl` uses a limiter.
+    With a `CurrentModeControl` or a `RECurrentControlB`, the build gives a warning and the simulation ignores it.
+
 ## Current Mode Controller [`PowerSystems.CurrentModeControl`](@extref)
 
 The following model receives the current reference (in ``dq`` axis) from an outer loop controller

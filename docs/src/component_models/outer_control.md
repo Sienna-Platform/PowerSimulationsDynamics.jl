@@ -156,6 +156,11 @@ with
 \end{align}
 ```
 
+The droop power ``p_\text{droop}`` is ``D_{dn} f_\text{err}`` for a negative ``f_\text{err}`` and ``D_{up} f_\text{err}`` for a positive one.
+``f_\text{err}`` is ``\omega_\text{ref} - \omega_\text{sys}`` after the dead band, with the speed ``\omega_\text{sys}`` of the network frame.
+Both gains must be zero or positive.
+With a negative ``D_{dn}`` the unit lowers its power at a low frequency, and with a negative ``D_{up}`` it raises its power at a high one, so the build gives a warning.
+
 In the case of `F_Flag = 0` the equations (without limits) are simply
 
 ```math
@@ -208,7 +213,7 @@ The output to the inner controller are ``V_\text{oc,qcmd}`` if the `Q_Flag = 1` 
 \end{align}
 ```
 
-In the case of `VC_Flag = 0, Ref_Flag = 0, PF_Flag = 0, V_Flag = 1` the equations (without limits and freezing) are:
+In the case of `VC_Flag = 0, Ref_Flag = 0, PF_Flag = 0, V_Flag = 0` the equations (without limits and freezing) are:
 
 ```math
 \begin{align}
@@ -217,5 +222,27 @@ In the case of `VC_Flag = 0, Ref_Flag = 0, PF_Flag = 0, V_Flag = 1` the equation
     \dot{q}_{LL} &= \frac{1}{T_{fv}}(Q_\text{pi} ( 1 - T_{ft}/T_{fv}) - q_{LL}) \tag{5v} \\
 \end{align}
 ```
+
+The PI control with the state ``\xi_Q`` is then absent, and ``Q_\text{ext}`` within `V_lim` is the voltage reference for the Inner Controller:
+
+```math
+\begin{align}
+    V_\text{oc,qcmd} &= \min(\max(Q_\text{ext}, V_\text{min}), V_\text{max}) - V_\text{t,flt} \tag{5w}
+\end{align}
+```
+
+Only `Q_Flag = 1` uses this value, and a simulation with this combination does not start yet.
+
+With `Ref_Flag = 1` the plant controller regulates a voltage.
+The error ``q_\text{err}`` is then ``v_\text{ref} - v_\text{c,flt}``, and the filter with the time constant ``T_\text{fltr}`` has the input
+
+```math
+\begin{align}
+    v_c &= \left\{\begin{array}{ll} v_h + K_c q & \text{ if } \texttt{VC\_Flag} = 0 \\ |\boldsymbol{v} - (R_c + jX_c) \boldsymbol{i}| & \text{ if } \texttt{VC\_Flag} = 1 \end{array}\right. \tag{5x}
+\end{align}
+```
+
+on which ``\boldsymbol{v}`` is the terminal voltage, ``v_h`` its magnitude, ``q`` the reactive power at the terminal, and ``\boldsymbol{i}`` the current of the inverter into the grid, in per unit of the inverter.
+The initialization sets ``v_\text{ref}`` to ``v_c`` at the operating point.
 
 The remaining models for other flags will be included when implemented in `PowerSimulationsDynamics.jl`.
