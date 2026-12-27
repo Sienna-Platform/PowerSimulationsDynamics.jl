@@ -32,6 +32,15 @@ function mass_matrix_filter_entries!(
     return
 end
 
+# An algebraic filter has its reactances at nominal frequency, as the static lines do
+function _filter_frequency(filt::PSY.LCLFilter, ω_sys::ACCEPTED_REAL_TYPES)
+    is_differential = get(PSY.get_ext(filt), "is_filter_differential", true)
+    return iszero(is_differential)::Bool ? one(ω_sys) : ω_sys
+end
+
+_filter_frequency(load::PSY.ActiveConstantPowerLoad, ω_sys::ACCEPTED_REAL_TYPES) =
+    iszero(PSY.get_is_filter_differential(load)) ? one(ω_sys) : ω_sys
+
 function mdl_filter_ode!(
     device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
@@ -89,22 +98,26 @@ function mdl_filter_ode!(
 
     #Inputs (control signals) - N/A
 
+    ω_filter = _filter_frequency(filter, ω_sys)
+
     #Compute 6 states ODEs (D'Arco EPSR122 Model)
     #Inverter Output Inductor (internal state)
     #𝜕id_c/𝜕t
-    output_ode[local_ix[1]] = (Vr_cnv - Vr_filter - rf * Ir_cnv + lf * ω_sys * Ii_cnv)
+    output_ode[local_ix[1]] = (Vr_cnv - Vr_filter - rf * Ir_cnv + lf * ω_filter * Ii_cnv)
     #𝜕iq_c/𝜕t
-    output_ode[local_ix[2]] = (Vi_cnv - Vi_filter - rf * Ii_cnv - lf * ω_sys * Ir_cnv)
+    output_ode[local_ix[2]] = (Vi_cnv - Vi_filter - rf * Ii_cnv - lf * ω_filter * Ir_cnv)
     #LCL Capacitor (internal state)
     #𝜕vd_o/𝜕t
-    output_ode[local_ix[3]] = (Ir_cnv - Ir_filter + cf * ω_sys * Vi_filter)
+    output_ode[local_ix[3]] = (Ir_cnv - Ir_filter + cf * ω_filter * Vi_filter)
     #𝜕vq_o/𝜕t
-    output_ode[local_ix[4]] = (Ii_cnv - Ii_filter - cf * ω_sys * Vr_filter)
+    output_ode[local_ix[4]] = (Ii_cnv - Ii_filter - cf * ω_filter * Vr_filter)
     #Grid Inductance (internal state)
     #𝜕id_o/𝜕t
-    output_ode[local_ix[5]] = (Vr_filter - V_tR - rg * Ir_filter + lg * ω_sys * Ii_filter)
+    output_ode[local_ix[5]] =
+        (Vr_filter - V_tR - rg * Ir_filter + lg * ω_filter * Ii_filter)
     #𝜕iq_o/𝜕t
-    output_ode[local_ix[6]] = (Vi_filter - V_tI - rg * Ii_filter - lg * ω_sys * Ir_filter)
+    output_ode[local_ix[6]] =
+        (Vi_filter - V_tI - rg * Ii_filter - lg * ω_filter * Ir_filter)
 
     #Update inner_vars
     inner_vars[Vr_filter_var] = Vr_filter
@@ -162,8 +175,6 @@ function mdl_filter_ode!(
         Ii_filt = (1.0 / Zmag_squared) * ((Vi_cnv - Vi_inv) * rf - (Vr_cnv - Vr_inv) * lf)
     else
         #Obtain converter
-        IS.@assert_op Vr_cnv == Vr_inv
-        IS.@assert_op Vi_cnv == Vi_inv
         converter = PSY.get_converter(dynamic_device)
         R_source = PSY.get_R_source(converter)
         X_source = PSY.get_X_source(converter)

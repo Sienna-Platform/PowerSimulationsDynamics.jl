@@ -1,6 +1,36 @@
 ## Common implementation of each block:
 ## returns a tuple of (output, internal_derivative)
 
+# `clamp` that compares only the values. ForwardDiff also compares the derivatives of equal numbers,
+# and can lose them where a state stays at a limit that moves with another state. At a limit, the
+# derivative is the one of `y`. Between equal limits `y` is not free, and it is the one of the limit.
+function _clamp(y, y_min, y_max)
+    value, low, high = ForwardDiff.value.((y, y_min, y_max))
+    y, y_min, y_max = promote(y, y_min, y_max)
+    is_above = (value > high) | (low == value == high)
+    return ifelse(is_above, y_max, ifelse(value < low, y_min, y))
+end
+
+# Time constants (s) of a state near its non-windup limit: the approach from inside, and the
+# return from outside. The return is slower, because a fast one makes `IDA` inaccurate at a
+# `reltol` of 1e-3.
+const LIMIT_APPROACH_TIME = 3e-4
+const LIMIT_RETURN_TIME = 1e-2
+
+# Rate of `y` with non-windup limits, multiplied by the time constant `T`. It falls to zero with the
+# distance to a limit, because solvers can stall at a rate that jumps. With `T = 0`, its root is the
+# limited value of `y`. At a limit, the gain is the one of the return, also between equal limits.
+function _nonwindup_rate(rate, y, y_min, y_max, T::Float64)
+    approach = max(T / LIMIT_APPROACH_TIME, 1.0)
+    return_gain = max(T / LIMIT_RETURN_TIME, 1.0)
+    to_min, to_max = y_min - y, y_max - y
+    return _clamp(
+        rate,
+        (ForwardDiff.value(to_min) < 0.0 ? approach : return_gain) * to_min,
+        (ForwardDiff.value(to_max) > 0.0 ? approach : return_gain) * to_max,
+    )
+end
+
 # Low pass modified with denominator K_den instead of 1.0
 """
 Low Pass Filter Modified
@@ -75,15 +105,12 @@ function low_pass_nonwindup_mass_matrix(
     u::Z,
     y::V,
     K::Float64,
-    ::Float64,
-    y_min::Float64,
-    y_max::Float64,
+    T::Float64,
+    y_min::ACCEPTED_REAL_TYPES,
+    y_max::ACCEPTED_REAL_TYPES,
 ) where {V <: ACCEPTED_REAL_TYPES, Z <: ACCEPTED_REAL_TYPES}
-    dydt = K * u - y
-    y_sat = clamp(y, y_min, y_max)
     # Non Windup logic from IEEE Std 421.5
-    binary_logic = ((y >= y_max) && (dydt > 0)) || ((y <= y_min) && (dydt < 0)) ? 0.0 : 1.0
-    return y_sat, binary_logic * dydt
+    return _clamp(y, y_min, y_max), _nonwindup_rate(K * u - y, y, y_min, y_max, T)
 end
 
 # Does not accept T = 0
@@ -105,18 +132,15 @@ function low_pass_nonwindup_ramp_limits(
     y::V,
     K::Float64,
     T::Float64,
-    y_min::Float64,
-    y_max::Float64,
-    dy_min::Float64,
-    dy_max::Float64,
+    y_min::ACCEPTED_REAL_TYPES,
+    y_max::ACCEPTED_REAL_TYPES,
+    dy_min::ACCEPTED_REAL_TYPES,
+    dy_max::ACCEPTED_REAL_TYPES,
 ) where {V <: ACCEPTED_REAL_TYPES, Z <: ACCEPTED_REAL_TYPES}
     y, dydt = low_pass(u, y, K, T)
-    y_sat = clamp(y, y_min, y_max)
     dydt_sat = clamp(dydt, dy_min, dy_max)
     # Non Windup logic from IEEE Std 421.5
-    binary_logic =
-        ((y >= y_max) && (dydt_sat > 0)) || ((y <= y_min) && (dydt_sat < 0)) ? 0.0 : 1.0
-    return y_sat, binary_logic * dydt_sat
+    return _clamp(y, y_min, y_max), _nonwindup_rate(dydt_sat, y, y_min, y_max, 1.0)
 end
 
 """
@@ -178,6 +202,25 @@ function lead_lag(
     return y, (1.0 / T2) * dxdt_scaled
 end
 
+# Factor on the rates of the states of a lead-lag block with a non-windup limit. `y_end` is the
+# steady state of the output for the present input, and `dydt` the part of the rate of the
+# output `y` that comes from the states, multiplied by `T`.
+function _lead_lag_hold(y_end, y, dydt, y_min::Float64, y_max::Float64, T::Float64)
+    # A limit holds the states only while y_end is outside it. An overshoot of y with y_end inside
+    # the limits does not hold them, only the output is clamped.
+    target = ForwardDiff.value(y_end)
+    room = if target > y_max
+        _clamp(y_max - y, 0.0, Inf)
+    elseif target < y_min
+        _clamp(y - y_min, 0.0, Inf)
+    else
+        oftype(y, Inf)
+    end
+    speed = abs(dydt)
+    speed_lim = _nonwindup_rate(speed, -room, -Inf, 0.0, T)
+    return speed_lim == speed ? one(speed) : speed_lim / speed
+end
+
 """
 2nd Order Low Pass Filter
      ┌──────────────────┐
@@ -188,19 +231,6 @@ u -> │ ──────────────── │ -> y
 
 Internal state: x
 """
-
-function low_pass_2nd(
-    u::Z,
-    x::Z,
-    y::Z,
-    K::Float64,
-    T1::Float64,
-    T2::Float64,
-) where {Z <: ACCEPTED_REAL_TYPES}
-    dxdt = (1.0 / T2) * (K * u - T1 * x - y)
-    dydt = x
-    return y, dxdt, dydt
-end
 
 function low_pass_2nd_mass_matrix(
     u::Z,
@@ -214,6 +244,13 @@ function low_pass_2nd_mass_matrix(
     dydt = x
     return y, dxdt, dydt
 end
+
+"""
+Entry of the mass matrix for the second state of a 2nd order block. If the block has no time
+constants, this state is equal to the input. Then it is algebraic, and it can jump with the input.
+"""
+_get_second_state_mass(time_constants::Float64...) =
+    all(iszero, time_constants) ? 0.0 : 1.0
 
 """
 2nd Order Lead-Lag Block
@@ -281,13 +318,11 @@ function lead_lag_2nd_mass_matrix_nonwindup(
     y_min::Float64,
     y_max::Float64,
 ) where {Z <: ACCEPTED_REAL_TYPES}
-    dx1dt_scaled = u - T1 * x1 - x2
-    dx2dt = x1
+    y, dx1dt_scaled, dx2dt = lead_lag_2nd_mass_matrix(u, x1, x2, T1, T2, T3, T4)
     T4_T2 = T2 < eps() ? 0.0 : (T4 / T2)
-    y = T4_T2 * u + (T3 - T1 * T4_T2) * x1 + (1.0 - T4_T2) * x2
-    y_sat = clamp(y, y_min, y_max)
-    binary_logic = y_min < y < y_max ? 1.0 : 0.0
-    return y_sat, binary_logic * dx1dt_scaled, binary_logic * dx2dt
+    dydt = (T3 - T1 * T4_T2) * dx1dt_scaled + (1.0 - T4_T2) * T2 * dx2dt
+    hold = _lead_lag_hold(u, y, dydt, y_min, y_max, T2)
+    return _clamp(y, y_min, y_max), hold * dx1dt_scaled, hold * dx2dt
 end
 
 function lead_lag_2nd_nonwindup(
@@ -1507,9 +1542,9 @@ function pi_block_nonwindup(
     y_max::Float64,
 ) where {Z <: ACCEPTED_REAL_TYPES}
     y, _ = pi_block(u, x, kp, ki)
-    y_sat = clamp(y, y_min, y_max)
-    binary_logic = y_min < y < y_max ? 1.0 : 0.0
-    return y_sat, binary_logic * u
+    # The proportional part can put y outside its limits; the integrator then holds.
+    dydt = _nonwindup_rate(ki * u, y, _clamp(y, -Inf, y_min), _clamp(y, y_max, Inf), 1.0)
+    return _clamp(y, y_min, y_max), iszero(ki) ? u : dydt / ki
 end
 
 """
@@ -1533,7 +1568,7 @@ function integrator_windup_mass_matrix(
     y_max::Float64,
 ) where {Z <: ACCEPTED_REAL_TYPES}
     dydt_scaled = K * u
-    y_sat = clamp(y, y_min, y_max)
+    y_sat = _clamp(y, y_min, y_max)
     return y_sat, dydt_scaled
 end
 
@@ -1546,7 +1581,7 @@ function integrator_windup(
     y_min::Float64,
     y_max::Float64,
 ) where {Z <: ACCEPTED_REAL_TYPES}
-    y_sat = clamp(y, y_min, y_max)
+    y_sat = _clamp(y, y_min, y_max)
     return y_sat, (1.0 / T) * integrator_windup_mass_matrix(u, y, K, T, y_min, y_max)[2]
 end
 
@@ -1567,16 +1602,11 @@ function integrator_nonwindup_mass_matrix(
     u::Z,
     y::Z,
     K::Float64,
-    ::Float64,
+    T::Float64,
     y_min::Float64,
     y_max::Float64,
 ) where {Z <: ACCEPTED_REAL_TYPES}
-    dydt_scaled = K * u
-    y_sat = clamp(y, y_min, y_max)
-    upper_lim = (y >= y_max) && (dydt_scaled > 0)
-    lower_lim = (y <= y_min) && (dydt_scaled < 0)
-    binary_logic = upper_lim || lower_lim ? 0.0 : 1.0
-    return y_sat, binary_logic * dydt_scaled
+    return _clamp(y, y_min, y_max), _nonwindup_rate(K * u, y, y_min, y_max, T)
 end
 
 # Does not accept T = 0

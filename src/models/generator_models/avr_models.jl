@@ -543,7 +543,7 @@ function mdl_avr_ode!(
     output_ode[local_ix[4]] = dVfb_dt
 
     #Update inner_vars
-    Vf = clamp(Vr, Vt * Vr_min - Kc * Ifd, Vt * Vr_max - Kc * Ifd)
+    Vf = _clamp(Vr, Vt * Vr_min - Kc * Ifd, Vt * Vr_max - Kc * Ifd)
     inner_vars[Vf_var] = Vf
     return
 end
@@ -602,9 +602,8 @@ function mdl_avr_ode!(
     Se = saturation_function(avr, Ve)
 
     #Compute auxiliary parameters
-    I_N = Kc * Xad_Ifd / Ve
     V_FE = Kd * Xad_Ifd + Ke * Ve + Se * Ve
-    Vf = Ve * rectifier_function(I_N)
+    Vf = rectified_voltage(Ve, Kc * Xad_Ifd)
 
     #Compute block derivatives
     _, dVm_dt = low_pass_mass_matrix(V_th, Vm, 1.0, Tr)
@@ -708,7 +707,7 @@ function mdl_avr_ode!(
     output_ode[local_ix[5]] = dVr3_dt
 
     #Update inner_vars
-    Vf = clamp(Va_sum, Vt * Vr_min, Vt * Vr_max - Kc * Ifd)
+    Vf = _clamp(Va_sum, Vt * Vr_min, Vt * Vr_max - Kc * Ifd)
     inner_vars[Vf_var] = Vf
     return
 end
@@ -760,7 +759,7 @@ function mdl_avr_ode!(
     K_m = PSY.get_K_m(avr)
     K_ci = PSY.get_K_ci(avr) #K_cl in pss
     K_lr = PSY.get_K_lr(avr)
-    I_lr = PSY.get_I_lr(avr)
+    I_lr = _field_current_limit(dynamic_device, avr)
     Vr_min, Vr_max = PSY.get_Vr_lim(avr)
     Kg = PSY.get_Kg(avr)
     Tg = PSY.get_Tg(avr) #T_g>0
@@ -775,7 +774,7 @@ function mdl_avr_ode!(
     ff_out = ((Va - Vg) * K_m) + (K_ff * Va)
     V_r1 = max(((I_lr * K_ci) - Xad_Ifd) * K_lr, Vr_min)
     V_r2 = clamp(ff_out, Vr_min, Vr_max)
-    V_r = min(V_r1, V_r2)
+    V_r = _clamp(V_r2, -Inf, V_r1)
     E_fd = V_r * Vm
     _, dVg = low_pass(E_fd, Vg, Kg, Tg)
 
@@ -788,6 +787,27 @@ function mdl_avr_ode!(
     #Update inner_vars
     inner_vars[Vf_var] = E_fd
     return
+end
+
+# Voltage of a compound source, from the phasors of the terminal voltage and current
+_compound_source_voltage(Kp, Ki, Xl, V, I) = abs(Kp * V + im * (Ki + Kp * Xl) * I)
+
+# Source of the controlled rectifier of ST8C: the terminal voltage and current, or the constant `K_p`
+_st8c_source_voltage(avr::PSY.ST8C, V, I) =
+    if PSY.get_SW1_Flag(avr) < 2
+        Kp = PSY.get_K_p(avr) * cis(deg2rad(PSY.get_theta_p(avr)))
+        _compound_source_voltage(Kp, PSY.get_K_i1(avr), PSY.get_X_l(avr), V, I)
+    else
+        PSY.get_K_p(avr) * one(real(V))
+    end
+
+# Voltages of the two rectifiers of ST8C. The terminal current feeds the second one, which adds its
+# voltage to the output.
+function _st8c_rectifier_voltages(avr::PSY.ST8C, V, I, Ifd)
+    V_e = _st8c_source_voltage(avr, V, I)
+    V_b1 = rectified_voltage(V_e, PSY.get_K_c1(avr) * Ifd)
+    V_b2 = rectified_voltage(PSY.get_K_i2(avr) * abs(I), PSY.get_K_c2(avr) * Ifd)
+    return min(V_b1, PSY.get_VB1_max(avr)), min(V_b2, PSY.get_VB2_max(avr))
 end
 
 function mdl_avr_ode!(
@@ -825,10 +845,6 @@ function mdl_avr_ode!(
 
     #Get parameters
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
-    SW1_Flag = PSY.get_SW1_Flag(avr)
-    if SW1_Flag == 1
-        error("Source from generator terminal voltage not supported.")
-    end
     Tr = PSY.get_Tr(avr)
     K_pr = PSY.get_K_pr(avr)
     K_ir = PSY.get_K_ir(avr)
@@ -841,18 +857,6 @@ function mdl_avr_ode!(
     Vr_min, Vr_max = PSY.get_Vr_lim(avr)
     K_f = PSY.get_K_f(avr)
     T_f = PSY.get_T_f(avr)
-    K_c1 = PSY.get_K_c1(avr)
-    K_p = PSY.get_K_p(avr)
-    K_i2 = PSY.get_K_i2(avr)
-    VB1_max = PSY.get_VB1_max(avr)
-
-    if K_i2 != 0.0
-        error("Feedforward Current for AVR ST8C not implemented yet.")
-    end
-    #TODO: Implement Terminal Current FF for AVR
-    V_b2 = 0.0
-    #TODO: Implement Voltage Compensation if needed
-    V_e = K_p
 
     # Compute block derivatives
     _, dVm_dt = low_pass_mass_matrix(Vt, Vm, 1.0, Tr)
@@ -863,10 +867,10 @@ function mdl_avr_ode!(
     _, dxa3_dt = low_pass_nonwindup_mass_matrix(pi_out, x_a3, K_a, T_a, Vr_min, Vr_max)
     _, dxa4_dt = low_pass_mass_matrix(Ifd, x_a4, K_f, T_f)
 
-    # Compute V_b1
-    I_n1 = K_c1 * Ifd / V_e
-    F_ex = rectifier_function(I_n1)
-    V_b1 = min(F_ex * V_e, VB1_max)
+    # Compute the voltages of the two rectifiers
+    V = complex(inner_vars[VR_gen_var], inner_vars[VI_gen_var])
+    I = _terminal_current(device_states, inner_vars, dynamic_device)
+    V_b1, V_b2 = _st8c_rectifier_voltages(avr, V, I, Ifd)
 
     #Compute 5 States AVR ODE:
     output_ode[local_ix[1]] = dVm_dt
@@ -880,3 +884,25 @@ function mdl_avr_ode!(
     inner_vars[Vf_var] = Efd
     return
 end
+
+# The start can replace a parameter of an exciter. The wrapper has the value of this simulation. The
+# exciter keeps it in its `ext`, after the value of the data, for a start from given states.
+_get_start_key(name::String) = "simulation_start_$name"
+
+function _replace_parameter!(wrapper::DynamicWrapper, avr, name::String, data, value)
+    get_ext(wrapper)[name] = value
+    PSY.get_ext(avr)[_get_start_key(name)] = [data, value]
+    return
+end
+
+# False if no start replaced the parameter, or if the user changed the data after it.
+function _restore_parameter!(wrapper::DynamicWrapper, avr, name::String, data)
+    old_data, value = get(PSY.get_ext(avr), _get_start_key(name), (NaN, NaN))
+    old_data == data || return false
+    get_ext(wrapper)[name] = Float64(value)
+    return true
+end
+
+# I_lr of an ST6B in this simulation. The start replaces it if the limiter is active there.
+_field_current_limit(dynamic_device::DynamicWrapper, avr::PSY.ST6B) =
+    get(get_ext(dynamic_device), "I_lr", PSY.get_I_lr(avr))::Float64

@@ -6,6 +6,13 @@ function mass_matrix_freq_estimator_entries!(
     @debug "Using default mass matrix entries $P"
 end
 
+# Voltage that a PLL measures: a state of the filter, or the terminal voltage for a filter
+# without states.
+_pll_voltage(::PSY.Filter, device_states, inner_vars, external_ix) =
+    device_states[external_ix[1]], device_states[external_ix[2]]
+_pll_voltage(::PSY.RLFilter, device_states, inner_vars, external_ix) =
+    inner_vars[Vr_filter_var], inner_vars[Vi_filter_var]
+
 function mdl_freq_estimator_ode!(
     device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
@@ -28,8 +35,9 @@ function mdl_freq_estimator_ode!(
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, PSY.KauraPLL)
-    Vr_filter = device_states[external_ix[1]]
-    Vi_filter = device_states[external_ix[2]]
+    filter = PSY.get_filter(dynamic_device)
+    Vr_filter, Vi_filter =
+        _pll_voltage(filter, device_states, inner_vars, external_ix)
 
     #Get parameters
     pll_control = PSY.get_reference_frame_rotation(dynamic_device)
@@ -97,8 +105,9 @@ function mdl_freq_estimator_ode!(
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, PSY.ReducedOrderPLL)
-    Vr_filter = device_states[external_ix[1]]
-    Vi_filter = device_states[external_ix[2]]
+    filter = PSY.get_filter(dynamic_device)
+    Vr_filter, Vi_filter =
+        _pll_voltage(filter, device_states, inner_vars, external_ix)
 
     #Get parameters
     pll_control = PSY.get_reference_frame_rotation(dynamic_device)

@@ -6,6 +6,174 @@ function mass_matrix_machine_entries!(
     @debug "Using default mass matrix entries $M"
 end
 
+#####################################################
+######### Stator currents and electric torque #######
+#####################################################
+
+# Return `i_d`, `i_q` and the electric torque from the states of the machine and its terminal
+# voltage. The machine equations use them, and the controls that read the torque.
+
+function _stator_currents(machine::PSY.BaseMachine, _, V_dq)
+    R = PSY.get_R(machine)
+    Xd_p = PSY.get_Xd_p(machine)
+    eq_p = PSY.get_eq_p(machine)
+    i_d = (1.0 / (R^2 + Xd_p^2)) * (Xd_p * (eq_p - V_dq[2]) - R * V_dq[1])  #15.36
+    i_q = (1.0 / (R^2 + Xd_p^2)) * (Xd_p * V_dq[1] + R * (eq_p - V_dq[2])) #15.36
+    τ_e = (V_dq[1] + R * i_d) * i_d + (V_dq[2] + R * i_q) * i_q      #15.35
+    return i_d, i_q, τ_e
+end
+
+function _stator_currents(machine::PSY.OneDOneQMachine, states, V_dq)
+    eq_p, ed_p = states[1], states[2]
+    R = PSY.get_R(machine)
+    Xd_p = PSY.get_Xd_p(machine)
+    Xq_p = PSY.get_Xq_p(machine)
+    i_d = (1.0 / (R^2 + Xd_p * Xq_p)) * (Xq_p * (eq_p - V_dq[2]) + R * (ed_p - V_dq[1]))  #15.32
+    i_q = (1.0 / (R^2 + Xd_p * Xq_p)) * (-Xd_p * (ed_p - V_dq[1]) + R * (eq_p - V_dq[2]))  #15.32
+    τ_e = (V_dq[1] + R * i_d) * i_d + (V_dq[2] + R * i_q) * i_q      #15.35
+    return i_d, i_q, τ_e
+end
+
+function _stator_currents(machine::PSY.SauerPaiMachine, states, V_dq)
+    ψq, ψd, eq_p, ed_p, ψd_pp, ψq_pp = states
+    γ_d1 = PSY.get_γ_d1(machine)
+    γ_q1 = PSY.get_γ_q1(machine)
+    i_d = (1.0 / PSY.get_Xd_pp(machine)) * (γ_d1 * eq_p - ψd + (1 - γ_d1) * ψd_pp)      #15.15
+    i_q = (1.0 / PSY.get_Xq_pp(machine)) * (-γ_q1 * ed_p - ψq + (1 - γ_q1) * ψq_pp)     #15.15
+    τ_e = ψd * i_q - ψq * i_d               #15.6
+    return i_d, i_q, τ_e
+end
+
+function _stator_currents(
+    machine::Union{PSY.MarconatoMachine, PSY.AndersonFouadMachine},
+    states,
+    V_dq,
+)
+    ψq, ψd, eq_pp, ed_pp = states[1], states[2], states[5], states[6]
+    i_d = (1.0 / PSY.get_Xd_pp(machine)) * (eq_pp - ψd)      #15.18
+    i_q = (1.0 / PSY.get_Xq_pp(machine)) * (-ed_pp - ψq)     #15.18
+    τ_e = ψd * i_q - ψq * i_d               #15.6
+    return i_d, i_q, τ_e
+end
+
+# Subtransient flux of the machines with saturation. The state of the quadratic salient pole machine
+# has the opposite sign.
+function _subtransient_flux(
+    machine::Union{PSY.RoundRotorQuadratic, PSY.RoundRotorExponential},
+    states,
+)
+    eq_p, ed_p, ψ_kd, ψ_kq = states
+    γ_d1 = PSY.get_γ_d1(machine)
+    γ_q1 = PSY.get_γ_q1(machine)
+    Xd_p_Xl = PSY.get_Xd_p(machine) - PSY.get_Xl(machine)
+    ψd_pp = γ_d1 * eq_p + PSY.get_γ_d2(machine) * Xd_p_Xl * ψ_kd
+    return ψd_pp, γ_q1 * ed_p + ψ_kq * (1 - γ_q1)
+end
+
+function _subtransient_flux(machine::PSY.SalientPoleQuadratic, states)
+    eq_p, ψ_kd, ψq_pp = states
+    return PSY.get_γ_d1(machine) * eq_p + PSY.get_γ_q1(machine) * ψ_kd, -ψq_pp
+end
+
+function _subtransient_flux(machine::PSY.SalientPoleExponential, states)
+    eq_p, ψ_kd, ψq_pp = states
+    return PSY.get_γ_d1(machine) * eq_p + PSY.get_γ_q1(machine) * ψ_kd, ψq_pp
+end
+
+function _stator_currents(
+    machine::Union{
+        PSY.RoundRotorQuadratic,
+        PSY.RoundRotorExponential,
+        PSY.SalientPoleQuadratic,
+        PSY.SalientPoleExponential,
+    },
+    states,
+    V_dq,
+)
+    ψd_pp, ψq_pp = _subtransient_flux(machine, states)
+    R = PSY.get_R(machine)
+    # The two subtransient reactances are equal
+    X_pp = PSY.get_Xd_pp(machine)
+    i_d = (1.0 / (R^2 + X_pp^2)) * (-R * (V_dq[1] - ψq_pp) + X_pp * (-V_dq[2] + ψd_pp))
+    i_q = (1.0 / (R^2 + X_pp^2)) * (X_pp * (V_dq[1] - ψq_pp) + R * (-V_dq[2] + ψd_pp))
+    τ_e = i_d * (V_dq[1] + i_d * R) + i_q * (V_dq[2] + i_q * R)
+    return i_d, i_q, τ_e
+end
+
+function _stator_currents(
+    machine::Union{PSY.SimpleMarconatoMachine, PSY.SimpleAFMachine},
+    states,
+    V_dq,
+)
+    eq_pp, ed_pp = states[3], states[4]
+    R = PSY.get_R(machine)
+    Xd_pp = PSY.get_Xd_pp(machine)
+    Xq_pp = PSY.get_Xq_pp(machine)
+    i_d =
+        (1.0 / (R^2 + Xd_pp * Xq_pp)) * (Xq_pp * (eq_pp - V_dq[2]) + R * (ed_pp - V_dq[1]))      #15.25
+    i_q =
+        (1.0 / (R^2 + Xd_pp * Xq_pp)) * (-Xd_pp * (ed_pp - V_dq[1]) + R * (eq_pp - V_dq[2]))      #15.25
+    τ_e = (V_dq[1] + R * i_d) * i_d + (V_dq[2] + R * i_q) * i_q               #15.6
+    return i_d, i_q, τ_e
+end
+
+#####################################################
+################### Field current ###################
+#####################################################
+
+# Return the field current `Xad Ifd` from the states of the machine and `i_d`. It has the base of
+# the field voltage, so the two are equal in steady state. The model of the machine is
+# `T'd0 dE/dt = vf - Xad Ifd`, where E is the scaled flux of the field winding.
+
+# The classic machine has no field winding
+_machine_field_current(::PSY.BaseMachine, _, i_d) = zero(i_d)
+
+_machine_field_current(
+    machine::Union{PSY.OneDOneQMachine, PSY.SimpleAFMachine},
+    states,
+    i_d,
+) = states[1] + (PSY.get_Xd(machine) - PSY.get_Xd_p(machine)) * i_d
+_machine_field_current(machine::PSY.AndersonFouadMachine, states, i_d) =
+    states[3] + (PSY.get_Xd(machine) - PSY.get_Xd_p(machine)) * i_d
+
+function _machine_field_current(machine::PSY.SauerPaiMachine, states, i_d)
+    eq_p, ψd_pp = states[3], states[5]
+    # The current `i_d` minus that of the damper winding
+    i_net = PSY.get_γ_d1(machine) * i_d + PSY.get_γ_d2(machine) * (eq_p - ψd_pp)
+    return eq_p + (PSY.get_Xd(machine) - PSY.get_Xd_p(machine)) * i_net
+end
+
+_machine_field_current(machine::PSY.MarconatoMachine, states, i_d) =
+    _marconato_field_current(machine, states[3], i_d)
+_machine_field_current(machine::PSY.SimpleMarconatoMachine, states, i_d) =
+    _marconato_field_current(machine, states[1], i_d)
+
+# The state e'q does not have the part `T_AA / T'd0` of the field flux
+function _marconato_field_current(machine, eq_p, i_d)
+    Xd, Xd_p, γd = PSY.get_Xd(machine), PSY.get_Xd_p(machine), PSY.get_γd(machine)
+    scale = 1.0 - PSY.get_T_AA(machine) / PSY.get_Td0_p(machine)
+    return (eq_p + (Xd - Xd_p - γd) * i_d) / scale
+end
+
+"""
+Current that the machine gives to the network, for the exciters that use it. It is a phasor in the
+frame of the network, per unit of the machine.
+"""
+function _terminal_current(
+    device_states,
+    inner_vars,
+    dynamic_device::DynamicWrapper{<:PSY.DynamicGenerator{M}},
+) where {M <: PSY.SynchronousMachineDynamics}
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
+    machine_states = @view device_states[get_local_state_ix(dynamic_device, M)]
+    V_R, V_I = inner_vars[VR_gen_var], inner_vars[VI_gen_var]
+    # These are `ri_dq` and `dq_ri` without their matrices
+    s, c = sincos(device_states[first(get_input_port_ix(dynamic_device, M))])
+    V_dq = (s * V_R - c * V_I, c * V_R + s * V_I)
+    i_d, i_q, _ = _stator_currents(machine, machine_states, V_dq)
+    return complex(s * i_d + c * i_q, s * i_q - c * i_d)
+end
+
 """
 Model of 0-state synchronous machine in Julia.
 Refer to Power System Modelling and Scripting by F. Milano for the equations
@@ -36,21 +204,16 @@ function mdl_machine_ode!(
 
     #Get parameters
     machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
-    R = PSY.get_R(machine)
-    Xd_p = PSY.get_Xd_p(machine)
-    eq_p = PSY.get_eq_p(machine)
     basepower = PSY.get_base_power(dynamic_device)
 
     #RI to dq transformation
     V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Obtain electric variables
-    i_d = (1.0 / (R^2 + Xd_p^2)) * (Xd_p * (eq_p - V_dq[2]) - R * V_dq[1])  #15.36
-    i_q = (1.0 / (R^2 + Xd_p^2)) * (Xd_p * V_dq[1] + R * (eq_p - V_dq[2])) #15.36
-    Pe = (V_dq[1] + R * i_d) * i_d + (V_dq[2] + R * i_q) * i_q      #15.35
+    i_d, i_q, τ_e = _stator_currents(machine, device_states, V_dq)
 
     #Update inner_vars
-    inner_vars[τe_var] = Pe #Model assume ω approx 1.0
+    inner_vars[τe_var] = τ_e #Model assume ω approx 1.0
 
     #Compute current from the generator to the grid
     I_RI = (basepower / Sbase) * dq_ri(δ) * [i_d; i_q]
@@ -102,7 +265,6 @@ function mdl_machine_ode!(
 
     #Get parameters
     machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
-    R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
     Xd_p = PSY.get_Xd_p(machine)
@@ -115,16 +277,14 @@ function mdl_machine_ode!(
     V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Obtain electric variables
-    i_d = (1.0 / (R^2 + Xd_p * Xq_p)) * (Xq_p * (eq_p - V_dq[2]) + R * (ed_p - V_dq[1]))  #15.32
-    i_q = (1.0 / (R^2 + Xd_p * Xq_p)) * (-Xd_p * (ed_p - V_dq[1]) + R * (eq_p - V_dq[2]))  #15.32
-    Pe = (V_dq[1] + R * i_d) * i_d + (V_dq[2] + R * i_q) * i_q      #15.35
+    i_d, i_q, τ_e = _stator_currents(machine, internal_states, V_dq)
 
     #Compute ODEs
     output_ode[local_ix[1]] = (1.0 / Td0_p) * (-eq_p - (Xd - Xd_p) * i_d + Vf)     #15.29 eq_p
     output_ode[local_ix[2]] = (1.0 / Tq0_p) * (-ed_p + (Xq - Xq_p) * i_q)          #15.30 ed_p
 
     #Update inner_vars
-    inner_vars[τe_var] = Pe #Model assume ω approx 1.0
+    inner_vars[τe_var] = τ_e #Model assume ω approx 1.0
 
     #Compute current from the generator to the grid
     I_RI = (basepower / Sbase) * dq_ri(δ) * [i_d; i_q]
@@ -187,8 +347,6 @@ function mdl_machine_ode!(
     Xq = PSY.get_Xq(machine)
     Xd_p = PSY.get_Xd_p(machine)
     Xq_p = PSY.get_Xq_p(machine)
-    Xd_pp = PSY.get_Xd_pp(machine)
-    Xq_pp = PSY.get_Xq_pp(machine)
     Xl = PSY.get_Xl(machine)
     Td0_p = PSY.get_Td0_p(machine)
     Tq0_p = PSY.get_Tq0_p(machine)
@@ -204,9 +362,7 @@ function mdl_machine_ode!(
     V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Obtain electric variables
-    i_d = (1.0 / Xd_pp) * (γ_d1 * eq_p - ψd + (1 - γ_d1) * ψd_pp)      #15.15
-    i_q = (1.0 / Xq_pp) * (-γ_q1 * ed_p - ψq + (1 - γ_q1) * ψq_pp)     #15.15
-    τ_e = ψd * i_q - ψq * i_d               #15.6
+    i_d, i_q, τ_e = _stator_currents(machine, internal_states, V_dq)
 
     #Compute ODEs
     output_ode[local_ix[1]] = 2 * π * f0 * (R * i_q - ω * ψd + V_dq[2])                        #15.9 ψq
@@ -299,9 +455,7 @@ function mdl_machine_ode!(
     V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Obtain electric variables
-    i_d = (1.0 / Xd_pp) * (eq_pp - ψd)      #15.18
-    i_q = (1.0 / Xq_pp) * (-ed_pp - ψq)     #15.18
-    τ_e = ψd * i_q - ψq * i_d               #15.6
+    i_d, i_q, τ_e = _stator_currents(machine, internal_states, V_dq)
 
     #Compute ODEs
     output_ode[local_ix[1]] = 2 * π * f0 * (R * i_q - ω * ψd + V_dq[2])                        #15.9 ψq
@@ -370,7 +524,6 @@ function mdl_machine_ode!(
 
     #Get parameters
     machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
-    R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
     Xd_p = PSY.get_Xd_p(machine)
@@ -390,12 +543,7 @@ function mdl_machine_ode!(
     V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Obtain electric variables
-    #i_dq = inv([[R -Xq_pp]; [Xq_pp R]])*[ed_pp - V_dq[1]; eq_pp - V_dq[2]]
-    i_d =
-        (1.0 / (R^2 + Xd_pp * Xq_pp)) * (Xq_pp * (eq_pp - V_dq[2]) + R * (ed_pp - V_dq[1]))      #15.25
-    i_q =
-        (1.0 / (R^2 + Xd_pp * Xq_pp)) * (-Xd_pp * (ed_pp - V_dq[1]) + R * (eq_pp - V_dq[2]))      #15.25
-    τ_e = (V_dq[1] + R * i_d) * i_d + (V_dq[2] + R * i_q) * i_q               #15.6
+    i_d, i_q, τ_e = _stator_currents(machine, internal_states, V_dq)
 
     #Compute ODEs
     output_ode[local_ix[1]] =
@@ -483,9 +631,7 @@ function mdl_machine_ode!(
     V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Obtain electric variables
-    i_d = (1.0 / Xd_pp) * (eq_pp - ψd)      #15.18
-    i_q = (1.0 / Xq_pp) * (-ed_pp - ψq)     #15.18
-    τ_e = ψd * i_q - ψq * i_d               #15.6
+    i_d, i_q, τ_e = _stator_currents(machine, internal_states, V_dq)
 
     #Compute ODEs
     output_ode[local_ix[1]] = 2 * π * f0 * (R * i_q - ω * ψd + V_dq[2])                        #15.9 ψq
@@ -543,7 +689,6 @@ function mdl_machine_ode!(
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, PSY.SimpleAFMachine)
     δ = device_states[external_ix[1]]
-    ω = device_states[external_ix[2]]
 
     #Obtain inner variables for component
     V_tR = inner_vars[VR_gen_var]
@@ -552,7 +697,6 @@ function mdl_machine_ode!(
 
     #Get parameters
     machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
-    R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xq = PSY.get_Xq(machine)
     Xd_p = PSY.get_Xd_p(machine)
@@ -569,11 +713,7 @@ function mdl_machine_ode!(
     V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Obtain electric variables
-    i_d =
-        (1.0 / (R^2 + Xd_pp * Xq_pp)) * (Xq_pp * (eq_pp - V_dq[2]) + R * (ed_pp - V_dq[1]))      #15.25
-    i_q =
-        (1.0 / (R^2 + Xd_pp * Xq_pp)) * (-Xd_pp * (ed_pp - V_dq[1]) + R * (eq_pp - V_dq[2]))      #15.25
-    τ_e = (V_dq[1] + R * i_d) * i_d + (V_dq[2] + R * i_q) * i_q               #15.6
+    i_d, i_q, τ_e = _stator_currents(machine, internal_states, V_dq)
 
     #Compute ODEs
     output_ode[local_ix[1]] = (1.0 / Td0_p) * (-eq_p - (Xd - Xd_p) * i_d + Vf)            #15.19 eq_p
@@ -611,7 +751,6 @@ function mdl_machine_ode!(
     P <: PSY.PowerSystemStabilizerDynamics,
 }
     Sbase = get_system_base_power(dynamic_device)
-    f0 = get_system_base_frequency(dynamic_device)
 
     #Obtain indices for component w/r to device
     machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
@@ -634,7 +773,6 @@ function mdl_machine_ode!(
     Vf = inner_vars[Vf_var] #E_fd: Field voltage
 
     #Get parameters
-    R = PSY.get_R(machine)
     Td0_p = PSY.get_Td0_p(machine)
     Td0_pp = PSY.get_Td0_pp(machine)
     Tq0_p = PSY.get_Tq0_p(machine)
@@ -643,8 +781,6 @@ function mdl_machine_ode!(
     Xq = PSY.get_Xq(machine)
     Xd_p = PSY.get_Xd_p(machine)
     Xq_p = PSY.get_Xq_p(machine)
-    Xd_pp = PSY.get_Xd_pp(machine)
-    Xq_pp = Xd_pp
     Xl = PSY.get_Xl(machine)
     γ_d1 = PSY.get_γ_d1(machine)
     γ_q1 = PSY.get_γ_q1(machine)
@@ -657,20 +793,14 @@ function mdl_machine_ode!(
     V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Additional Fluxes
-    ψq_pp = γ_q1 * ed_p + ψ_kq * (1 - γ_q1)
-    ψd_pp = γ_d1 * eq_p + γ_d2 * (Xd_p - Xl) * ψ_kd
+    ψd_pp, ψq_pp = _subtransient_flux(machine, internal_states)
     ψ_pp = sqrt(ψd_pp^2 + ψq_pp^2)
     #Currents
-    I_d =
-        (1.0 / (R^2 + Xq_pp * Xd_pp)) *
-        (-R * (V_dq[1] - ψq_pp) + Xq_pp * (-V_dq[2] + ψd_pp))
-    I_q =
-        (1.0 / (R^2 + Xq_pp * Xd_pp)) * (Xd_pp * (V_dq[1] - ψq_pp) + R * (-V_dq[2] + ψd_pp))
+    I_d, I_q, τ_e = _stator_currents(machine, internal_states, V_dq)
     Se = saturation_function(machine, ψ_pp)
     Xad_Ifd = eq_p + (Xd - Xd_p) * (γ_d1 * I_d - γ_d2 * ψ_kd + γ_d2 * eq_p) + Se * ψd_pp
     Xaq_I1q =
         ed_p + (Xq - Xq_p) * (γ_q2 * ed_p - γ_q2 * ψ_kq - γ_q1 * I_q) + Se * ψq_pp * γ_qd
-    τ_e = I_d * (V_dq[1] + I_d * R) + I_q * (V_dq[2] + I_q * R)
 
     #Compute ODEs
     output_ode[local_ix[1]] = (1.0 / Td0_p) * (Vf - Xad_Ifd)                        #2.20b eq_p
@@ -710,7 +840,6 @@ function mdl_machine_ode!(
     P <: PSY.PowerSystemStabilizerDynamics,
 }
     Sbase = get_system_base_power(dynamic_device)
-    f0 = get_system_base_frequency(dynamic_device)
 
     #Obtain indices for component w/r to device
     machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
@@ -732,7 +861,6 @@ function mdl_machine_ode!(
     Vf = inner_vars[Vf_var] #E_fd: Field voltage
 
     #Get parameters
-    R = PSY.get_R(machine)
     Td0_p = PSY.get_Td0_p(machine)
     Td0_pp = PSY.get_Td0_pp(machine)
     Tq0_pp = PSY.get_Tq0_pp(machine)
@@ -742,24 +870,17 @@ function mdl_machine_ode!(
     Xd_pp = PSY.get_Xd_pp(machine)
     Xq_pp = Xd_pp
     Xl = PSY.get_Xl(machine)
-    γ_d1 = PSY.get_γ_d1(machine)
-    γ_q1 = PSY.get_γ_q1(machine)
     γ_d2 = PSY.get_γ_d2(machine)
     basepower = PSY.get_base_power(dynamic_device)
 
     #RI to dq transformation
-    V_d, V_q = ri_dq(δ) * [V_tR; V_tI]
-
-    #Additional Fluxes
-    ψd_pp = γ_d1 * eq_p + γ_q1 * ψ_kd
+    V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Currents
-    I_d = (1.0 / (R^2 + Xd_pp^2)) * (-R * (V_d + ψq_pp) + Xd_pp * (ψd_pp - V_q))
-    I_q = (1.0 / (R^2 + Xd_pp^2)) * (Xd_pp * (V_d + ψq_pp) + R * (ψd_pp - V_q))
+    I_d, I_q, τ_e = _stator_currents(machine, internal_states, V_dq)
     Se = saturation_function(machine, eq_p)
     Xad_Ifd =
         eq_p + Se * eq_p + (Xd - Xd_p) * (I_d + γ_d2 * (eq_p - ψ_kd - (Xd_p - Xl) * I_d))
-    τ_e = I_d * (V_d + I_d * R) + I_q * (V_q + I_q * R)
 
     #Compute ODEs
     output_ode[local_ix[1]] = (1.0 / Td0_p) * (Vf - Xad_Ifd)                        #2.34b eq_p
@@ -798,7 +919,6 @@ function mdl_machine_ode!(
     P <: PSY.PowerSystemStabilizerDynamics,
 }
     Sbase = get_system_base_power(dynamic_device)
-    f0 = get_system_base_frequency(dynamic_device)
 
     #Obtain indices for component w/r to device
     machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
@@ -820,7 +940,6 @@ function mdl_machine_ode!(
     Vf = inner_vars[Vf_var] #E_fd: Field voltage
 
     #Get parameters
-    R = PSY.get_R(machine)
     Td0_p = PSY.get_Td0_p(machine)
     Td0_pp = PSY.get_Td0_pp(machine)
     Tq0_pp = PSY.get_Tq0_pp(machine)
@@ -830,26 +949,22 @@ function mdl_machine_ode!(
     Xd_pp = PSY.get_Xd_pp(machine)
     Xq_pp = Xd_pp
     Xl = PSY.get_Xl(machine)
-    γ_d1 = PSY.get_γ_d1(machine)
-    γ_q1 = PSY.get_γ_q1(machine)
     γ_d2 = PSY.get_γ_d2(machine)
     γ_qd = (Xq - Xl) / (Xd - Xl)
     basepower = PSY.get_base_power(dynamic_device)
 
     #RI to dq transformation
-    V_d, V_q = ri_dq(δ) * [V_tR; V_tI]
+    V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Additional Fluxes
-    ψd_pp = γ_d1 * eq_p + γ_q1 * ψ_kd
+    ψd_pp, _ = _subtransient_flux(machine, internal_states)
     ψ_pp = sqrt(ψd_pp^2 + ψq_pp^2)
 
     #Currents
-    I_d = (1.0 / (R^2 + Xd_pp^2)) * (-R * (V_d - ψq_pp) + Xq_pp * (-V_q + ψd_pp))
-    I_q = (1.0 / (R^2 + Xd_pp^2)) * (Xd_pp * (V_d - ψq_pp) + R * (-V_q + ψd_pp))
+    I_d, I_q, τ_e = _stator_currents(machine, internal_states, V_dq)
     Se = saturation_function(machine, ψ_pp)
     Xad_Ifd =
         eq_p + Se * ψd_pp + (Xd - Xd_p) * (I_d + γ_d2 * (eq_p - ψ_kd - (Xd_p - Xl) * I_d))
-    τ_e = I_d * (V_d + I_d * R) + I_q * (V_q + I_q * R)
 
     #Compute ODEs
     output_ode[local_ix[1]] = (1.0 / Td0_p) * (Vf - Xad_Ifd)                        #2.34b eq_p
@@ -888,7 +1003,7 @@ current_r::AbstractArray{<:ACCEPTED_REAL_TYPES},
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.FullMachine, S, A, TG, P}},
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {S <: PSY.Shaft, A <: PSY.ExcitationSystemDynamics, TG <: PSY.TurbineGovernorDynamics, P <: PSY.PowerSystemStabilizerDynamics}
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, PSY.FullMachine)
@@ -914,7 +1029,7 @@ current_r::AbstractArray{<:ACCEPTED_REAL_TYPES},
     #ψq = inner_vars[ψq_var]
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     R_f = PSY.get_R_f(machine)
     R_1d = PSY.get_R_1d(machine)
@@ -972,7 +1087,7 @@ current_r::AbstractArray{<:ACCEPTED_REAL_TYPES},
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{PSY.SimpleFullMachine, S, A, TG, P}},
     h,
     t,
-) where {S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov, P <: PSY.PSS}
+) where {S <: PSY.Shaft, A <: PSY.ExcitationSystemDynamics, TG <: PSY.TurbineGovernorDynamics, P <: PSY.PowerSystemStabilizerDynamics}
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, PSY.SimpleFullMachine)
@@ -996,7 +1111,7 @@ current_r::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ψq = inner_vars[ψq_var]
 
     #Get parameters
-    machine = PSY.get_machine(dynamic_device)
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
     R = PSY.get_R(machine)
     R_f = PSY.get_R_f(machine)
     R_1d = PSY.get_R_1d(machine)

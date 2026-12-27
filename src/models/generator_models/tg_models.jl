@@ -27,8 +27,12 @@ function mass_matrix_tg_entries!(
 )
     mass_matrix[global_index[:x_ecb1], global_index[:x_ecb1]] =
         PSY.get_T1(tg) * PSY.get_T2(tg)
+    mass_matrix[global_index[:x_ecb2], global_index[:x_ecb2]] =
+        _get_second_state_mass(PSY.get_T1(tg), PSY.get_T3(tg))
     mass_matrix[global_index[:x_act1], global_index[:x_act1]] =
         PSY.get_T5(tg) * PSY.get_T6(tg)
+    mass_matrix[global_index[:x_act2], global_index[:x_act2]] =
+        _get_second_state_mass(PSY.get_T5(tg), PSY.get_T6(tg), PSY.get_T4(tg))
     return
 end
 
@@ -39,7 +43,11 @@ function mass_matrix_tg_entries!(
 )
     mass_matrix[global_index[:x_g1], global_index[:x_g1]] =
         PSY.get_T1(tg) * PSY.get_T2(tg)
+    mass_matrix[global_index[:x_g2], global_index[:x_g2]] =
+        _get_second_state_mass(PSY.get_T1(tg), PSY.get_T3(tg))
     mass_matrix[global_index[:x_g3], global_index[:x_g3]] = PSY.get_T5(tg) * PSY.get_T6(tg)
+    mass_matrix[global_index[:x_g4], global_index[:x_g4]] =
+        _get_second_state_mass(PSY.get_T5(tg), PSY.get_T6(tg), PSY.get_T4(tg))
     droop_flag = PSY.get_droop_flag(tg)
     if droop_flag == 1
         mass_matrix[global_index[:x_g6], global_index[:x_g6]] = PSY.get_Te(tg)
@@ -348,7 +356,7 @@ function mdl_tg_ode!(
     V_min, V_max = PSY.get_V_lim(tg)
 
     #Compute auxiliary parameters
-    x_in = min((P_ref - inv_R * (ω[1] - 1.0)), (AT + KT * (AT - x_g3)))
+    x_in = _clamp(P_ref - inv_R * (ω[1] - 1.0), -Inf, AT + KT * (AT - x_g3))
 
     #Compute block derivatives
     x_g1_sat, dxg1_dt = low_pass_nonwindup(x_in, x_g1, 1.0, T1, V_min, V_max)

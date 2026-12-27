@@ -39,6 +39,7 @@ function limit_output_current(
     limiter::PSY.SaturationOutputCurrentLimiter,
     Id_cnv_ref::ACCEPTED_REAL_TYPES,
     Iq_cnv_ref::ACCEPTED_REAL_TYPES,
+    ::ACCEPTED_REAL_TYPES,
 )
     limit_value = PSY.get_I_max(limiter)
     gain = PSY.get_kw(limiter)

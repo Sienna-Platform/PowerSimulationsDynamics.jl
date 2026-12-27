@@ -55,6 +55,11 @@ function rectifier_function(I::T) where {T <: ACCEPTED_REAL_TYPES}
     end
 end
 
+# Output voltage of a rectifier with the source voltage `V_E`. `V_load` is Kc * Ifd.
+function rectified_voltage(V_E::ACCEPTED_REAL_TYPES, V_load::ACCEPTED_REAL_TYPES)
+    return V_E > 0.0 ? V_E * rectifier_function(V_load / V_E) : zero(V_E * V_load)
+end
+
 function output_pss_limiter(
     V_ss::X,
     V_ct::X,
@@ -90,6 +95,13 @@ function deadband_function(
     end
 end
 
+# Largest current in one axis, with `I_cmd` in the other one. The slope of a root is infinite at
+# zero, so a dual number gives zero there.
+function _remaining_current(I_max::Float64, I_cmd::X) where {X <: ACCEPTED_REAL_TYPES}
+    rest = I_max^2 - I_cmd^2
+    return ForwardDiff.value(rest) > 0.0 ? sqrt(rest) : zero(X)
+end
+
 function current_limit_logic(
     inner_control::PSY.RECurrentControlB,
     ::Val{false}, #PQ_Flag = 0: Q Priority
@@ -101,17 +113,7 @@ function current_limit_logic(
     Iq_max = I_max
     Iq_min = -Iq_max
     Ip_min = 0.0
-    local_I = I_max^2 - Iq_cmd^2
-    if local_I < 0
-        local_I = 0
-    else
-        local_I = sqrt(local_I)
-    end
-    if local_I < I_max
-        Ip_max = local_I
-    else
-        Ip_max = I_max
-    end
+    Ip_max = _remaining_current(I_max, Iq_cmd)
     return Ip_min, Ip_max, Iq_min, Iq_max
 end
 
@@ -125,18 +127,7 @@ function current_limit_logic(
     I_max = PSY.get_I_max(inner_control)
     Ip_max = I_max
     Ip_min = 0.0
-    # The converter gives no negative active current, so it takes no room
-    local_I = I_max^2 - max(Ip_cmd, Ip_min)^2
-    if local_I < 0
-        local_I = 0
-    else
-        local_I = sqrt(local_I)
-    end
-    if local_I < I_max
-        Iq_max = local_I
-    else
-        Iq_max = I_max
-    end
+    Iq_max = _remaining_current(I_max, clamp(Ip_cmd, Ip_min, Ip_max))
     Iq_min = -Iq_max
     return Ip_min, Ip_max, Iq_min, Iq_max
 end
@@ -152,30 +143,10 @@ function current_limit_logic(
 
     if PQ_Flag == 1  #P Priority 
         Ip_max = I_max
-        local_I = I_max^2 - Ip_cmd^2
-        if local_I < 0
-            local_I = 0
-        else
-            local_I = sqrt(local_I)
-        end
-        if local_I < I_max
-            Iq_max = local_I
-        else
-            Iq_max = I_max
-        end
+        Iq_max = _remaining_current(I_max, Ip_cmd)
     elseif PQ_Flag == 0     #Q Priority  
         Iq_max = I_max
-        local_I = I_max^2 - Iq_cmd^2
-        if local_I < 0
-            local_I = 0
-        else
-            local_I = sqrt(local_I)
-        end
-        if local_I < I_max
-            Ip_max = local_I
-        else
-            Ip_max = I_max
-        end
+        Ip_max = _remaining_current(I_max, Iq_cmd)
     else
         @error "Unsupported value of PQ_Flag"
     end
@@ -198,7 +169,7 @@ function get_LVPL_gain(
 ) where {T <: ACCEPTED_REAL_TYPES}
     if Vmeas < Zerox
         return zero(T)
-    elseif Vmeas > Brkpt
+    elseif Vmeas >= Brkpt
         return one(T) * Lvpl1
     else
         return Lvpl1 / (Brkpt - Zerox) * (Vmeas - Zerox)
@@ -212,7 +183,7 @@ function get_LV_current_gain(
 ) where {T <: ACCEPTED_REAL_TYPES}
     if V_t < Lv_pnt0
         return zero(T)
-    elseif V_t > Lv_pnt1
+    elseif V_t >= Lv_pnt1
         return one(T)
     else
         return (V_t - Lv_pnt0) / (Lv_pnt1 - Lv_pnt0)

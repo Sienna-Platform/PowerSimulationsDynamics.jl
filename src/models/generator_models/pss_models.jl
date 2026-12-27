@@ -12,7 +12,15 @@ function mass_matrix_pss_entries!(
     global_index::Base.ImmutableDict{Symbol, Int64},
 )
     mass_matrix[global_index[:x_p1], global_index[:x_p1]] = PSY.get_A4(pss)
+    mass_matrix[global_index[:x_p2], global_index[:x_p2]] =
+        _get_second_state_mass(PSY.get_A3(pss), PSY.get_A4(pss))
     mass_matrix[global_index[:x_p3], global_index[:x_p3]] = PSY.get_A2(pss)
+    mass_matrix[global_index[:x_p4], global_index[:x_p4]] = _get_second_state_mass(
+        PSY.get_A1(pss),
+        PSY.get_A2(pss),
+        PSY.get_A5(pss),
+        PSY.get_A6(pss),
+    )
     mass_matrix[global_index[:x_p5], global_index[:x_p5]] = PSY.get_T2(pss)
     mass_matrix[global_index[:x_p6], global_index[:x_p6]] = PSY.get_T4(pss)
     mass_matrix[global_index[:x_p7], global_index[:x_p7]] = PSY.get_T6(pss)
@@ -90,7 +98,7 @@ function get_pss_input_signal(
     TG <: PSY.TurbineGovernorDynamics,
     P <: PSY.PowerSystemStabilizerDynamics,
 }
-    P_ref = get_P_ref(device)
+    P_ref = get_P_ref(dynamic_device)
     return inner_vars[τm_var] - P_ref
 end
 
@@ -278,6 +286,11 @@ function mdl_pss_ode!(
     return
 end
 
+# Lead-lag block of STAB1, PSS2A, PSS2B and PSS2C. With both time constants at zero, its gain is one
+# and its state does not move.
+_optional_lead_lag(u, x, T_lead, T_lag) =
+    iszero(T_lag) ? (u, zero(u)) : lead_lag(u, x, 1.0, T_lead, T_lag)
+
 function mdl_pss_ode!(
     device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
@@ -326,8 +339,8 @@ function mdl_pss_ode!(
     # Compute block derivatives
 
     y_hp, dxp1_dt = high_pass(u, x_p1, K, T)
-    y_LL1, dxp2_dt = lead_lag(y_hp, x_p2, 1.0, T1, T3)
-    y_LL2, dxp3_dt = lead_lag(y_LL1, x_p3, 1.0, T2, T4)
+    y_LL1, dxp2_dt = _optional_lead_lag(y_hp, x_p2, T1, T3)
+    y_LL2, dxp3_dt = _optional_lead_lag(y_LL1, x_p3, T2, T4)
 
     #Compute 3 states PSS ODE
     output_ode[local_ix[1]] = dxp1_dt
@@ -486,8 +499,8 @@ function mdl_pss_ode!(
             N_rtf,
         )
 
-    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - yt_2), x_p15, 1.0, T1, T2)
-    yll_2, dxp16_dt = lead_lag(yll_1, x_p16, 1.0, T3, T4)
+    yll_1, dxp15_dt = _optional_lead_lag(Ks1 * (y_rtf - yt_2), x_p15, T1, T2)
+    yll_2, dxp16_dt = _optional_lead_lag(yll_1, x_p16, T3, T4)
 
     #Compute 16 states PSS ODE
     output_ode[local_ix[1]] = dxp1_dt
@@ -667,9 +680,9 @@ function mdl_pss_ode!(
             N_rtf,
         )
 
-    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - yt_2), x_p15, 1.0, T1, T2)
-    yll_2, dxp16_dt = lead_lag(yll_1, x_p16, 1.0, T3, T4)
-    yll_3, dxp17_dt = lead_lag(yll_2, x_p17, 1.0, T10, T11)
+    yll_1, dxp15_dt = _optional_lead_lag(Ks1 * (y_rtf - yt_2), x_p15, T1, T2)
+    yll_2, dxp16_dt = _optional_lead_lag(yll_1, x_p16, T3, T4)
+    yll_3, dxp17_dt = _optional_lead_lag(yll_2, x_p17, T10, T11)
 
     #Compute 17 states PSS ODE
     output_ode[local_ix[1]] = dxp1_dt
@@ -859,10 +872,10 @@ function mdl_pss_ode!(
             N_rtf,
         )
 
-    yll_1, dxp15_dt = lead_lag(Ks1 * (y_rtf - yt_2), x_p15, 1.0, T1, T2)
-    yll_2, dxp16_dt = lead_lag(yll_1, x_p16, 1.0, T3, T4)
-    yll_3, dxp17_dt = lead_lag(yll_2, x_p17, 1.0, T10, T11)
-    yll_4, dxp18_dt = lead_lag(yll_3, x_p18, 1.0, T12, T13)
+    yll_1, dxp15_dt = _optional_lead_lag(Ks1 * (y_rtf - yt_2), x_p15, T1, T2)
+    yll_2, dxp16_dt = _optional_lead_lag(yll_1, x_p16, T3, T4)
+    yll_3, dxp17_dt = _optional_lead_lag(yll_2, x_p17, T10, T11)
+    yll_4, dxp18_dt = _optional_lead_lag(yll_3, x_p18, T12, T13)
 
     VPSS = clamp(yll_4, Vst_min, Vst_max)
 
@@ -915,7 +928,7 @@ inner_vars,
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, PSY.PSSSimple}},
     h,
     t,
-) where {M <: PSY.Machine, S <: PSY.Shaft, A <: PSY.AVR, TG <: PSY.TurbineGov}
+) where {M <: PSY.SynchronousMachineDynamics, S <: PSY.Shaft, A <: PSY.ExcitationSystemDynamics, TG <: PSY.TurbineGovernorDynamics}
 
     #Get references
     P0 = PSY.get_active_power(static)
@@ -929,8 +942,8 @@ inner_vars,
     τe = get_inner_vars(dynamic_device)[τe_var]
 
     #Get parameters
-    pss = PSY.get_pss(dynamic_device)
-    K_ω = PSY.get_K_ω(pss)
+    pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
+    K_ω = PSY.get_K_frequency(pss)
     K_p = PSY.get_K_p(pss)
 
     #Update V_pss on inner vars

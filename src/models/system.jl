@@ -223,6 +223,19 @@ function (m::SystemModel{MassMatrixModel, HasDelays, C})(
     system_mass_matrix!(du, u, h, m.inputs, m.cache, t)
 end
 
+# Rosenbrock solvers differentiate a delay model with respect to time, so here only `du` and
+# `t` hold dual numbers. The delayed states need a cache that can store them.
+function (m::SystemModel{MassMatrixModel, HasDelays, C})(
+    du::AbstractArray{T},
+    u::AbstractArray{Float64},
+    h,
+    p,
+    t,
+) where {C <: Cache, T <: ForwardDiff.Dual}
+    cache = JacobianCache{T}(system_mass_matrix!, m.inputs)
+    system_mass_matrix!(du, convert(Vector{T}, u), h, m.inputs, cache, t)
+end
+
 function system_mass_matrix!(
     dx::Vector{T},
     x::Vector{V},

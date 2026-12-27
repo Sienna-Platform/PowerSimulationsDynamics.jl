@@ -54,11 +54,25 @@ Set the values of `device` that the data leaves to the start, from the initial c
 _set_start_values!(::DynamicWrapper, x0) = nothing
 _set_start_values!(device::DynamicWrapper{<:PSY.DynamicInverter}, x0) =
     _set_start_values!(device, PSY.get_inner_control(device), x0)
-_set_start_values!(::DynamicWrapper, ::PSY.InnerControl, x0) = nothing
+_set_start_values!(device::DynamicWrapper{<:PSY.DynamicGenerator}, x0) =
+    _set_start_values!(device, PSY.get_excitation_system_dynamics(device), x0)
+_set_start_values!(::DynamicWrapper, ::PSY.DynamicComponent, x0) = nothing
 _set_start_values!(device::DynamicWrapper, control::PSY.RECurrentControlB, x0) =
     _set_start_voltage!(device, control, x0[get_global_index(device)[:Vt_filt]])
 
 #Q_Flag = 0
+function _set_start_values!(
+    device::DynamicWrapper{PSY.AggregateDistributedGenerationA},
+    x0,
+)
+    V_data = PSY.get_V_ref(get_device(device))
+    V_start = get_V_ref(device)
+    iszero(V_data) ||
+        V_data == V_start ||
+        @warn "Device $(PSY.get_name(device)): `V_ref` = $V_data of the data is outside the dead band at the start, so the simulation uses `V_ref` = $(round(V_start; sigdigits = 6))."
+    return
+end
+
 function _mdl_ode_RE_inner_controller_B!(
     inner_controller_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
     inner_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
@@ -99,8 +113,8 @@ function _mdl_ode_RE_inner_controller_B!(
     Iq_cmd = I_icv + Iq_inj
     Ip_min, Ip_max, Iq_min, Iq_max =
         current_limit_logic(inner_control, Val(PQ_Flag), Vt_filt, Ip_oc, Iq_cmd)
-    Iq_cmd = clamp(Iq_cmd, Iq_min, Iq_max)
-    Ip_cmd = clamp(Ip_oc, Ip_min, Ip_max)
+    Iq_cmd = _clamp(Iq_cmd, Iq_min, Iq_max)
+    Ip_cmd = _clamp(Ip_oc, Ip_min, Ip_max)
 
     #ODE update
     inner_controller_ode[1] = low_pass_mass_matrix(V_t, Vt_filt, 1.0, T_rv)[2]
@@ -158,8 +172,8 @@ function _mdl_ode_RE_inner_controller_B!(
     Iq_cmd = I_icv + Iq_inj
     Ip_min, Ip_max, Iq_min, Iq_max =
         current_limit_logic(inner_control, Val(PQ_Flag), Vt_filt, Ip_oc, Iq_cmd)
-    Iq_cmd = clamp(Iq_cmd, Iq_min, Iq_max)
-    Ip_cmd = clamp(Ip_oc, Ip_min, Ip_max)
+    Iq_cmd = _clamp(Iq_cmd, Iq_min, Iq_max)
+    Ip_cmd = _clamp(Ip_oc, Ip_min, Ip_max)
 
     #ODE update
     inner_controller_ode[1] = dVtfilt_dt

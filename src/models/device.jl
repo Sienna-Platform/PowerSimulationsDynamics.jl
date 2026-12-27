@@ -263,14 +263,14 @@ function device!(
     dV = 0
     for (ix, A) in
         enumerate(PSY.get_internal_voltage_coefficients(get_device(dynamic_device)))
-        t <= 0 && continue
+        t < 0 && continue
         dV += ω_V[ix] * (A[1] * cos(ω_V[ix] * t) - A[2] * sin(ω_V[ix] * t))
     end
 
     dθ = 0
     for (ix, A) in
         enumerate(PSY.get_internal_angle_coefficients(get_device(dynamic_device)))
-        t <= 0 && continue
+        t < 0 && continue
         dθ += ω_θ[ix] * (A[1] * cos(ω_θ[ix] * t) - A[2] * sin(ω_θ[ix] * t))
     end
 
@@ -281,10 +281,10 @@ function device!(
     output_ode[2] = dθ
 
     #update current
-    source = get_device(dynamic_device)
-    base_conversion = get_system_base_power(dynamic_device) / PSY.get_base_power(source)
-    R_th = PSY.get_R_th(source) * base_conversion
-    X_th = PSY.get_X_th(source) * base_conversion
+    base_conversion =
+        get_system_base_power(dynamic_device) / PSY.get_base_power(dynamic_device)
+    R_th = PSY.get_R_th(get_device(dynamic_device)) * base_conversion
+    X_th = PSY.get_X_th(get_device(dynamic_device)) * base_conversion
     Zmag = R_th^2 + X_th^2
     current_r[1] += R_th * (V_R - voltage_r[1]) / Zmag + X_th * (V_I - voltage_i[1]) / Zmag #in system pu flowing out
     current_i[1] += R_th * (V_I - voltage_i[1]) / Zmag - X_th * (V_R - voltage_r[1]) / Zmag #in system pu flowing out
@@ -292,24 +292,10 @@ function device!(
     return
 end
 
-# Controls that read the electric torque of the machine
-_reads_electric_torque(::PSY.TurbineGovernorDynamics) = false
-_reads_electric_torque(tg::PSY.DEGOV1) = PSY.get_droop_flag(tg) == 1
-_reads_electric_torque(::PSY.WPIDHY) = true
-_reads_electric_torque(tg::PSY.PIDGOV) = PSY.get_feedback_flag(tg) == 0
-_reads_electric_torque(::PSY.PowerSystemStabilizerDynamics) = false
-_reads_electric_torque(pss::PSY.IEEEST) = PSY.get_input_code(pss) == 3
-_reads_electric_torque(pss::Union{PSY.PSS2A, PSY.PSS2B}) =
-    PSY.get_input_code_1(pss) == 3 || PSY.get_input_code_2(pss) == 3
-_reads_electric_torque(pss::PSY.PSS2C) =
-    PSY.get_input_code_1(pss) == 3 ||
-    PSY.get_input_code_2(pss) == 3 ||
-    last(PSY.get_PSS_Hysteresis_param(pss)) >= 0
-
-# The machine runs after its controls, so the controls that read its torque need it first.
+# The machine runs after its controls, so they need its torque and its field current first
 function _update_inner_vars!(
     device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
-    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ω_sys::ACCEPTED_REAL_TYPES,
     inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
     dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
@@ -320,20 +306,16 @@ function _update_inner_vars!(
     TG <: PSY.TurbineGovernorDynamics,
     P <: PSY.PowerSystemStabilizerDynamics,
 }
-    if _reads_electric_torque(PSY.get_turbine_governor_dynamics(dynamic_device)) ||
-       _reads_electric_torque(PSY.get_power_system_stabilizer_dynamics(dynamic_device))
-        current = zeros(eltype(inner_vars), 2)
-        mdl_machine_ode!(
-            device_states,
-            output_ode,
-            inner_vars,
-            view(current, 1:1),
-            view(current, 2:2),
-            dynamic_device,
-            nothing,
-            0.0,
-        )
-    end
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
+    machine_states = @view device_states[get_local_state_ix(dynamic_device, M)]
+    δ = device_states[first(get_input_port_ix(dynamic_device, M))]
+    V_R, V_I = inner_vars[VR_gen_var], inner_vars[VI_gen_var]
+    # This is `ri_dq` without its matrix
+    sin_δ, cos_δ = sincos(δ)
+    V_dq = (sin_δ * V_R - cos_δ * V_I, cos_δ * V_R + sin_δ * V_I)
+    i_d, _, τ_e = _stator_currents(machine, machine_states, V_dq)
+    inner_vars[τe_var] = τ_e
+    inner_vars[Xad_Ifd_var] = _machine_field_current(machine, machine_states, i_d)
     return
 end
 
@@ -357,9 +339,7 @@ function _update_inner_vars!(
     #Define internal states for component
     internal_states = @view device_states[local_ix]
     eq_p = internal_states[1]
-    ed_p = internal_states[2]
     ψ_kd = internal_states[3]
-    ψ_kq = internal_states[4]
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, M)
@@ -370,32 +350,21 @@ function _update_inner_vars!(
     V_tI = inner_vars[VI_gen_var]
 
     #Get parameters
-    R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xd_p = PSY.get_Xd_p(machine)
-    Xd_pp = PSY.get_Xd_pp(machine)
-    Xq_pp = Xd_pp
-    Xl = PSY.get_Xl(machine)
     γ_d1 = PSY.get_γ_d1(machine)
-    γ_q1 = PSY.get_γ_q1(machine)
     γ_d2 = PSY.get_γ_d2(machine)
 
     #RI to dq transformation
     V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Additional Fluxes
-    ψq_pp = γ_q1 * ed_p + ψ_kq * (1 - γ_q1)
-    ψd_pp = γ_d1 * eq_p + γ_d2 * (Xd_p - Xl) * ψ_kd
+    ψd_pp, ψq_pp = _subtransient_flux(machine, internal_states)
     ψ_pp = sqrt(ψd_pp^2 + ψq_pp^2)
     #Currents
-    I_d =
-        (1.0 / (R^2 + Xq_pp * Xd_pp)) *
-        (-R * (V_dq[1] - ψq_pp) + Xq_pp * (-V_dq[2] + ψd_pp))
-    I_q =
-        (1.0 / (R^2 + Xq_pp * Xd_pp)) * (Xd_pp * (V_dq[1] - ψq_pp) + R * (-V_dq[2] + ψd_pp))
+    I_d, I_q, τ_e = _stator_currents(machine, internal_states, V_dq)
     Se = saturation_function(machine, ψ_pp)
     Xad_Ifd = eq_p + (Xd - Xd_p) * (γ_d1 * I_d - γ_d2 * ψ_kd + γ_d2 * eq_p) + Se * ψd_pp
-    τ_e = I_d * (V_dq[1] + I_d * R) + I_q * (V_dq[2] + I_q * R)
 
     #Update Xad_Ifd
     inner_vars[τe_var] = τ_e
@@ -425,7 +394,6 @@ function _update_inner_vars!(
     internal_states = @view device_states[local_ix]
     eq_p = internal_states[1]
     ψ_kd = internal_states[2]
-    ψq_pp = internal_states[3]
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(dynamic_device, typeof(machine))
@@ -436,28 +404,19 @@ function _update_inner_vars!(
     V_tI = inner_vars[VI_gen_var]
 
     #Get parameters
-    R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xd_p = PSY.get_Xd_p(machine)
-    Xd_pp = PSY.get_Xd_pp(machine)
     Xl = PSY.get_Xl(machine)
-    γ_d1 = PSY.get_γ_d1(machine)
-    γ_q1 = PSY.get_γ_q1(machine)
     γ_d2 = PSY.get_γ_d2(machine)
 
     #RI to dq transformation
-    V_d, V_q = ri_dq(δ) * [V_tR; V_tI]
-
-    #Additional Fluxes
-    ψd_pp = γ_d1 * eq_p + γ_q1 * ψ_kd
+    V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Currents
-    I_d = (1.0 / (R^2 + Xd_pp^2)) * (-R * (V_d + ψq_pp) + Xd_pp * (ψd_pp - V_q))
-    I_q = (1.0 / (R^2 + Xd_pp^2)) * (Xd_pp * (V_d + ψq_pp) + R * (ψd_pp - V_q))
+    I_d, I_q, τ_e = _stator_currents(machine, internal_states, V_dq)
     Se = saturation_function(machine, eq_p)
     Xad_Ifd =
         eq_p + Se * eq_p + (Xd - Xd_p) * (I_d + γ_d2 * (eq_p - ψ_kd - (Xd_p - Xl) * I_d))
-    τ_e = I_d * (V_d + I_d * R) + I_q * (V_q + I_q * R)
 
     #Update Xad_Ifd
     inner_vars[τe_var] = τ_e
@@ -498,30 +457,23 @@ function _update_inner_vars!(
     V_tI = inner_vars[VI_gen_var]
 
     #Get parameters
-    R = PSY.get_R(machine)
     Xd = PSY.get_Xd(machine)
     Xd_p = PSY.get_Xd_p(machine)
-    Xd_pp = PSY.get_Xd_pp(machine)
-    Xq_pp = Xd_pp
     Xl = PSY.get_Xl(machine)
-    γ_d1 = PSY.get_γ_d1(machine)
-    γ_q1 = PSY.get_γ_q1(machine)
     γ_d2 = PSY.get_γ_d2(machine)
 
     #RI to dq transformation
-    V_d, V_q = ri_dq(δ) * [V_tR; V_tI]
+    V_dq = ri_dq(δ) * [V_tR; V_tI]
 
     #Additional Fluxes
-    ψd_pp = γ_d1 * eq_p + γ_q1 * ψ_kd
+    ψd_pp, _ = _subtransient_flux(machine, internal_states)
     ψ_pp = sqrt(ψd_pp^2 + ψq_pp^2)
 
     #Currents
-    I_d = (1.0 / (R^2 + Xd_pp^2)) * (-R * (V_d - ψq_pp) + Xq_pp * (-V_q + ψd_pp))
-    I_q = (1.0 / (R^2 + Xd_pp^2)) * (Xd_pp * (V_d - ψq_pp) + R * (-V_q + ψd_pp))
+    I_d, I_q, τ_e = _stator_currents(machine, internal_states, V_dq)
     Se = saturation_function(machine, ψ_pp)
     Xad_Ifd =
         eq_p + Se * ψd_pp + (Xd - Xd_p) * (I_d + γ_d2 * (eq_p - ψ_kd - (Xd_p - Xl) * I_d))
-    τ_e = I_d * (V_d + I_d * R) + I_q * (V_q + I_q * R)
 
     #Update Xad_Ifd
     inner_vars[τe_var] = τ_e
@@ -617,30 +569,8 @@ function _update_inner_vars!(
     rf = PSY.get_rf(filt)
     lf = PSY.get_lf(filt)
 
-    function V_cnv_calc(Ir_cnv, Ii_cnv, Vr_inv, Vi_inv)
-        if lf != 0.0 || rf != 0.0
-            Z_source_mag_sq = R_source^2 + X_source^2
-            Zf_mag_sq = rf^2 + lf^2
-            r_total_ratio = rf / Zf_mag_sq + R_source / Z_source_mag_sq
-            l_total_ratio = lf / Zf_mag_sq + X_source / Z_source_mag_sq
-            denom = 1.0 / (r_total_ratio^2 + l_total_ratio^2)
-            rf_ratio = rf / Zf_mag_sq
-            denom * (
-                (Ir_cnv + Vi_inv * lf_ratio + Vr_inv * rf_ratio) * r_total_ratio -
-                (Ii_cnv + Vi_inv * rf_ratio - Vr_inv * lf_ratio) * l_total_ratio
-            )
-            Vi_cnv =
-                denom * (
-                    (Ir_cnv + Vi_inv * lf_ratio + Vr_inv * rf_ratio) * l_total_ratio +
-                    (Ii_cnv + Vi_inv * rf_ratio - Vr_inv * lf_ratio) * r_total_ratio
-                )
-            return Vr_cnv, Vi_cnv
-        else
-            return Vr_inv, Vi_inv
-        end
-    end
-
-    Vr_cnv, Vi_cnv = V_cnv_calc(Ir_cnv, Ii_cnv, V_R, V_I)
+    Vr_cnv, Vi_cnv = _rl_converter_voltage(
+        Ir_cnv, Ii_cnv, V_R, V_I, rf, lf, R_source, X_source)
 
     #Compute output currents
     if lf != 0.0 || rf != 0.0
@@ -662,8 +592,8 @@ function _update_inner_vars!(
     inner_vars[Ii_cnv_var] = Ii_cnv
     inner_vars[Vr_cnv_var] = Vr_cnv
     inner_vars[Vi_cnv_var] = Vi_cnv
-    inner_vars[Vr_filter_var] = Vr_cnv
-    inner_vars[Vi_filter_var] = Vi_cnv
+    inner_vars[Vr_filter_var] = V_R
+    inner_vars[Vi_filter_var] = V_I
     inner_vars[Ir_filter_var] = Ir_cnv
     inner_vars[Ii_filter_var] = Ii_cnv
     inner_vars[Ir_inv_var] = Ir_filt
@@ -876,16 +806,16 @@ function device!(
     v_qr = zero(T)
     v_dr = zero(T)
 
-    # Stator and rotor currents in QD
+    # Stator and rotor currents in QD. Algebraic, so the reactances are at nominal frequency.
     i_qs =
-        1 / (R_s^2 + (sys_ω * X_p)^2) * (
-            (R_s * v_qs - sys_ω * X_p * v_ds) -
-            (R_s * sys_ω * X_m / X_rr * ψ_dr + sys_ω * X_p * sys_ω * X_m / X_rr * ψ_qr)
+        1 / (R_s^2 + X_p^2) * (
+            (R_s * v_qs - X_p * v_ds) -
+            (R_s * X_m / X_rr * ψ_dr + X_p * X_m / X_rr * ψ_qr)
         )
     i_ds =
-        1 / (R_s^2 + (sys_ω * X_p)^2) * (
-            (R_s * v_ds + sys_ω * X_p * v_qs) -
-            (-R_s * sys_ω * X_m / X_rr * ψ_qr + sys_ω * X_p * sys_ω * X_m / X_rr * ψ_dr)
+        1 / (R_s^2 + X_p^2) * (
+            (R_s * v_ds + X_p * v_qs) -
+            (-R_s * X_m / X_rr * ψ_qr + X_p * X_m / X_rr * ψ_dr)
         )
     i_qr = (ψ_qr - X_m * i_qs) / X_rr # derived from 4th row of (4.5.37) in Krause
     i_dr = (ψ_dr - X_m * i_ds) / X_rr # # derived from 5th row of (4.5.37) in Krause
@@ -1127,20 +1057,21 @@ function device!(
     output_ode[5] = dγd_dt
     output_ode[6] = dγq_dt
     ## AC Dynamics
+    ω_filter = _filter_frequency(dynamic_device, sys_ω)
     #𝜕id_c/𝜕t
-    output_ode[7] = (Vr_filter - Vr_cnv - rf * Ir_cnv + lf * sys_ω * Ii_cnv)
+    output_ode[7] = (Vr_filter - Vr_cnv - rf * Ir_cnv + lf * ω_filter * Ii_cnv)
     #𝜕iq_c/𝜕t
-    output_ode[8] = (Vi_filter - Vi_cnv - rf * Ii_cnv - lf * sys_ω * Ir_cnv)
+    output_ode[8] = (Vi_filter - Vi_cnv - rf * Ii_cnv - lf * ω_filter * Ir_cnv)
     #LCL Capacitor (internal state)
     #𝜕vd_o/𝜕t
-    output_ode[9] = (Ir_filter - Ir_cnv + cf * sys_ω * Vi_filter)
+    output_ode[9] = (Ir_filter - Ir_cnv + cf * ω_filter * Vi_filter)
     #𝜕vq_o/𝜕t
-    output_ode[10] = (Ii_filter - Ii_cnv - cf * sys_ω * Vr_filter)
+    output_ode[10] = (Ii_filter - Ii_cnv - cf * ω_filter * Vr_filter)
     #Grid Inductance (internal state)
     #𝜕id_o/𝜕t
-    output_ode[11] = (V_tR - Vr_filter - rg * Ir_filter + lg * sys_ω * Ii_filter)
+    output_ode[11] = (V_tR - Vr_filter - rg * Ir_filter + lg * ω_filter * Ii_filter)
     #𝜕iq_o/𝜕t
-    output_ode[12] = (V_tI - Vi_filter - rg * Ii_filter - lg * sys_ω * Ir_filter)
+    output_ode[12] = (V_tI - Vi_filter - rg * Ii_filter - lg * ω_filter * Ir_filter)
 
     #Update current
     current_r[1] -= Ir_filter * base_power / Sbase  # in system base
@@ -1289,7 +1220,7 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     Ip_min, Ip_max, Iq_min, Iq_max =
         current_limit_logic(get_device(dynamic_device), Ip_cmd, Iq_cmd)
     Iq_input =
-        clamp(
+        _clamp(
             clamp(
                 deadband_function(V_ref - Vmeas, dbd1, dbd2) * K_qv,
                 Iq_lim[:min],
@@ -1307,16 +1238,10 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     #STATE Fmeas
     _, dFmeas_dt = low_pass_mass_matrix(sys_ω, Fmeas, 1.0, Trf)
 
-    if Ip >= 0
-        Rup = abs(rrpwr)
-        Rdown = -Inf
-    else
-        Rdown = -abs(rrpwr)
-        Rup = Inf
-    end
+    Rdown, Rup = _active_rate_limits(Ip, abs(rrpwr))
 
     #STATE Ip
-    Ip_input = clamp(P_ref / max(Vmeas, 0.01), Ip_min, Ip_max) * Mult
+    Ip_input = _clamp(P_ref / max(Vmeas, 0.01), Ip_min, Ip_max) * Mult
     Ip_limited, dIp_dt =
         low_pass_nonwindup_ramp_limits(Ip_input, Ip, 1.0, Tg, -Inf, Inf, Rdown, Rup)
 
@@ -1341,10 +1266,8 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     current_i[1] += I_i * base_power_ratio
 end
 
-# Time constants (s) of the lag that follows its input inside the ramp limits dP_lim, and of the
-# integrator of the power near its limit
+# Time constant (s) of the lag that follows its input inside the ramp limits dP_lim
 const RAMP_LIMIT_TIME = 1e-3
-const LIMIT_APPROACH_TIME = 3e-4
 
 #Freq_Flag = 1
 function _mdl_ode_AggregateDistributedGenerationA!(
@@ -1429,7 +1352,7 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     Ip_min, Ip_max, Iq_min, Iq_max =
         current_limit_logic(get_device(dynamic_device), Ip_cmd, Iq_cmd)
     Iq_input =
-        clamp(
+        _clamp(
             clamp(
                 deadband_function(V_ref - Vmeas, dbd1, dbd2) * K_qv,
                 Iq_lim[:min],
@@ -1447,13 +1370,7 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     #STATE Fmeas
     _, dFmeas_dt = low_pass_mass_matrix(sys_ω, Fmeas, 1.0, Trf)
 
-    if Ip >= 0
-        Rup = abs(rrpwr)
-        Rdown = -Inf
-    else
-        Rdown = -abs(rrpwr)
-        Rup = Inf
-    end
+    Rdown, Rup = _active_rate_limits(Ip, abs(rrpwr))
 
     #State Pord
     Pord_limited, dPord_dt =
@@ -1471,22 +1388,20 @@ function _mdl_ode_AggregateDistributedGenerationA!(
         fe_lim[:max],
     )
     P_pi = Kpg * PowerPI_input + PowerPI
-    # The rate falls to zero near a limit, because solvers can stall at a rate that jumps
-    dPowerPI_dt = clamp(
+    dPowerPI_dt = _nonwindup_rate(
         Kig * PowerPI_input,
-        min(P_lim[:min] - P_pi, 0.0) / LIMIT_APPROACH_TIME,
-        max(P_lim[:max] - P_pi, 0.0) / LIMIT_APPROACH_TIME,
+        P_pi,
+        _clamp(P_pi, -Inf, P_lim[:min]),
+        _clamp(P_pi, P_lim[:max], Inf),
+        1.0,
     )
+    P_pi_sat = _clamp(P_pi, P_lim[:min], P_lim[:max])
 
     #STATE dPord, the output of the PI block after the ramp limits
-    ddPord_dt = clamp(
-        (clamp(P_pi, P_lim[:min], P_lim[:max]) - dPord) / RAMP_LIMIT_TIME,
-        dP_lim[:min],
-        dP_lim[:max],
-    )
+    ddPord_dt = clamp((P_pi_sat - dPord) / RAMP_LIMIT_TIME, dP_lim[:min], dP_lim[:max])
 
     #STATE Ip
-    Ip_input = clamp(Pord_limited / max(Vmeas, 0.01), Ip_min, Ip_max) * Mult
+    Ip_input = _clamp(Pord_limited / max(Vmeas, 0.01), Ip_min, Ip_max) * Mult
     Ip_limited, dIp_dt =
         low_pass_nonwindup_ramp_limits(Ip_input, Ip, 1.0, Tg, -Inf, Inf, Rdown, Rup)
 

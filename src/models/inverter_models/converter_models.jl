@@ -6,18 +6,6 @@ function mass_matrix_converter_entries!(
     @debug "Using default mass matrix entries $C"
 end
 
-# Time constant (s) of the active current toward zero, where its rate limit begins to act. A rate
-# that jumps at zero can stop `Rodas5P`.
-const ZERO_APPROACH_TIME = 1e-3
-
-# Rate limits (pu/s) of the active current of the REGCA converters away from zero
-_active_rate_limits(Ip, Rrpwr) =
-    (-max(Rrpwr, Ip / ZERO_APPROACH_TIME), max(Rrpwr, -Ip / ZERO_APPROACH_TIME))
-
-# Highest rate of a state below an upper limit that moves, with the time constants (s) of the
-# approach to it and of the return to it
-_upper_limit_rate(x, limit) = (limit - x) / (x <= limit ? 3e-4 : 1e-2)
-
 function mdl_converter_ode!(
     device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
@@ -50,6 +38,48 @@ function mdl_converter_ode!(
     inner_vars[Vr_cnv_var] = m_ri[R] * Vdc
     inner_vars[Vi_cnv_var] = m_ri[I] * Vdc
     return
+end
+
+# Time constant (s) of the active current toward zero, where its rate limit begins to act. A rate
+# that jumps at zero can stop `Rodas5P`.
+const ZERO_APPROACH_TIME = 1e-3
+
+# Rate limits (pu/s) of the currents of the WECC converters and of DER_A, for the recovery after a
+# fault. The active one acts away from zero, and the reactive power at the start selects the other.
+_active_rate_limits(Ip, Rrpwr) =
+    (-max(Rrpwr, Ip / ZERO_APPROACH_TIME), max(Rrpwr, -Ip / ZERO_APPROACH_TIME))
+# Without reactive power there is no limit, so that a rounding error does not select a side.
+_reactive_rate_limits(Q_ref, Iqr_min, Iqr_max) = (
+    Q_ref < -BOUNDS_TOLERANCE ? Iqr_min : -Inf,
+    Q_ref > BOUNDS_TOLERANCE ? Iqr_max : Inf,
+)
+
+# Voltage of a current source converter with a parallel source impedance, behind an RLFilter.
+function _rl_converter_voltage(
+    Ir_cnv, Ii_cnv, Vr_inv, Vi_inv, rf, lf, R_source, X_source)
+    if lf != 0.0 || rf != 0.0
+        Z_source_mag_sq = R_source^2 + X_source^2
+        Zf_mag_sq = rf^2 + lf^2
+        r_total_ratio = rf / Zf_mag_sq + R_source / Z_source_mag_sq
+        l_total_ratio = lf / Zf_mag_sq + X_source / Z_source_mag_sq
+        denom = 1.0 / (r_total_ratio^2 + l_total_ratio^2)
+        rf_ratio = rf / Zf_mag_sq
+        lf_ratio = lf / Zf_mag_sq
+        Vr_cnv =
+            denom * (
+                (Ir_cnv + Vi_inv * lf_ratio + Vr_inv * rf_ratio) * r_total_ratio -
+                (Ii_cnv + Vi_inv * rf_ratio - Vr_inv * lf_ratio) * l_total_ratio
+            )
+        Vi_cnv =
+            denom * (
+                (Ir_cnv + Vi_inv * lf_ratio + Vr_inv * rf_ratio) * l_total_ratio +
+                (Ii_cnv + Vi_inv * rf_ratio - Vr_inv * lf_ratio) * r_total_ratio
+            )
+    else
+        Vr_cnv = Vr_inv
+        Vi_cnv = Vi_inv
+    end
+    return Vr_cnv, Vi_cnv
 end
 
 function mdl_converter_ode!(
@@ -116,21 +146,28 @@ function mdl_converter_ode!(
     # Active Power Part
     #Update Ip ramp limits
     Rp_dn, Rp_up = _active_rate_limits(Ip, Rrpwr)
-    dIp_dt = clamp((1.0 / T_g) * (Ip_cmd - Ip), Rp_dn, Rp_up)
-    #LVPL is the upper limit of Ip
-    Ip_sat = Ip
-    if Lvpl_sw == 1
-        LVPL = get_LVPL_gain(Vmeas, Zerox, Brkpt, Lvpl1)
-        Ip_sat = min(Ip, LVPL)
-        dIp_dt = min(dIp_dt, _upper_limit_rate(Ip, LVPL))
+    #LVPL is the upper limit of the state
+    LVPL = if Lvpl_sw == 1
+        get_LVPL_gain(Vmeas, Zerox, Brkpt, Lvpl1)
+    else
+        oftype(Vmeas, Inf)
     end
+    Ip_sat, dIp_dt = low_pass_nonwindup_ramp_limits(
+        Ip_cmd,
+        Ip,
+        1.0,
+        T_g,
+        -Inf,
+        LVPL,
+        Rp_dn,
+        Rp_up,
+    )
     #Get Low Voltage Active Current Management Gain
     G_lv = get_LV_current_gain(V_t, Lv_pnt0, Lv_pnt1)
 
     # Reactive Power Part
     #Update Iq ramp limits
-    Rq_up = Q_ref >= 0 ? Iqr_max : Inf
-    Rq_dn = Q_ref >= 0 ? -Inf : Iqr_min
+    Rq_dn, Rq_up = _reactive_rate_limits(Q_ref, Iqr_min, Iqr_max)
     dIq_dt = clamp((1.0 / T_g) * (Iq_cmd - Iq), Rq_dn, Rq_up)
     Iq_extra = max(K_hv * (V_t - Vo_lim), 0.0)
     Id_cnv = G_lv * Ip_sat
@@ -145,34 +182,9 @@ function mdl_converter_ode!(
     rf = PSY.get_rf(filt)
     lf = PSY.get_lf(filt)
 
-    function V_cnv_calc(Ir_cnv, Ii_cnv, Vr_inv, Vi_inv)
-        if lf != 0.0 || rf != 0.0
-            Z_source_mag_sq = R_source^2 + X_source^2
-            Zf_mag_sq = rf^2 + lf^2
-            r_total_ratio = rf / Zf_mag_sq + R_source / Z_source_mag_sq
-            l_total_ratio = lf / Zf_mag_sq + X_source / Z_source_mag_sq
-            denom = 1.0 / (r_total_ratio^2 + l_total_ratio^2)
-            rf_ratio = rf / Zf_mag_sq
-            lf_ratio = lf / Zf_mag_sq
-            Vr_cnv =
-                denom * (
-                    (Ir_cnv + Vi_inv * lf_ratio + Vr_inv * rf_ratio) * r_total_ratio -
-                    (Ii_cnv + Vi_inv * rf_ratio - Vr_inv * lf_ratio) * l_total_ratio
-                )
-            Vi_cnv =
-                denom * (
-                    (Ir_cnv + Vi_inv * lf_ratio + Vr_inv * rf_ratio) * l_total_ratio +
-                    (Ii_cnv + Vi_inv * rf_ratio - Vr_inv * lf_ratio) * r_total_ratio
-                )
-        else
-            Vr_cnv = Vr_inv
-            Vi_cnv = Vi_inv
-        end
-        return Vr_cnv, Vi_cnv
-    end
-
     #Compute converter voltage
-    Vr_cnv, Vi_cnv = V_cnv_calc(Ir_cnv, Ii_cnv, V_R, V_I)
+    Vr_cnv, Vi_cnv = _rl_converter_voltage(
+        Ir_cnv, Ii_cnv, V_R, V_I, rf, lf, R_source, X_source)
 
     #Update ODEs
     output_ode[local_ix[1]] = dIp_dt
@@ -249,21 +261,28 @@ function mdl_converter_ode!(
     # Active Power Part
     #Update Ip ramp limits
     Rp_dn, Rp_up = _active_rate_limits(Ip, Rrpwr)
-    dIp_dt = clamp((1.0 / T_g) * (Ip_cmd - Ip), Rp_dn, Rp_up)
-    #LVPL is the upper limit of Ip
-    Ip_sat = Ip
-    if Lvpl_sw == 1
-        LVPL = get_LVPL_gain(Vmeas, Zerox, Brkpt, Lvpl1)
-        Ip_sat = min(Ip, LVPL)
-        dIp_dt = min(dIp_dt, _upper_limit_rate(Ip, LVPL))
+    #LVPL is the upper limit of the state
+    LVPL = if Lvpl_sw == 1
+        get_LVPL_gain(Vmeas, Zerox, Brkpt, Lvpl1)
+    else
+        oftype(Vmeas, Inf)
     end
+    Ip_sat, dIp_dt = low_pass_nonwindup_ramp_limits(
+        Ip_cmd,
+        Ip,
+        1.0,
+        T_g,
+        -Inf,
+        LVPL,
+        Rp_dn,
+        Rp_up,
+    )
     #Get Low Voltage Active Current Management Gain
     G_lv = get_LV_current_gain(V_t, Lv_pnt0, Lv_pnt1)
 
     # Reactive Power Part
     #Update Iq ramp limits
-    Rq_up = Q_ref >= 0 ? Iqr_max : Inf
-    Rq_dn = Q_ref >= 0 ? -Inf : Iqr_min
+    Rq_dn, Rq_up = _reactive_rate_limits(Q_ref, Iqr_min, Iqr_max)
     dIq_dt = clamp((1.0 / T_g) * (Iq_cmd - Iq), Rq_dn, Rq_up)
     Iq_extra = max(K_hv * (V_t - Vo_lim), 0.0)
     Id_cnv = G_lv * Ip_sat
