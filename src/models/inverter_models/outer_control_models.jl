@@ -62,6 +62,13 @@ function _mdl_ode_plant_active_control!(
     return p_ext
 end
 
+# Without a measurement, the frequency has no effect.
+function _get_plant_frequency(dynamic_device, device_states, inner_vars, ω_sys)
+    _measures_frequency(dynamic_device) || return ω_sys
+    V_R, V_I = inner_vars[Vr_inv_var], inner_vars[Vi_inv_var]
+    return _get_measured_frequency(dynamic_device, device_states, V_R, V_I)
+end
+
 # Voltage that the plant controller REPCA regulates, from the voltage and the current at the
 # terminal: |V - (R_c + jX_c) I| with line drop compensation, or |V| + K_c * Q without it
 function _compensated_voltage(
@@ -722,7 +729,7 @@ function _mdl_outer_ode_AB!(device_states, output_ode, inner_vars, ω_sys, dynam
     active_ode = @view internal_ode[active_ix_range]
     reactive_ode = @view internal_ode[reactive_ix_range]
 
-    ω_plant = ω_sys
+    ω_plant = _get_plant_frequency(dynamic_device, device_states, inner_vars, ω_sys)
 
     #Dispatch active power controller
     V_div = max(Vt_filt, VOLTAGE_DIVISION_LOWER_BOUND)

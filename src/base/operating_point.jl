@@ -322,12 +322,13 @@ function _check_state_names(device::PSY.DynamicInjection)
 end
 
 """
-Throw an error when a unit has no dynamic model or a model that it cannot use, or when two dynamic
-models, or two states of one model, have the same name.
+Throw an error when a unit has no dynamic model or a model that it cannot use, when two dynamic
+models, or two states of one model, have the same name, and when a model has a reserved name.
 """
 function _check_dynamic_models(sys::PSY.System)
     _check_base_powers(sys)
     models = PSY.get_dynamic_injector.(get_injectors_with_dynamics(sys))
+    _check_state_names(models)
     names = PSY.get_name.(models)
     repeated = unique(filter(name -> count(==(name), names) > 1, names))
     if !isempty(repeated)

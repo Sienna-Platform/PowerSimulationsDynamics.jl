@@ -148,6 +148,7 @@ function _small_signal_analysis_near(
     M = SparseArrays.sparse(diff, diff, 1.0, length(mass), length(mass))
     modes = [_refine_mode(J, M, λ) for λ in _find_modes(J, M, frequencies)]
     index = _make_reduced_jacobian_index(make_global_state_map(inputs), diff)
+    delete!(index, INERTIA_CENTER_NAME)
     eigenvalues = ComplexF64[λ for (λ, _, _) in modes]
     eigenvectors = zeros(ComplexF64, length(diff), length(modes))
     factors = zeros(length(diff), length(modes))

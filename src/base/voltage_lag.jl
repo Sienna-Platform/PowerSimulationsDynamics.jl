@@ -9,19 +9,6 @@ _get_lag_states(::PSY.DynamicInjection) = ()
 _get_lag_states(::PSY.AggregateDistributedGenerationA) = (:θ_lag,)
 _get_lag_states(::RegcaInverter) = (:Vr_lag, :Vi_lag)
 
-"""
-States of the device in the simulation: those of its data, and those of the lag of its voltage or
-fuel signal.
-"""
-_get_states(device::PSY.DynamicInjection) =
-    append!(copy(PSY.get_states(device)), _get_lag_states(device))
-
-# Angle of the voltage from the angle ψ, between -π and π
-function _get_angle_from(ψ, V_r, V_i)
-    sin_ψ, cos_ψ = sincos(ψ)
-    return atan(V_i * cos_ψ - V_r * sin_ψ, V_r * cos_ψ + V_i * sin_ψ)
-end
-
 # The lag of GGOV1 is one of its fuel signal
 _has_voltage_lag(::PSY.DynamicInjection) = false
 _has_voltage_lag(::Union{PSY.AggregateDistributedGenerationA, RegcaInverter}) = true

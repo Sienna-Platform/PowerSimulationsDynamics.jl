@@ -180,6 +180,8 @@ function _initialize_devices!(
     TimerOutputs.@timeit BUILD_TIMER "Initialize Dynamic Branches" begin
         status = initialize_dynamic_branches!(x0_init, inputs)
     end
+    center = get_inertia_center(inputs)
+    isnothing(center) || (x0_init[center.ix] = _get_center_speed(center, x0_init))
     return status
 end
 

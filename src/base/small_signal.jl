@@ -348,6 +348,7 @@ function _small_signal_analysis(
     )
     reduced_jacobian = system.A
     jac_index = _make_reduced_jacobian_index(make_global_state_map(inputs), system.diff)
+    delete!(jac_index, INERTIA_CENTER_NAME)
     eigen_vals, R_eigen_vect = _get_eigenvalues(reduced_jacobian, multimachine)
     stable = _determine_stability(eigen_vals)
     participation_factors = _get_participation_factors(R_eigen_vect, jac_index)

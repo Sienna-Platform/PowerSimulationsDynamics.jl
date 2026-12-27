@@ -30,7 +30,7 @@ mutable struct Simulation{T <: SimulationModel}
     console_level::Base.CoreLogging.LogLevel
     file_level::Base.CoreLogging.LogLevel
     multimachine::Bool
-    frequency_reference::Union{ConstantFrequency, ReferenceBus}
+    frequency_reference::FrequencyReference
     power_flow::Union{Nothing, PF.PowerFlowData, String}
     use_constant_power_loads_in_pf::Bool
     dynamic_branches::DynamicBranchOptions
@@ -152,9 +152,10 @@ Builds the simulation object and conducts the indexing process.
 - `use_constant_power_loads_in_pf::Bool` : Default `true`. Sets how the power flow holds the loads that depend on the voltage. See [Loads in the power flow](@ref).
     - `true` holds them at constant power, with a warning. The dynamics use the model of each load, with its rated power at the solved voltage.
     - `false` uses the model of each load, with its rated power at 1.0 per unit, in the power flow and in the dynamics. The build fails if PowerFlows has no such model: it supports only the exponents 0, 1 and 2 of an `ExponentialLoad`, and it has no model of an induction machine.
-- `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. There are two options:
+- `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. There are three options:
     - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
     - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a voltage source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
+    - [`CenterOfInertia`](@ref) uses the mean of the speeds of the units, with their inertia as the weight. It is the fastest one if the unit at the Reference Bus can trip. With a voltage source at any bus, or without a unit with inertia, a [`ConstantFrequency`](@ref) model will be used.
 - `dynamic_branches::Vector{String}` : Default empty. Names of the lines and two-winding transformers that the simulation models with differential equations instead of the admittance matrix. See [Dynamic Branches](@ref). The `System` does not change.
 - `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
 - `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them has no dynamic model.
@@ -224,9 +225,10 @@ Builds the simulation object and conducts the indexing process. The original sys
 - `use_constant_power_loads_in_pf::Bool` : Default `true`. Sets how the power flow holds the loads that depend on the voltage. See [Loads in the power flow](@ref).
     - `true` holds them at constant power, with a warning. The dynamics use the model of each load, with its rated power at the solved voltage.
     - `false` uses the model of each load, with its rated power at 1.0 per unit, in the power flow and in the dynamics. The build fails if PowerFlows has no such model: it supports only the exponents 0, 1 and 2 of an `ExponentialLoad`, and it has no model of an induction machine.
-- `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. There are two options:
+- `frequency_reference` : Default [`ReferenceBus`](@ref). Determines which frequency model is used for the network. There are three options:
     - [`ConstantFrequency`](@ref) assumes that the network frequency is 1.0 per unit at all times.
     - [`ReferenceBus`](@ref) will use the frequency state of a Dynamic Generator (rotor speed) or Dynamic Inverter (virtual speed) connected to the Reference Bus (defined in the Power Flow data) as the network frequency. If multiple devices are connected to such bus, the device with larger base power will be used as a reference. If the system has a voltage source at any bus, then a [`ConstantFrequency`](@ref) model will be used.
+    - [`CenterOfInertia`](@ref) uses the mean of the speeds of the units, with their inertia as the weight. It is the fastest one if the unit at the Reference Bus can trip. With a voltage source at any bus, or without a unit with inertia, a [`ConstantFrequency`](@ref) model will be used.
 - `dynamic_branches::Vector{String}` : Default empty. Names of the lines and two-winding transformers that the simulation models with differential equations instead of the admittance matrix. See [Dynamic Branches](@ref). The `System` does not change.
 - `all_lines_dynamic::Bool` : Default `false`. Adds all available lines to `dynamic_branches`.
 - `all_branches_dynamic::Bool` : Default `false`. Adds all available AC branches to `dynamic_branches`. It gives an error if one of them has no dynamic model.
@@ -389,7 +391,16 @@ _get_state_layout(inputs::SimulationInputs) = StateLayout[
         ("bus $number", PSY.ACBus, Base.ImmutableDict(:V => ix)) for
         (number, ix) in get_lookup(inputs)
     ]
+    _get_center_layout(get_inertia_center(inputs))
 ]
+
+_get_center_layout(::Nothing) = StateLayout[]
+_get_center_layout(center::InertiaCenter) =
+    StateLayout[(
+        "the center of inertia",
+        InertiaCenter,
+        Base.ImmutableDict(:ω => center.ix),
+    )]
 
 # A change of one part moves the states of the parts after it.
 function _drop_position((name, type, index)::StateLayout)
@@ -427,6 +438,7 @@ function _pre_initialize_simulation!(sim::Simulation)
         inputs = get_simulation_inputs(sim)
         for device in get_dynamic_injectors(inputs)
             _set_start_values!(device, inputs, sim.x0_init)
+            _set_start_hold!(device, inputs, sim.x0_init)
         end
         sim.status = SIMULATION_INITIALIZED
     end

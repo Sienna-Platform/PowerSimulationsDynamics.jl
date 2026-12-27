@@ -20,6 +20,10 @@ function make_global_state_map(inputs::SimulationInputs)
             dic["V_$(ix)"] = OrderedDict{Symbol, Int}(:R => ix, :I => ix + n_buses)
         end
     end
+    center = get_inertia_center(inputs)
+    if !isnothing(center)
+        dic[INERTIA_CENTER_NAME] = OrderedDict{Symbol, Int}(:ω => center.ix)
+    end
     return dic
 end
 
@@ -56,4 +60,38 @@ function get_state_from_ix(global_index::MAPPING_DICT, idx::Int)
         end
     end
     error("State with index $(idx) not found in the global index")
+end
+
+# Time derivative of a state at the times `ts` of its series.
+function _post_proc_derivative_series(solution, ix::Int, ts::Vector{Float64}, dt)
+    # The second of the two points of the solver at an event has the derivative after it.
+    is_after(k) = isnothing(dt) && k > 1 && ts[k] == ts[k - 1] < solution.t[end]
+    times = [is_after(k) ? nextfloat(ts[k]) : ts[k] for k in eachindex(ts)]
+    return solution(times, Val{1}; idxs = ix).u
+end
+
+# Without the steps of the solver, the values between two points are on a straight line.
+_check_dense(solution) =
+    solution.dense || throw(
+        IS.ConflictingInputsError(
+            "This series needs all the steps of the solver. Run `execute!` without `saveat`, `dense` and `save_everystep`, and give the times to the `dt` of the series.",
+        ),
+    )
+
+# Speed of the network frame
+function _system_frequency_series(
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    if get_global_vars_update_pointers(res)[GLOBAL_VAR_SYS_FREQ_INDEX] == 0
+        ω_sys = 1.0
+    else
+        ω_sys_state = get_state_from_ix(
+            get_global_index(res),
+            get_global_vars_update_pointers(res)[GLOBAL_VAR_SYS_FREQ_INDEX],
+        )
+        ω_sys = post_proc_state_series(res, ω_sys_state, dt, unique_timestamps)[2]
+    end
+    return ω_sys
 end

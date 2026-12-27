@@ -1163,6 +1163,9 @@ function _evaluate_pss_output(
     history(p, t; idxs) = solution(max(t, first(solution.t)); idxs = idxs)
     τm = _input_signal_series(res, name, :τm, ts)
     x, V_pss = zeros(length(first(solution.u))), zeros(length(ts))
+    # A generator that does not measure a frequency has no changes.
+    changes = _get_side_changes(_get_wrapper(res, name), get_device(wrapper))
+    first_points = [_first_index_after(ts, first(change)) for change in changes]
     for k in eachindex(ts)
         x[ixs] .= getindex.(states, k)
         # After a trip all the states are zero, and the model has no value.
@@ -1170,6 +1173,8 @@ function _evaluate_pss_output(
         wrapper.P_ref[] = P_ref[k]
         wrapper.ω_ref[] = ω_ref[k]
         get_input_offsets(wrapper).τm = τm[k]
+        n = searchsortedlast(first_points, k)
+        n > 0 && _hold_sides!(wrapper, get_device(wrapper), last(changes[n]))
         device = _evaluate_device(wrapper, res, x; history, t = ts[k])
         V_pss[k] = device.inner_vars[V_pss_var]
     end

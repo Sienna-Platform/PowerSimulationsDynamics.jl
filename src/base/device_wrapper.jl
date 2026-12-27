@@ -61,6 +61,17 @@ Base.@kwdef mutable struct InputOffsets
 end
 
 """
+Hold of the measured frequency of a device while the voltage of its bus is too low and for a delay
+after it, with the held frequency in per unit. `end_time` is the end of the delay, and `Inf` without
+a delay.
+"""
+Base.@kwdef mutable struct FrequencyHold
+    is_active::Bool = false
+    ω::Float64 = 1.0
+    end_time::Float64 = Inf
+end
+
+"""
 An [`InputSignal`](@ref) of the simulation, with the offset that it sets and the number of its
 jumps that already happened.
 """
@@ -101,6 +112,7 @@ struct DynamicWrapper{T <: PSY.DynamicInjection}
     P_ref::Base.RefValue{Float64}
     Q_ref::Base.RefValue{Float64}
     input_offsets::InputOffsets
+    frequency_hold::FrequencyHold
     voltage_lag_time::Float64
     inner_vars_index::Vector{Int}
     ix_range::Vector{Int}
@@ -146,6 +158,7 @@ struct DynamicWrapper{T <: PSY.DynamicInjection}
             P_ref,
             Q_ref,
             InputOffsets(),
+            FrequencyHold(),
             _read_lag_time(device),
             Vector{Int}(inner_vars_index),
             Vector{Int}(ix_range),
@@ -283,6 +296,7 @@ function DynamicWrapper(
     component_state_mapping, input_port_mapping =
         state_port_mappings(dynamic_device, device_states)
     @warn "Under/over voltage tripping and under/over frequency tripping are not yet implemented for AggregateDistributedGenerationA!"
+    _warn_measurement_range(dynamic_device, sys_base_freq)
 
     return DynamicWrapper(
         dynamic_device,
@@ -389,6 +403,7 @@ get_bus_ix(wrapper::DynamicWrapper) = wrapper.bus_ix
 get_global_index(wrapper::DynamicWrapper) = wrapper.global_index
 get_ext(wrapper::DynamicWrapper) = wrapper.ext
 get_input_offsets(wrapper::DynamicWrapper) = wrapper.input_offsets
+get_frequency_hold(wrapper::DynamicWrapper) = wrapper.frequency_hold
 
 get_system_base_power(wrapper::DynamicWrapper) = wrapper.system_base_power
 get_system_base_frequency(wrapper::DynamicWrapper) = wrapper.system_base_frequency

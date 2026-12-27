@@ -1,6 +1,7 @@
 """
 Current states of a branch: the inductance and resistance in series, behind the ideal
 transformer at the from bus, and the inductive shunt of each bus that has one.
+The states are in a reference frame that turns at `ω_sys`.
 """
 function mdl_branch_ode!(
     device_states::AbstractArray{T},
@@ -13,6 +14,7 @@ function mdl_branch_ode!(
     current_i_from::AbstractArray{T},
     current_r_to::AbstractArray{T},
     current_i_to::AbstractArray{T},
+    ω_sys::T,
     branch::BranchWrapper,
 ) where {T <: ACCEPTED_REAL_TYPES}
     L = get_x(branch)
@@ -24,14 +26,23 @@ function mdl_branch_ode!(
     Il_i = device_states[2]
     ΔV_r = (a_r * voltage_r_from - a_i * voltage_i_from) - voltage_r_to
     ΔV_i = (a_r * voltage_i_from + a_i * voltage_r_from) - voltage_i_to
-    output_ode[1] = (ω_b / L) * (ΔV_r - (R * Il_r - L * Il_i))
-    output_ode[2] = (ω_b / L) * (ΔV_i - (R * Il_i + L * Il_r))
+    output_ode[1] = (ω_b / L) * (ΔV_r - (R * Il_r - ω_sys * L * Il_i))
+    output_ode[2] = (ω_b / L) * (ΔV_i - (R * Il_i + ω_sys * L * Il_r))
 
     # The ideal transformer keeps the power, so the current takes the conjugate ratio.
     current_r_from[1] -= a_r * Il_r + a_i * Il_i
     current_i_from[1] -= a_r * Il_i - a_i * Il_r
     current_r_to[1] += Il_r
     current_i_to[1] += Il_i
+
+    # `network_model` has the current of the capacitances at nominal frequency.
+    y_from, y_to = get_bus_shunts(branch)
+    Δb_from = (ω_sys - 1.0) * imag(y_from)
+    Δb_to = (ω_sys - 1.0) * imag(y_to)
+    current_r_from[1] += Δb_from * voltage_i_from
+    current_i_from[1] -= Δb_from * voltage_r_from
+    current_r_to[1] += Δb_to * voltage_i_to
+    current_i_to[1] -= Δb_to * voltage_r_to
 
     b_from, b_to = get_b_magnetizing(branch)
     ix = 3
@@ -45,6 +56,7 @@ function mdl_branch_ode!(
             current_r_from,
             current_i_from,
             b_from,
+            ω_sys,
             ω_b,
         )
         ix += 2
@@ -59,6 +71,7 @@ function mdl_branch_ode!(
             current_r_to,
             current_i_to,
             b_to,
+            ω_sys,
             ω_b,
         )
     end
@@ -78,12 +91,13 @@ function mdl_magnetizing_ode!(
     current_r::AbstractArray{T},
     current_i::AbstractArray{T},
     b::Float64,
+    ω_sys::T,
     ω_b::Float64,
 ) where {T <: ACCEPTED_REAL_TYPES}
     Im_r = device_states[ix]
     Im_i = device_states[ix + 1]
-    output_ode[ix] = ω_b * (-b * voltage_r + Im_i)
-    output_ode[ix + 1] = ω_b * (-b * voltage_i - Im_r)
+    output_ode[ix] = ω_b * (-b * voltage_r + ω_sys * Im_i)
+    output_ode[ix + 1] = ω_b * (-b * voltage_i - ω_sys * Im_r)
 
     current_r[1] -= Im_r
     current_i[1] -= Im_i

@@ -15,11 +15,6 @@ _get_branch_history(res::SimulationResults, branch::PSY.ACBranch) = _get_branch_
     get_network_reduction_data(res),
 )
 
-_get_dynamic_branches(res::SimulationResults) = [
-    _get_ac_branch(res, name) for
-    (name, states) in get_global_index(res) if haskey(states, :Il_R)
-]
-
 function _get_branch_history(sim::Simulation, branch::PSY.ACBranch)
     data = _get_network_data(get_simulation_inputs(sim), get_system(sim))
     return _get_branch_history(branch, sim.event_queue.made, data...)

@@ -231,11 +231,15 @@ function mdl_element!(output, x, branch::BranchWrapper, inputs, cache, h, t)
         view(current_balance, from_i),
         view(current_balance, to_r),
         view(current_balance, to_i),
+        get_ω_sys(cache, V),
         branch,
     )
     output[get_ix_range(branch)] .= branch_output_ode
     return
 end
+
+mdl_element!(output, x, center::InertiaCenter, inputs, cache, h, t) =
+    output[center.ix] = _get_center_speed(center, x) - x[center.ix]
 
 function system_mass_matrix!(
     dx::AbstractVector{T},
@@ -261,6 +265,8 @@ function system_mass_matrix!(
     for branch in get_dynamic_branches(inputs)
         mdl_element!(dx, x, branch, inputs, cache, h, t)
     end
+    center = get_inertia_center(inputs)
+    isnothing(center) || mdl_element!(dx, x, center, inputs, cache, h, t)
     _differentiate_balances!(current_balance, inputs, cache, x, V, V)
     bus_range = get_bus_range(inputs)
     dx[bus_range] .= network_model(inputs, current_balance, view(x, bus_range))

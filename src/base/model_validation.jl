@@ -103,6 +103,17 @@ function _check_stabilizer_data(pss::Union{PSY.PSS2A, PSY.PSS2B, PSY.PSS2C}, nam
     return
 end
 
+# The measured frequency jumps with the angle of the voltage, so it has no derivative.
+function _check_stabilizer_data(pss::PSY.IEEEST, name)
+    lags = (PSY.get_A1(pss), PSY.get_A2(pss), PSY.get_A3(pss), PSY.get_A4(pss))
+    if _measures_frequency(pss) && PSY.get_A5(pss) > 0.0 && all(iszero, lags)
+        error(
+            "Device $name: the IEEEST has A5 = $(PSY.get_A5(pss)) without a lag, and cannot take the derivative of the bus frequency (input code 2) at an event. Give a value above zero to A1 or A3, or set A5 to zero.",
+        )
+    end
+    return
+end
+
 function is_valid(device::PSY.DynamicGenerator)
     name = PSY.get_name(device)
     _check_exciter_data(PSY.get_excitation_system_dynamics(device), name)
@@ -253,7 +264,14 @@ end
 
 # PowerSystems has no states for the lag of the power order without the frequency control.
 function is_valid(device::PSY.AggregateDistributedGenerationA)
-    PSY.get_Freq_Flag(device) == 1 && return
+    if PSY.get_Freq_Flag(device)
+        has_droop = !(iszero(PSY.get_D_dn(device)) && iszero(PSY.get_D_up(device)))
+        has_droop && PSY.get_Trf(device) <= 0.0 &&
+            error(
+                "Device $(PSY.get_name(device)): `Trf` = $(PSY.get_Trf(device)), and the measurement of the frequency with `Freq_Flag = 1` needs a time constant above zero.",
+            )
+        return
+    end
     Tpord = PSY.get_Tpord(device)
     dP_lim = PSY.get_dP_lim(device)
     P_lim = PSY.get_P_lim(device)

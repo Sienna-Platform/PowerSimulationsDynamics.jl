@@ -79,13 +79,14 @@ mutable struct SimulationInputs
     differentiated_buses::Vector{AlgebraicBus}
     # The other buses without capacitance that connect a dynamic branch.
     balanced_buses::Vector{AlgebraicBus}
+    inertia_center::Union{Nothing, InertiaCenter}
 
     function SimulationInputs(
         sys::PSY.System,
         frequency_reference::T,
         op::OperatingPoint,
         dynamic_branches::Vector{PSY.ACTransmission},
-    ) where {T <: Union{ConstantFrequency, ReferenceBus}}
+    ) where {T <: FrequencyReference}
         n_buses = get_n_buses(sys)
         Ybus, lookup, network_reduction_data, static_elements =
             _get_ybus(sys, dynamic_branches)
@@ -114,7 +115,7 @@ mutable struct SimulationInputs
             wrapped_injectors =
                 _wrap_dynamic_injector_data(sys, op, lookup, injection_start)
             delays = get_system_delays(sys)
-            var_count = wrapped_injectors[end].ix_range[end]
+            injection_end = wrapped_injectors[end].ix_range[end]
         end
 
         TimerOutputs.@timeit BUILD_TIMER "Wrap Static Injectors" begin
@@ -122,8 +123,17 @@ mutable struct SimulationInputs
             wrapped_static_injectors = _wrap_static_injectors(sys, op, lookup)
         end
 
+        inertia_center = _make_inertia_center(
+            frequency_reference,
+            injection_end + 1,
+            wrapped_injectors,
+            wrapped_static_injectors,
+        )
+        var_count = isnothing(inertia_center) ? injection_end : inertia_center.ix
+
         TimerOutputs.@timeit BUILD_TIMER "Calculate MM, DAE_vector, Total Shunts" begin
             mass_matrix = _make_mass_matrix(wrapped_injectors, var_count, n_buses)
+            _set_algebraic!(mass_matrix, inertia_center)
             DAE_vector = _make_DAE_vector(mass_matrix, n_buses)
             total_shunts = _make_total_shunts(wrapped_branches, n_buses)
         end
@@ -135,6 +145,10 @@ mutable struct SimulationInputs
             n_buses,
             PSY.get_frequency(sys),
         )
+        voltages = ["V_$ix" for ix in findall(view(DAE_vector, 1:n_buses))]
+        _check_state_names(get_device.(wrapped_injectors), voltages)
+        _check_state_names(dynamic_branches, voltages)
+
         differentiated_buses, balanced_buses = _make_algebraic_buses(
             lookup,
             DAE_vector,
@@ -147,7 +161,12 @@ mutable struct SimulationInputs
         )
 
         global_vars =
-            _make_global_variable_index(wrapped_injectors, wrapped_static_injectors, T)
+            _make_global_variable_index(
+                wrapped_injectors,
+                wrapped_static_injectors,
+                T,
+                inertia_center,
+            )
 
         inner_vars_count = 0
         for i in length(wrapped_injectors):-1:1
@@ -166,12 +185,12 @@ mutable struct SimulationInputs
             wrapped_static_injectors,
             wrapped_loads,
             wrapped_branches,
-            var_count - 2 * n_buses - branch_state_counts,
+            injection_end - 2 * n_buses - branch_state_counts,
             branch_state_counts,
             var_count,
             inner_vars_count,
             n_buses,
-            injection_start:var_count,
+            injection_start:injection_end,
             Ybus,
             network_reduction_data,
             Dict{Tuple{DataType, String}, NTuple{4, ComplexF64}}(),
@@ -193,6 +212,7 @@ mutable struct SimulationInputs
             ActiveSignal[],
             differentiated_buses,
             balanced_buses,
+            inertia_center,
         )
     end
 end
@@ -200,6 +220,7 @@ end
 get_operating_point(inputs::SimulationInputs) = inputs.operating_point
 get_differentiated_buses(inputs::SimulationInputs) = inputs.differentiated_buses
 get_balanced_buses(inputs::SimulationInputs) = inputs.balanced_buses
+get_inertia_center(inputs::SimulationInputs) = inputs.inertia_center
 get_dynamic_injectors(inputs::SimulationInputs) = inputs.dynamic_injectors
 get_dynamic_branches(inputs::SimulationInputs) = inputs.dynamic_branches
 get_static_injectors(inputs::SimulationInputs) = inputs.static_injectors
@@ -264,7 +285,7 @@ SimulationInputs build function for MassMatrixModels
 function SimulationInputs(
     ::Type{MassMatrixModel},
     sys::PSY.System,
-    frequency_reference::Union{ConstantFrequency, ReferenceBus},
+    frequency_reference::FrequencyReference,
     op::OperatingPoint,
     dynamic_branches::Vector{PSY.ACTransmission} = PSY.ACTransmission[],
 )
@@ -282,7 +303,7 @@ SimulationInputs build function for ResidualModels
 function SimulationInputs(
     ::Type{ResidualModel},
     sys::PSY.System,
-    frequency_reference::Union{ConstantFrequency, ReferenceBus},
+    frequency_reference::FrequencyReference,
     op::OperatingPoint,
     dynamic_branches::Vector{PSY.ACTransmission} = PSY.ACTransmission[],
 )
@@ -300,7 +321,7 @@ SimulationInputs build function that solves the power flow of the system
 function SimulationInputs(
     ::Type{T},
     sys::PSY.System,
-    frequency_reference::Union{ConstantFrequency, ReferenceBus},
+    frequency_reference::FrequencyReference,
 ) where {T <: SimulationModel}
     _check_dynamic_models(sys)
     _warn_ignored_models(sys)
@@ -308,6 +329,20 @@ function SimulationInputs(
     _inform_other_base_powers(sys)
     _warn_constant_power_loads(sys)
     return SimulationInputs(T, sys, frequency_reference, OperatingPoint(nothing, sys))
+end
+
+# The results have states of the network under these names.
+function _check_state_names(devices, names = (INERTIA_CENTER_NAME,))
+    for device in devices
+        name = PSY.get_name(device)
+        name in names || continue
+        throw(
+            IS.ConflictingInputsError(
+                "The results use the name $name for states of the network. Give the $(nameof(typeof(device))) $name another name.",
+            ),
+        )
+    end
+    return
 end
 
 function _wrap_dynamic_injector_data(
@@ -525,6 +560,10 @@ function _make_mass_matrix(wrapped_injectors, var_count::Int, n_buses::Int)
     return mass_matrix
 end
 
+_set_algebraic!(mass_matrix, ::Nothing) = nothing
+_set_algebraic!(mass_matrix, center::InertiaCenter) =
+    mass_matrix[center.ix, center.ix] = 0.0
+
 function _make_DAE_vector(mass_matrix::LinearAlgebra.Diagonal, n_buses::Int)
     DAE_vector = mass_matrix.diag .> 0.0
     IS.@assert_op !any(view(DAE_vector, 1:(2 * n_buses)))
@@ -568,7 +607,8 @@ function _make_global_variable_index(
     wrapped_injectors::Vector,
     static_injection_data::Vector,
     frequency_reference::Type{T},
-) where {T <: Union{ConstantFrequency, ReferenceBus}}
+    ::Nothing,
+) where {T <: FrequencyReference}
     global_vars_dict = get_vars_ix()
     global_vars_dict[GLOBAL_VAR_SYS_FREQ_INDEX] = get_frequency_reference!(
         frequency_reference,
@@ -577,6 +617,13 @@ function _make_global_variable_index(
     )
     return global_vars_dict
 end
+
+_make_global_variable_index(
+    ::Vector,
+    ::Vector,
+    ::Type{CenterOfInertia},
+    center::InertiaCenter,
+) = Dict{Int, Int}(GLOBAL_VAR_SYS_FREQ_INDEX => center.ix)
 
 function get_dynamic_wrapper(inputs::SimulationInputs, name::AbstractString)
     for w in get_dynamic_injectors(inputs)

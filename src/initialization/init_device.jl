@@ -9,6 +9,7 @@ function initialize_dynamic_device!(
 
     #Initialize Machine and Shaft: δ and ω
     initialize_mach_shaft!(device_states, static, op, dynamic_device, initial_inner_vars)
+    _initialize_frequency!(device_states, dynamic_device, static, op)
     #Set the field current for the AVR
     _update_inner_vars!(
         device_states,
@@ -40,6 +41,7 @@ function initialize_dynamic_device!(
 
     #Initialize Machine and Shaft: V and I
     initialize_filter!(device_states, static, op, dynamic_device, initial_inner_vars)
+    _initialize_frequency!(device_states, dynamic_device, static, op)
     _initialize_voltage_lag!(device_states, dynamic_device, static, op)
     #Initialize freq estimator
     initialize_frequency_estimator!(
@@ -529,7 +531,6 @@ function initialize_dynamic_device!(
         device_states[3] = Q_V
         device_states[4] = Iq
         device_states[5] = Mult
-        device_states[6] = Fmeas
         device_states[7] = PowerPI
         device_states[8] = dPord
         device_states[9] = Pord
@@ -537,6 +538,7 @@ function initialize_dynamic_device!(
     else
         @error "Unsupported value of Freq_Flag"
     end
+    _initialize_frequency!(device_states, dynamic_wrapper, static, op)
     _initialize_voltage_lag!(device_states, dynamic_wrapper, static, op)
 
     Vref =

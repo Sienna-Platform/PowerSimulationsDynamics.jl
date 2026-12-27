@@ -301,7 +301,7 @@ function _warn_reference_trip(pert::GeneratorTrip, inputs::SimulationInputs, war
     frame_ix = get_global_vars_update_pointers(inputs)[GLOBAL_VAR_SYS_FREQ_INDEX]
     frame_ix in get_ix_range(device) && "ReferenceBus" ∉ warned || return
     push!(warned, "ReferenceBus")
-    @warn "The network frame has the speed of $(PSY.get_name(device)), which a GeneratorTrip disconnects. The results stay correct, but the solver can need some hundred times more steps after the trip. Use `frequency_reference = ConstantFrequency()` in the Simulation."
+    @warn "The network frame has the speed of $(PSY.get_name(device)), which a GeneratorTrip disconnects. The results stay correct, but the solver can need some hundred times more steps after the trip. Use `frequency_reference = CenterOfInertia()` in the Simulation."
     return
 end
 

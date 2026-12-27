@@ -57,6 +57,14 @@ function device!(
 
     #Update Inner Vars
     _update_inner_vars!(device_states, output_ode, sys_ω, inner_vars, dynamic_device)
+    _mdl_frequency_ode!(
+        device_states,
+        output_ode,
+        voltage_r,
+        voltage_i,
+        sys_ω,
+        dynamic_device,
+    )
 
     #Obtain ODEs and Mechanical Power for Turbine Governor
     mdl_tg_ode!(device_states, output_ode, inner_vars, sys_ω, dynamic_device, h, t)
@@ -187,6 +195,14 @@ function device!(
 
     #Update current inner_vars
     _update_inner_vars!(device_states, output_ode, sys_ω, inner_vars, dynamic_device)
+    _mdl_frequency_ode!(
+        device_states,
+        output_ode,
+        voltage_r,
+        voltage_i,
+        sys_ω,
+        dynamic_device,
+    )
     _mdl_voltage_lag_ode!(
         device_states,
         output_ode,
@@ -1199,7 +1215,6 @@ function mass_matrix_dera_entries!(
         mass_matrix[global_index[:Pmeas], global_index[:Pmeas]] = PSY.get_Tp(ddera)
         mass_matrix[global_index[:Q_V], global_index[:Q_V]] = PSY.get_T_iq(ddera)
         mass_matrix[global_index[:Mult], global_index[:Mult]] = PSY.get_Tv(ddera)
-        mass_matrix[global_index[:Fmeas], global_index[:Fmeas]] = PSY.get_Trf(ddera)
         mass_matrix[global_index[:Pord], global_index[:Pord]] = PSY.get_Tpord(ddera)
     else
         mass_matrix[global_index[:Vmeas], global_index[:Vmeas]] = PSY.get_T_rv(ddera)
@@ -1410,7 +1425,6 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     Q_V = device_states[3]
     Iq = device_states[4]
     Mult = device_states[5]
-    Fmeas = device_states[6]
     PowerPI = device_states[7]
     dPord = device_states[8]
     Pord = device_states[9]
@@ -1421,7 +1435,6 @@ function _mdl_ode_AggregateDistributedGenerationA!(
 
     #Get parameters
     T_rv = PSY.get_T_rv(get_device(dynamic_device))
-    Trf = PSY.get_Trf(get_device(dynamic_device))
     (dbd1, dbd2) = PSY.get_dbd_pnts(get_device(dynamic_device))
     K_qv = PSY.get_K_qv(get_device(dynamic_device))
     Tp = PSY.get_Tp(get_device(dynamic_device))
@@ -1474,8 +1487,16 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     FMult = 1.0
     _, dMult_dt = low_pass_mass_matrix(VMult * FMult, Mult, 1.0, Tv)
 
-    #STATE Fmeas
-    _, dFmeas_dt = low_pass_mass_matrix(sys_ω, Fmeas, 1.0, Trf)
+    #STATE θ_freq, the angle of the filter that measures the frequency
+    Fmeas = _get_measured_frequency(dynamic_device, device_states, voltage_r, voltage_i)
+    _mdl_frequency_ode!(
+        device_states,
+        output_ode,
+        voltage_r,
+        voltage_i,
+        sys_ω,
+        dynamic_device,
+    )
 
     Rdown, Rup = _active_rate_limits(Ip, abs(rrpwr))
 
@@ -1517,7 +1538,6 @@ function _mdl_ode_AggregateDistributedGenerationA!(
     output_ode[3] = dQ_V_dt
     output_ode[4] = dIq_dt
     output_ode[5] = dMult_dt
-    output_ode[6] = dFmeas_dt
     output_ode[7] = dPowerPI_dt
     output_ode[8] = ddPord_dt
     output_ode[9] = dPord_dt

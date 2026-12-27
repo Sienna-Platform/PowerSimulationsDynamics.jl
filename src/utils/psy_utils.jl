@@ -99,6 +99,7 @@ function get_dynamic_branches(
             ),
         )
     end
+    _check_state_names(branches)
     foreach(_check_dynamic_branch, branches)
     sort!(branches; by = PSY.get_name)
     return convert(Vector{PSY.ACTransmission}, branches)

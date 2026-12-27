@@ -159,6 +159,8 @@ const FREQUENCY_REF_TOLERANCE = 0.05
 # Band below the limit of a PriorityOutputCurrentLimiter, as a share of `I_max`
 const PRIORITY_LIMITER_BAND = 1e-3
 
+const INERTIA_CENTER_NAME = "CenterOfInertia"
+
 const SIMULATION_LOG_FILENAME = "power-simulations-dynamics.log"
 
 const ACCEPTED_CONTROL_REFS = [:V_ref, :ω_ref, :P_ref, :Q_ref]
@@ -263,6 +265,18 @@ const EVENT_TIME_TOLERANCE = 1e-9
 # Rounding error of the condition of a StateEvent at the time when it crosses its limit.
 const CONDITION_TOLERANCE = 1e-12
 
+# Voltage in per unit below which a bus has no frequency in the results, and the controls hold the
+# frequency that they measure. The NERC guideline for DER_A has the same value. They measure again
+# above the second one, which is a choice of this package.
+const FREQUENCY_BLOCKING_VOLTAGE = 0.3
+const FREQUENCY_RETURN_VOLTAGE = 0.33
+
+# Time (s) above the second voltage before the controls measure again
+const FREQUENCY_RETURN_DELAY = 0.05
+
+# Time constant (s) of a measured frequency without one in the data of its control
+const FREQUENCY_MEASUREMENT_TIME = 0.02
+
 # Time constant (s) of the lag of the voltage that sets the current of a DERA and a REGCA, and the
 # entry in their `ext` that replaces it
 const VOLTAGE_LAG_TIME = 1e-3
@@ -270,3 +284,9 @@ const VOLTAGE_LAG_KEY = "voltage_filter_time_constant"
 
 # Time constant (s) of the lag of the fuel signal that the acceleration limiter of GGOV1 starts from
 const ACCELERATION_LIMIT_TIME = 1e-3
+
+# Range in per unit of a measured frequency, on each side of nominal, below which the build warns
+const SMALL_FREQUENCY_RANGE = 0.05
+
+# Seconds on each side of a point for the slope of a frequency
+const FREQUENCY_DIFFERENCE_STEP = 1e-5

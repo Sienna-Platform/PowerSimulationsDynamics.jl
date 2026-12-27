@@ -65,8 +65,8 @@ function get_pss_input_signal(
     TG <: PSY.TurbineGovernorDynamics,
     P <: PSY.PowerSystemStabilizerDynamics,
 }
-    # TODO: Frequency Input for PSS not properly supported yet"
-    return ω_sys - 1.0
+    V_R, V_I = inner_vars[VR_gen_var], inner_vars[VI_gen_var]
+    return _get_measured_frequency(dynamic_device, device_states, V_R, V_I) - 1.0
 end
 
 function get_pss_input_signal(

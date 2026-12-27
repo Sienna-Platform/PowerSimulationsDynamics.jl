@@ -121,13 +121,22 @@ get_element_ix(branch::BranchWrapper, inputs::SimulationInputs) = [
     _get_voltage_ix(inputs, get_bus_ix_to(branch))...
 ]
 
+get_element_ix(center::InertiaCenter, ::SimulationInputs) = [center.ix]
+
+# Variables that an element reads, in addition to those of its equations
+_get_other_columns(::Any) = Int[]
+_get_other_columns(center::InertiaCenter) = [speed.ix for speed in center.speeds]
+
 function _get_elements(inputs::SimulationInputs)
-    return Any[
+    elements = Any[
         get_dynamic_injectors(inputs)
         get_static_loads(inputs)
         get_static_injectors(inputs)
         get_dynamic_branches(inputs)
     ]
+    center = get_inertia_center(inputs)
+    isnothing(center) || push!(elements, center)
+    return elements
 end
 
 _changes_current(element, wrapper) = element === wrapper
@@ -161,7 +170,7 @@ function _get_jacobian_structure(inputs::SimulationInputs, perturbations)
         for bus in buses
             union!(ix, _get_voltage_ix(inputs, bus.bus_ix))
         end
-        return element, ix, union(ix, frequency_ix), buses
+        return element, ix, union(ix, _get_other_columns(element), frequency_ix), buses
     end
 
     # The diagonal, and both axes of each bus, where an event can connect a load or a fault
@@ -240,6 +249,26 @@ function _add_element!(
         for ix in chunk
             x[columns[ix]] = U(ForwardDiff.value(x[columns[ix]]))
         end
+    end
+    return
+end
+
+# With ForwardDiff, the cost of this row grows with the square of the number of speeds.
+function _add_element!(
+    values::Vector{Float64},
+    (; element, positions)::JacobianElement{InertiaCenter},
+    ::Vector{U},
+    ::Vector{U},
+    ::SimulationInputs,
+    ::JacobianCache,
+    h,
+    t,
+) where {Tag, N, U <: ForwardDiff.Dual{Tag, Float64, N}}
+    values[positions[1, 1]] -= 1.0
+    total = _get_connected_inertia(element)
+    iszero(total) && return
+    for (k, speed) in enumerate(element.speeds)
+        values[positions[1, k + 1]] += _get_connected_inertia(speed) / total
     end
     return
 end

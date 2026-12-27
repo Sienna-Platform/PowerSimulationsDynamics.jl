@@ -19,6 +19,7 @@ export get_final_operating_point
 # Frequency reference options
 export ReferenceBus
 export ConstantFrequency
+export CenterOfInertia
 
 # export perturbations
 export NetworkSwitch
@@ -82,6 +83,9 @@ export get_imaginary_current_branch_flow
 export get_activepower_branch_flow
 export get_reactivepower_branch_flow
 export get_frequency_series
+export get_rocof_series
+export get_coi_frequency_series
+export get_coi_rocof_series
 export get_state_event_times
 export get_loss_of_synchronism
 export get_setpoints
@@ -157,6 +161,7 @@ include("base/event_solve.jl")
 include("base/failure_diagnosis.jl")
 include("base/output_functions.jl")
 include("base/switched_blocks.jl")
+include("base/frequency_measurement.jl")
 include("base/voltage_lag.jl")
 include("base/synchronism.jl")
 include("base/simulation_initialization.jl")
@@ -224,6 +229,7 @@ include("post_processing/post_proc_inverter.jl")
 include("post_processing/post_proc_results.jl")
 include("post_processing/post_proc_loads.jl")
 include("post_processing/post_proc_source.jl")
+include("post_processing/post_proc_frequency.jl")
 
 #Utils
 include("utils/psy_utils.jl")

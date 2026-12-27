@@ -18,6 +18,36 @@ one at any bus uses [`ConstantFrequency`](@ref) instead.
 """
 struct ReferenceBus end
 
+"""
+Frequency-reference mode that uses the speed of the center of inertia: the mean of the speeds of the
+connected units, with the weights ``H S``, as in [`get_coi_frequency_series`](@ref).
+
+The frame follows the network after the trip of any unit. After a split there is one frame for all
+the islands, and after the trip of the last unit with inertia the frame has constant speed.
+
+A system with an infinite source at any bus, or without a unit with inertia, uses
+[`ConstantFrequency`](@ref) instead. A droop and an oscillator have no inertia in their data.
+"""
+struct CenterOfInertia end
+
+const FrequencyReference = Union{ConstantFrequency, ReferenceBus, CenterOfInertia}
+
+# One speed in the center of inertia: `x[ix] + offset`
+struct FrameSpeed
+    ix::Int
+    offset::Float64
+    inertia::Float64
+    connection_status::Base.RefValue{Float64}
+end
+
+"""
+The speed of the center of inertia, as the algebraic state `ix`
+"""
+struct InertiaCenter
+    ix::Int
+    speeds::Vector{FrameSpeed}
+end
+
 _is_infinite_source(::StaticWrapper) = false
 _is_infinite_source(::DynamicWrapper) = false
 _is_infinite_source(::StaticWrapper{PSY.Source}) = true
@@ -28,43 +58,86 @@ _is_infinite_source(::DynamicWrapper{PSY.PeriodicVariableSource}) = true
 _get_frequency_state(wrapper::DynamicWrapper) =
     get(get_global_index(wrapper), :ω, get(get_global_index(wrapper), :ω_oc, nothing))
 
-_has_droop(control) = !iszero(PSY.get_D_dn(control)) || !iszero(PSY.get_D_up(control))
+# Index and offset of a state of `_inertias` for the center of inertia: the speed in per unit is
+# `x[index] + offset`. The speed `nothing` is not a state, and without a method it does not count.
+_get_frame_speed(wrapper::DynamicWrapper, state::Symbol) =
+    (get_global_index(wrapper)[state], 0.0)
+_get_frame_speed(::DynamicWrapper, ::Nothing) = nothing
 
-# Devices with a control that takes `ω_sys` as the measured frequency of the network
-_measures_frame_speed(::PSY.DynamicInjection) = false
-_measures_frame_speed(dera::PSY.AggregateDistributedGenerationA) =
-    PSY.get_Freq_Flag(dera) == 1 && _has_droop(dera)
-_measures_frame_speed(generator::PSY.DynamicGenerator) =
-    _measures_frame_speed(PSY.get_power_system_stabilizer_dynamics(generator))
-_measures_frame_speed(inverter::PSY.DynamicInverter) =
-    _measures_frame_speed(PSY.get_active_power_control(inverter))
-_measures_frame_speed(::PSY.PowerSystemStabilizerDynamics) = false
-_measures_frame_speed(pss::PSY.IEEEST) = PSY.get_input_code(pss) == 2
-_measures_frame_speed(pss::Union{PSY.PSS2A, PSY.PSS2B, PSY.PSS2C}) =
-    PSY.get_input_code_1(pss) == 2 || PSY.get_input_code_2(pss) == 2
-_measures_frame_speed(::PSY.ActivePowerControl) = false
-_measures_frame_speed(control::PSY.ActiveRenewableControllerAB) =
-    PSY.get_Freq_Flag(control) == 1 && _has_droop(control)
+function _get_frame_speeds(wrapper::DynamicWrapper)
+    speeds = FrameSpeed[]
+    for (state, H) in _inertias(get_device(wrapper))
+        speed = _get_frame_speed(wrapper, state)
+        isnothing(speed) && continue
+        inertia = H * PSY.get_base_power(wrapper)
+        inertia > 0.0 &&
+            push!(speeds, FrameSpeed(speed..., inertia, wrapper.connection_status))
+    end
+    return speeds
+end
 
-function get_frequency_reference!(
-    ::Type{ConstantFrequency},
+_has_infinite_source(dynamic_injection_data, static_injection_data) =
+    any(_is_infinite_source, static_injection_data) ||
+    any(_is_infinite_source, dynamic_injection_data)
+
+_make_inertia_center(::Union{ConstantFrequency, ReferenceBus}, ix, dynamic, static) =
+    nothing
+
+"""
+The center of inertia with its state at `ix`, or `nothing` for a frame at constant speed.
+"""
+function _make_inertia_center(
+    ::CenterOfInertia,
+    ix::Int,
     dynamic_injection_data::Vector,
     static_injection_data::Vector,
 )
-    ref_devices = filter(x -> get_bus_category(x) == SLACKBus, static_injection_data)
-    if length(ref_devices) < 1
-        dyn_devices = filter(x -> get_bus_category(x) == SLACKBus, dynamic_injection_data)
-        if length(dyn_devices) < 1
-            throw(
-                IS.ConflictingInputsError(
-                    "ConstantFrequency model requires at least one generation unit at the Bus ACBusTypes.REF",
-                ),
-            )
-        end
+    if _has_infinite_source(dynamic_injection_data, static_injection_data)
+        @info "The system has an infinite source. The frequency reference model will change to ConstantFrequency"
+        return nothing
     end
-    measuring = filter(_measures_frame_speed ∘ get_device, dynamic_injection_data)
-    if !isempty(measuring)
-        @warn "The reference frame has constant frequency, and these devices use its frequency as their measured frequency: $(join(PSY.get_name.(measuring), ", ")). They do not respond to a change of the frequency."
+    speeds = mapreduce(_get_frame_speeds, vcat, dynamic_injection_data; init = FrameSpeed[])
+    if isempty(speeds)
+        @info "The system has no unit with inertia. The frequency reference model will change to ConstantFrequency"
+        return nothing
+    end
+    return InertiaCenter(ix, speeds)
+end
+
+_get_connected_inertia(speed::FrameSpeed) = speed.inertia * speed.connection_status[]
+_get_connected_inertia(center::InertiaCenter) =
+    sum(_get_connected_inertia, center.speeds)
+
+"""
+Speed of the center of inertia at the state `x`, or 1.0 without a connected unit.
+"""
+function _get_center_speed(center::InertiaCenter, x::AbstractVector{T}) where {T}
+    total = _get_connected_inertia(center)
+    iszero(total) && return one(T)
+    mean = zero(T)
+    for speed in center.speeds
+        # The states of a tripped unit are not a speed.
+        inertia = _get_connected_inertia(speed)
+        iszero(inertia) || (mean += inertia / total * (x[speed.ix] + speed.offset))
+    end
+    return mean
+end
+
+_is_at_reference_bus(wrapper) = get_bus_category(wrapper) == SLACKBus
+
+# Without its state, the center of inertia is a frame at constant speed.
+function get_frequency_reference!(
+    ::Union{Type{ConstantFrequency}, Type{CenterOfInertia}},
+    dynamic_injection_data::Vector,
+    static_injection_data::Vector,
+)
+    if !any(_is_at_reference_bus, static_injection_data) &&
+       !any(_is_at_reference_bus, dynamic_injection_data)
+        throw(
+            IS.ConflictingInputsError(
+                "ConstantFrequency model requires at least one generation unit at the Bus ACBusTypes.REF",
+            ),
+        )
     end
     return 0
 end
@@ -74,29 +147,29 @@ function get_frequency_reference!(
     dynamic_injection_data::Vector,
     static_injection_data::Vector,
 )
+    constant_frame() = get_frequency_reference!(
+        ConstantFrequency,
+        dynamic_injection_data,
+        static_injection_data,
+    )
     # The voltage of a source stands still only in a frame at constant speed.
-    if any(_is_infinite_source, static_injection_data) ||
-       any(_is_infinite_source, dynamic_injection_data)
+    if _has_infinite_source(dynamic_injection_data, static_injection_data)
         @info "The system has an infinite source. The frequency reference model will change to ConstantFrequency"
-        return get_frequency_reference!(
-            ConstantFrequency,
-            dynamic_injection_data,
-            static_injection_data,
-        )
+        return constant_frame()
     end
-    ref_devices = filter(x -> get_bus_category(x) == SLACKBus, dynamic_injection_data)
-    if isempty(ref_devices)
+    at_reference = filter(_is_at_reference_bus, dynamic_injection_data)
+    if isempty(at_reference)
         throw(
             IS.ConflictingInputsError(
                 "ReferenceBus model requires at least one bus of type ACBusTypes.REF with a DynamicInjection or Source device connected to it",
             ),
         )
     end
-    candidates = filter(!isnothing ∘ _get_frequency_state, ref_devices)
+    candidates = filter(!isnothing ∘ _get_frequency_state, at_reference)
     if isempty(candidates)
         throw(
             IS.ConflictingInputsError(
-                "ReferenceBus model requires a unit with a frequency state at the bus of type ACBusTypes.REF, and $(join(PSY.get_name.(ref_devices), ", ")) has none. Use ConstantFrequency, or set another bus as reference.",
+                "ReferenceBus model requires a unit with a frequency state at the bus of type ACBusTypes.REF, and $(join(PSY.get_name.(at_reference), ", ")) has none. Use ConstantFrequency, or set another bus as reference.",
             ),
         )
     end
@@ -106,11 +179,7 @@ function get_frequency_reference!(
     state = _get_frequency_state(reference)
     if iszero(state)
         @info "$(PSY.get_name(reference)) at the reference bus has no frequency state. The frequency reference model will change to ConstantFrequency"
-        return get_frequency_reference!(
-            ConstantFrequency,
-            dynamic_injection_data,
-            static_injection_data,
-        )
+        return constant_frame()
     end
     return state
 end
