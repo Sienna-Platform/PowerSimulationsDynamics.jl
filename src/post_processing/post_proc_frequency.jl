@@ -449,8 +449,68 @@ end
 _get_center_of_inertia_speed(res::SimulationResults, bus_ix) =
     _get_mean_speed(_get_inertia_weights, res, _get_inertia_speeds(res), bus_ix)
 
-_get_bus_speed(res::SimulationResults, bus_ix::Int) =
-    _get_mean_speed(_get_divider_weights, res, _get_voltage_speeds(res), bus_ix)
+"""
+Function `(dt, unique_timestamps) -> (ts, ω)` of the frequency of a bus from the angle of its voltage.
+"""
+function _get_angle_speed(res::SimulationResults, bus_ix::Int)
+    solution, n_buses = get_solution(res), get_bus_count(res)
+    base_speed = 2 * π * PSY.get_frequency(get_system(res))
+    function get_angles(dt, unique_t)
+        ts, V_R, V_I = post_proc_voltage_series(solution, bus_ix, n_buses, dt, unique_t)
+        θ = atan.(V_I, V_R)
+        return ts, cumsum([first(θ); rem2pi.(diff(θ), RoundNearest)])
+    end
+    return function (dt, unique_timestamps)
+        ts, slope = _rate_of_change_series(get_angles, res, dt, unique_timestamps)
+        ω_sys = _system_frequency_series(res, dt, unique_timestamps)
+        return ts, ω_sys .+ slope ./ base_speed
+    end
+end
+
+"""
+Times of the changes of the network, and whether the bus `bus_ix` has a path to a unit that can give
+it a voltage after each.
+"""
+function _get_source_changes(res::SimulationResults, bus_ix::Int)
+    units = filter(get_injectors_with_dynamics(get_system(res))) do unit
+        return _get_island_role(PSY.get_dynamic_injector(unit)) != NEEDS_SOURCE
+    end
+    return map(_get_networks(res)) do (time, network)
+        island = _get_island(network.entries, bus_ix)
+        has_source = any(units) do unit
+            return _get_bus_index(res, unit) in island &&
+                   !(PSY.get_name(unit) in network.tripped)
+        end
+        return time, has_source
+    end
+end
+
+"""
+Function `(dt, unique_timestamps) -> (ts, ω)` of the frequency of a bus: the mean of the speeds, or the
+frequency of the voltage angle while the bus has a source and no path to a speed.
+"""
+function _get_bus_speed(res::SimulationResults, bus_ix::Int)
+    mean_speed =
+        _get_mean_speed(_get_divider_weights, res, _get_voltage_speeds(res), bus_ix)
+    angle_speed = _get_angle_speed(res, bus_ix)
+    source_changes = _get_source_changes(res, bus_ix)
+    return function (dt, unique_timestamps)
+        ts, ω = mean_speed(dt, unique_timestamps)
+        has_source = falses(length(ts))
+        for (time, is_connected) in source_changes
+            has_source[_first_index_after(ts, time):end] .= is_connected
+        end
+        from_angle = isnan.(ω) .& has_source
+        any(from_angle) || return ts, ω
+        if get_solution(res).dense
+            ω[from_angle] = last(angle_speed(dt, unique_timestamps))[from_angle]
+        else
+            number = findfirst(==(bus_ix), get_bus_lookup(res))
+            @warn "The frequency of the bus $number is `NaN` at $(count(from_angle)) times, because no unit of its island has a speed. The angle of the voltage gives it with all the steps of the solver: run `execute!` without `saveat`, `dense` and `save_everystep`."
+        end
+        return ts, ω
+    end
+end
 
 """
 Rate of change of the series `f`, a function `(dt, unique_timestamps) -> (ts, ω)`, between two
@@ -502,8 +562,12 @@ It is not the exact derivative of the voltage angle. In a 9-bus system the large
 later than 0.1 s after an event, and 0.06 Hz before that, or 1.8 Hz with a dynamic line. With two
 machines 60 degrees apart, it was 0.06 Hz and 0.4 Hz. See [Error of the formula](@ref).
 
+While the island of the bus has only grid-following inverters, which have no speed, the frequency
+is that of the voltage angle. This needs all the steps of the solver: with `saveat` in
+[`execute!`](@ref) the value is `NaN` there, with a warning.
+
 The value is `NaN` while the voltage of the bus is below 0.3 per unit, and while the bus has no path
-to a device with a speed. At a change of the network the value can jump. The default gives the
+to a source. At a change of the network the value can jump. The default gives the
 value before the event, and `unique_timestamps = false` also gives the one after it.
 
 # Arguments

@@ -226,6 +226,8 @@ function compute_output_current(
         end
         is_connected || continue
         for k in first_ixs[n]:(first_ixs[n + 1] - 1)
+            # A load in a dead island has no current, also with constant power.
+            iszero(V_R[k]) && iszero(V_I[k]) && continue
             mdl_zip_load!(V_R[k], V_I[k], view(I_R, k:k), view(I_I, k:k), wrapper)
         end
     end

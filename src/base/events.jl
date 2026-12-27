@@ -79,11 +79,12 @@ end
 
 """
 Stop if nothing gives the voltage of a bus in `buses` after an event. `buses` are those without
-capacitance whose current balance contained the voltage before it.
+capacitance whose current balance contained the voltage before it, or that had no voltage.
 """
 function _check_last_conductance(integrator, buses::Vector{AlgebraicBus})
     for bus in buses
-        _gives_voltage(bus, integrator.p) && continue
+        (_gives_voltage(bus, integrator.p) || _is_dead(integrator.p, bus.bus_ix)) &&
+            continue
         devices = _name_devices(bus)
         remaining =
             isempty(devices) ? "" : " The current of $devices does not depend on it."
@@ -118,7 +119,8 @@ function _add_stop!(integrator, time::Float64, sim::Simulation)
 end
 
 """
-Make the changes of this time: first the planned ones, and then those of the state events.
+Make the changes of this time: first the planned ones, and then those of the state events. The result
+has their perturbations.
 """
 function _make_changes!(integrator, sim::Simulation)
     queue = sim.event_queue
@@ -131,7 +133,7 @@ function _make_changes!(integrator, sim::Simulation)
         affect(integrator)
         push!(queue.made, (integrator.t, pert))
     end
-    return
+    return last.(due)
 end
 
 # IDA cannot step to a stop that differs from the time only by rounding, and its events acted.
@@ -154,8 +156,10 @@ function _apply_event!(integrator, affects::Vector, sim::Simulation, model, jaco
     _keep_values!(integrator)
     # A timer that ends now needs a condition that is still true.
     _check_conditions!(integrator, sim)
-    buses =
-        filter(bus -> _gives_voltage(bus, integrator.p), get_balanced_buses(integrator.p))
+    buses = filter(
+        bus -> _gives_voltage(bus, integrator.p) || _is_dead(integrator.p, bus.bus_ix),
+        get_balanced_buses(integrator.p),
+    )
     foreach(affect -> affect(integrator), affects)
     # Without a change, the states stay as they are. A new solution differs by the error of the
     # solver, which can take an output back over the limit that it just crossed.
@@ -164,15 +168,18 @@ function _apply_event!(integrator, affects::Vector, sim::Simulation, model, jaco
         _correct_sides!(integrator, sim) ||
         !isempty(affects) ||
         _is_due(sim.event_queue, integrator.t)
+    is_first_pass = true
     queue = sim.event_queue
     while has_changes
         faults = copy(queue.active_faults)
         isempty(faults) &&
             copy!(queue.voltages_before_fault, integrator.u[get_bus_range(integrator.p)])
-        _make_changes!(integrator, sim)
+        changes = _make_changes!(integrator, sim)
         # Another fault can start at the same time.
         has_cleared = !issubset(faults, queue.active_faults)
+        _check_islands!(integrator, queue, changes, has_cleared, is_first_pass)
         _check_last_conductance(integrator, buses)
+        is_first_pass = false
         voltages_before_fault = has_cleared ? queue.voltages_before_fault : Float64[]
         _solve_algebraic_states!(integrator, model, jacobian, voltages_before_fault)
         _check_conditions!(integrator, sim)

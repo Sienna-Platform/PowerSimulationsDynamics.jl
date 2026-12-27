@@ -31,6 +31,19 @@ end
 const VOLTAGE_SUM_TOLERANCE = 1e-6
 
 """
+State of the integrator with the `voltages_before_fault`, except at the buses that had none.
+"""
+function _get_state_before_fault(integrator, voltages_before_fault::Vector{Float64})
+    x = copy(integrator.u)
+    for bus_ix in 1:get_bus_count(integrator.p)
+        voltage_ix = collect(_get_voltage_ix(integrator.p, bus_ix))
+        all(iszero, voltages_before_fault[voltage_ix]) && continue
+        x[voltage_ix] .= voltages_before_fault[voltage_ix]
+    end
+    return x
+end
+
+"""
 Solve the algebraic equations again after an event. The differential states do not change.
 
 After a fault clears, the voltages are almost zero, and from there Newton can find the solution with a
@@ -96,8 +109,7 @@ function _solve_algebraic_states!(
     end
     solution, voltage_sum = find_solution(guess)
     if !isempty(voltages_before_fault)
-        x_before =
-            [voltages_before_fault; integrator.u[(length(voltages_before_fault) + 1):end]]
+        x_before = _get_state_before_fault(integrator, voltages_before_fault)
         other_solution, other_sum = find_solution(x_before[ix])
         if other_sum > voltage_sum + VOLTAGE_SUM_TOLERANCE
             solution = other_solution
@@ -115,7 +127,9 @@ function _solve_algebraic_states!(
     # The part of the residual that no change of the algebraic states can remove
     rest = _get_null_vectors(copy(J_algebraic'))' * residual
     if maximum(abs, rest; init = 0.0) > STRICT_NLSOLVE_F_TOLERANCE
-        _stop_without_lag(integrator, ix, J_algebraic, residual)
+        broken = _find_broken_equations(ix, J_algebraic, residual)
+        _stop_without_lag(integrator, ix, J_algebraic, broken)
+        _stop_at_island(integrator, _get_buses(integrator.p, broken))
     end
     _stop_without_solution(integrator)
     return

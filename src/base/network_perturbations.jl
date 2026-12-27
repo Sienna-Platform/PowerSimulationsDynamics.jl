@@ -9,7 +9,7 @@
 
 A BranchTrip completely disconnects a branch from the system. The branch must be static: a branch in `dynamic_branches` gives an error. A `PowerSystems.ThreeWindingTransformer` is not supported.
 A trip removes the branch as it is at that time, with its shunts. A second trip of the same branch changes nothing, and a [`BranchImpedanceChange`](@ref) with multiplier 1.0 connects the branch again.
-**Note:** Islanding is currently not supported in `PowerSimulationsDynamics.jl`. If a [`BranchTrip`](@ref) isolates a generation unit, the system may diverge due to the isolated generator.
+A trip can split the network: see [Islands](@ref).
 
 # Arguments:
 

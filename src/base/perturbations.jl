@@ -309,13 +309,16 @@ function get_affect(inputs::SimulationInputs, ::PSY.System, pert::GeneratorTrip)
     wrapped_device_ix = _find_device_index(inputs, pert.device)
     bus_ix = get_bus_ix(get_dynamic_injectors(inputs)[wrapped_device_ix])
     _check_differentiated_bus(inputs, bus_ix, pert)
-    return (integrator) -> begin
-        wrapped_device = get_dynamic_injectors(integrator.p)[wrapped_device_ix]
-        ix_range = get_ix_range(wrapped_device)
-        @debug "Changing connection status $(PSY.get_name(wrapped_device)), setting states $ix_range to 0.0"
-        integrator.u[ix_range] .= 0.0
-        set_connection_status(wrapped_device, 0)
-    end
+    return integrator ->
+        _trip_unit!(integrator, get_dynamic_injectors(integrator.p)[wrapped_device_ix])
+end
+
+function _trip_unit!(integrator, unit::DynamicWrapper)
+    ix_range = get_ix_range(unit)
+    @debug "Changing connection status $(PSY.get_name(unit)), setting states $ix_range to 0.0"
+    integrator.u[ix_range] .= 0.0
+    set_connection_status(unit, 0)
+    return
 end
 
 """

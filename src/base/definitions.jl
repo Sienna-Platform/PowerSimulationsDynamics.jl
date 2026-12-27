@@ -12,6 +12,16 @@ variables, since some models may not treat such variables as states.
 abstract type Perturbation end
 
 """
+What a device or an island can do without other sources, from the strongest to the weakest:
+
+  - `HOLDS_FREQUENCY`: it has a voltage with its own speed.
+  - `UNKNOWN_ROLE`: the simulation cannot say, so it gives no message.
+  - `FOLLOWS_VOLTAGE`: it is a source, and its current follows the voltage of the bus.
+  - `NEEDS_SOURCE`: it has no voltage of its own.
+"""
+@enum IslandRole HOLDS_FREQUENCY UNKNOWN_ROLE FOLLOWS_VOLTAGE NEEDS_SOURCE
+
+"""
 Generator Inner Vars:
 *  `τe_var` :: Electric torque
 *  `τm_var` :: Mechanical torque

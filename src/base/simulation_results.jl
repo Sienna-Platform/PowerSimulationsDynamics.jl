@@ -25,6 +25,8 @@ struct SimulationResults
     state_event_times::Vector{Pair{StateEvent, Float64}}
     dynamic_injectors::Vector{DynamicWrapper}
     loss_of_synchronism::LossOfSynchronism
+    # Time of each change of the islands, and the number of the island of each bus after it
+    island_changes::Vector{Tuple{Float64, Vector{Int}}}
     function SimulationResults(
         inputs::SimulationInputs,
         system::PSY.System,
@@ -50,6 +52,7 @@ struct SimulationResults
             state_event_times,
             get_dynamic_injectors(inputs),
             loss_of_synchronism,
+            get_network_islands(inputs).changes,
         )
     end
 end

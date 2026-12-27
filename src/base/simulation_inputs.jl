@@ -37,6 +37,33 @@ function _get_admittance(element::NetworkElement, entries, row::Int, col::Int)
     return sum(entries .* (positions .== Ref((row, col))))
 end
 
+"""
+Islands of the network during a run
+"""
+mutable struct NetworkIslands
+    # Largest size that each entry between two buses had in the static Ybus
+    largest::SparseArrays.SparseMatrixCSC{Float32, Int}
+    # Time of each change, and the number of the island of each bus after it
+    changes::Vector{Tuple{Float64, Vector{Int}}}
+    # Buses of each present island without a frequency, which has a warning
+    warned::Set{Vector{Int}}
+    # Buses of the dead islands, which have no source and a voltage of zero
+    dead_buses::Vector{Int}
+    # Buses that the last event connected from a dead island to a source
+    connected_buses::Vector{Int}
+    # Index and value of each variable that does not move in a dead island
+    held::Vector{Pair{Int, Float64}}
+end
+
+NetworkIslands(n_buses::Int) = NetworkIslands(
+    SparseArrays.spzeros(Float32, n_buses, n_buses),
+    Tuple{Float64, Vector{Int}}[],
+    Set{Vector{Int}}(),
+    Int[],
+    Int[],
+    Pair{Int, Float64}[],
+)
+
 # Mutable, so that each call with a device passes a reference and does not copy it.
 mutable struct SimulationInputs
     dynamic_injectors::Vector{DynamicWrapper{<:PSY.DynamicInjection}}
@@ -80,6 +107,7 @@ mutable struct SimulationInputs
     # The other buses without capacitance that connect a dynamic branch.
     balanced_buses::Vector{AlgebraicBus}
     inertia_center::Union{Nothing, InertiaCenter}
+    network_islands::NetworkIslands
 
     function SimulationInputs(
         sys::PSY.System,
@@ -213,6 +241,7 @@ mutable struct SimulationInputs
             differentiated_buses,
             balanced_buses,
             inertia_center,
+            NetworkIslands(n_buses),
         )
     end
 end
@@ -221,6 +250,7 @@ get_operating_point(inputs::SimulationInputs) = inputs.operating_point
 get_differentiated_buses(inputs::SimulationInputs) = inputs.differentiated_buses
 get_balanced_buses(inputs::SimulationInputs) = inputs.balanced_buses
 get_inertia_center(inputs::SimulationInputs) = inputs.inertia_center
+get_network_islands(inputs::SimulationInputs) = inputs.network_islands
 get_dynamic_injectors(inputs::SimulationInputs) = inputs.dynamic_injectors
 get_dynamic_branches(inputs::SimulationInputs) = inputs.dynamic_branches
 get_static_injectors(inputs::SimulationInputs) = inputs.static_injectors

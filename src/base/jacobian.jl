@@ -282,6 +282,27 @@ function _subtract_network!(J, ybus::SparseArrays.SparseMatrixCSC)
     return
 end
 
+_clear_rows!(J::Matrix, is_cleared::BitVector) = J[is_cleared, :] .= 0.0
+function _clear_rows!(J::SparseArrays.SparseMatrixCSC, is_cleared::BitVector)
+    values = SparseArrays.nonzeros(J)
+    for (k, row) in enumerate(SparseArrays.rowvals(J))
+        is_cleared[row] && (values[k] = 0.0)
+    end
+    return
+end
+
+# The derivatives of `_hold_values!`. The other terms of these rows can be `NaN` at zero voltage.
+function _hold_rows!(J, held::Vector{Pair{Int, Float64}})
+    isempty(held) && return
+    is_held = falses(size(J, 1))
+    is_held[first.(held)] .= true
+    _clear_rows!(J, is_held)
+    for (ix, _) in held
+        J[ix, ix] = -1.0
+    end
+    return
+end
+
 """
 Function that writes the Jacobian in a sparse or dense matrix, from a small ForwardDiff Jacobian of
 each element, and a sparse matrix with its entries.
@@ -303,6 +324,7 @@ function _make_jacobian(
         copyto!(J, structure)
         _subtract_network!(J, get_ybus(inputs))
         _subtract_network!(J, get_total_shunts(inputs))
+        _hold_rows!(J, get_network_islands(inputs).held)
         return
     end
     return Jf, structure

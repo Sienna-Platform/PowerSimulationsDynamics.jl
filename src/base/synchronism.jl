@@ -48,37 +48,6 @@ function _get_phase_shifts(inputs::SimulationInputs)
     return shifts
 end
 
-# Sizes of the entries between the buses in the static Ybus
-function _get_mutual_admittances(inputs::SimulationInputs)
-    n = get_bus_count(inputs)
-    ybus = get_ybus(inputs)
-    return abs.(ybus[1:n, 1:n]) + abs.(ybus[1:n, (n + 1):(2 * n)])
-end
-
-"""
-Number of the island of each bus. `largest` has the largest size that each entry of
-`_get_mutual_admittances` had: a trip leaves a rounding error of it.
-"""
-function _find_islands(
-    inputs::SimulationInputs,
-    largest::SparseArrays.SparseMatrixCSC{Float32, Int},
-)
-    arcs = [
-        (i, j) for (i, j, y) in
-        zip(SparseArrays.findnz(_get_mutual_admittances(inputs))...) if
-        y > 4 * eps(Float32) * largest[i, j]
-    ]
-    for branch in get_dynamic_branches(inputs)
-        push!(arcs, (get_bus_ix_from(branch), get_bus_ix_to(branch)))
-    end
-    islands = collect(1:get_bus_count(inputs))
-    root(i) = islands[i] == i ? i : (islands[i] = root(islands[i]))
-    for (i, j) in arcs
-        islands[root(i)] = root(j)
-    end
-    return root.(eachindex(islands))
-end
-
 """
 Callback that stops the run when the largest difference of the angles in an island passes
 `angle_limit`, and then sets `loss` to the time and the two units.
@@ -101,15 +70,8 @@ function _get_synchronism_callback(sim::Simulation, angle_limit::Real, loss::Ref
     # The angles at the start can differ by whole turns, which are not a loss of synchronism.
     start = [_get_angle(unit, get_initial_conditions(sim)) for unit in units] .- shifts
     offsets = shifts .+ 2π .* round.((start .- first(start)) ./ 2π)
-    largest = _get_mutual_admittances(inputs)
-    islands = _find_islands(inputs, largest)
-    n_changes = length(sim.event_queue.made)
     function check(u, t, integrator)
-        if length(sim.event_queue.made) != n_changes
-            n_changes = length(sim.event_queue.made)
-            largest = max.(largest, _get_mutual_admittances(inputs))
-            islands = _find_islands(inputs, largest)
-        end
+        islands = _get_bus_islands(inputs)
         connected = filter(k -> get_connection_status(units[k]) > 0.0, eachindex(units))
         angles = [_get_angle(unit, u) for unit in units] .- offsets
         difference = angle_limit

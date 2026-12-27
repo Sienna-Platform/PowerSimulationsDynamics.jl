@@ -88,6 +88,7 @@ export get_coi_frequency_series
 export get_coi_rocof_series
 export get_state_event_times
 export get_loss_of_synchronism
+export get_islands
 export get_setpoints
 export get_solution
 export is_valid
@@ -113,6 +114,7 @@ import PowerSystems: get_states
 using PowerSystems: @u_str, PerUnit
 import PowerFlows
 import PowerNetworkMatrices
+import PowerNetworkMatrices: get_islands
 import TimerOutputs
 import FastClosures: @closure
 
@@ -163,6 +165,7 @@ include("base/output_functions.jl")
 include("base/switched_blocks.jl")
 include("base/frequency_measurement.jl")
 include("base/voltage_lag.jl")
+include("base/islands.jl")
 include("base/synchronism.jl")
 include("base/simulation_initialization.jl")
 include("base/small_signal.jl")

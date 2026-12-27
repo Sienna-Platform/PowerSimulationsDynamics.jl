@@ -1,19 +1,30 @@
 # Causes of a run that stops or fails, for the error messages
 
 function _stop_at_high_voltage(integrator, bus_ix, voltage)
+    _stop_at_island(integrator, [bus_ix])
     number = findfirst(==(bus_ix), get_lookup(integrator.p))
     error(
-        "The network has no solution after the perturbation at time $(integrator.t) with a voltage below the limit of $MAXIMAL_EVENT_VOLTAGE per unit, so the simulation stops. The voltage of the bus $number goes to $(round(voltage; sigdigits = 4)) per unit. Give the bus a capacitance, such as the charging of a line, or keep a larger constant impedance load at it. An island with only constant power loads and no source has no solution at all.",
+        "The network has no solution after the perturbation at time $(integrator.t) with a voltage below the limit of $MAXIMAL_EVENT_VOLTAGE per unit, so the simulation stops. The voltage of the bus $number goes to $(round(voltage; sigdigits = 4)) per unit. Give the bus a capacitance, such as the charging of a line, or keep a larger constant impedance load at it.",
     )
 end
 
-function _stop_without_lag(integrator, ix, J_algebraic, residual)
-    inputs = integrator.p
-    hidden = _find_hidden_states(ix, J_algebraic)
-    # Another unit can have states without their own equations, and no part in this jump.
+"""
+Equations, with the indexes `ix`, whose `residual` no change of the algebraic states can remove.
+"""
+function _find_broken_equations(ix::Vector{Int}, J_algebraic, residual)
     null_vectors = _get_null_vectors(copy(J_algebraic'))
     rest = abs.(null_vectors * (null_vectors' * residual))
-    broken = ix[rest .> 1e-6 * maximum(rest)]
+    return ix[rest .> 1e-6 * maximum(rest)]
+end
+
+# Buses of the voltages or current balances with the indexes `ix`. The other indexes have no bus.
+_get_buses(inputs::SimulationInputs, ix::Vector{Int}) =
+    unique(mod1.(filter(in(get_bus_range(inputs)), ix), get_bus_count(inputs)))
+
+function _stop_without_lag(integrator, ix, J_algebraic, broken)
+    inputs = integrator.p
+    # Another unit can have states without their own equations, and no part in this jump.
+    hidden = _find_hidden_states(ix, J_algebraic)
     units = filter(
         range -> any(in(range), broken),
         get_ix_range.(get_dynamic_injectors(inputs)),
@@ -42,14 +53,25 @@ _lag_parameters(::PSY.DEGOV) = (x_ecb1 = "T1", x_act1 = "T5")
 _lag_parameters(::PSY.DEGOV1) = (x_g1 = "T1", x_g3 = "T5")
 _lag_parameters(::PSY.LCLFilter) = (vr_filter = "cf", vi_filter = "cf")
 
-_stop_without_solution(integrator) = error(
-    "The network has no solution after the perturbation at time $(integrator.t), so the simulation stops. Constant power loads near a fault are a common cause: see `transform_load_to_constant_impedance`.$(_name_devices_without_lag(integrator.p))",
-)
+function _stop_without_solution(integrator, bus_ixs::Vector{Int} = Int[])
+    _stop_at_island(integrator, bus_ixs)
+    connected = get_network_islands(integrator.p).connected_buses
+    cause = if isempty(connected)
+        "Constant power loads near a fault are a common cause"
+    else
+        "The island of the $(_name_buses(_get_bus_numbers(integrator.p, connected))) connects again at this time. Its constant power loads can be too large for the connection"
+    end
+    return error(
+        "The network has no solution after the perturbation at time $(integrator.t), so the simulation stops. $cause: see `transform_load_to_constant_impedance`.$(_name_devices_without_lag(integrator.p))",
+    )
+end
 
 function _stop_without_index_2_solution(integrator, ix, J_algebraic)
     names = _name_hidden_states(integrator.p, ix, J_algebraic)
     # Only voltages have no equation, as in an island without a source.
-    isempty(names) && _stop_without_solution(integrator)
+    hidden = _find_hidden_states(ix, J_algebraic)
+    isempty(names) &&
+        _stop_without_solution(integrator, _get_buses(integrator.p, hidden))
     return error(
         "The simulation stops at the perturbation at time $(integrator.t), because it finds no new values for the states that do not appear in their own equations: $names. The network has a solution. Give these states their own equations, such as a time constant or a capacitance above zero.",
     )

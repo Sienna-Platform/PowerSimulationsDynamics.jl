@@ -270,5 +270,6 @@ function system_mass_matrix!(
     _differentiate_balances!(current_balance, inputs, cache, x, V, V)
     bus_range = get_bus_range(inputs)
     dx[bus_range] .= network_model(inputs, current_balance, view(x, bus_range))
+    _hold_values!(dx, x, get_network_islands(inputs).held)
     return
 end

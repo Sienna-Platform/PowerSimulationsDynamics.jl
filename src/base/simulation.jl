@@ -64,6 +64,7 @@ function Simulation(
     _check_power_flow(power_flow)
     _check_loads_in_pf(sys, use_constant_power_loads_in_pf)
     _check_dynamic_models(sys)
+    _check_sources(sys)
     # An option that does not fit the System throws here, before the build.
     get_dynamic_branches(sys, dynamic_branches...)
     return Simulation{T}(
@@ -336,6 +337,7 @@ function _build_inputs!(sim::Simulation{T}) where {T <: SimulationModel}
         op,
         get_dynamic_branches(simulation_system, sim.dynamic_branches...),
     )
+    _update_islands!(sim.inputs, first(get_tspan(sim)))
     @debug "Simulation Inputs Created"
     return
 end
@@ -812,6 +814,7 @@ function _execute!(sim::Simulation, solver; kwargs...)
     )
 
     _hold_start_sides!(get_simulation_inputs(sim), sim.x0_init, first(get_tspan(sim)))
+    _warn_start_islands(get_simulation_inputs(sim), first(get_tspan(sim)))
     start = @timed SciMLBase.init(
         sim.problem,
         solver;
