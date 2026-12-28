@@ -110,7 +110,7 @@ mutable struct SimulationInputs
 
         TimerOutputs.@timeit BUILD_TIMER "Calculate MM, DAE_vector, Total Shunts" begin
             mass_matrix = _make_mass_matrix(wrapped_injectors, var_count, n_buses)
-            DAE_vector = _make_DAE_vector(mass_matrix, var_count, n_buses)
+            DAE_vector = _make_DAE_vector(mass_matrix, n_buses)
             total_shunts = _make_total_shunts(wrapped_branches, n_buses)
         end
 
@@ -478,32 +478,17 @@ end
 
 function _make_mass_matrix(wrapped_injectors, var_count::Int, n_buses::Int)
     mass_matrix = LinearAlgebra.Diagonal(ones(var_count))
-    mass_matrix[1:(2 * n_buses), 1:(2 * n_buses)] .= 0.0
+    # Only the diagonal: a range of rows and columns visits all pairs of buses
+    mass_matrix.diag[1:(2 * n_buses)] .= 0.0
     for d in wrapped_injectors
         device_mass_matrix_entries!(mass_matrix, d)
     end
     return mass_matrix
 end
 
-function _init_DAE_vector(var_count::Int, n_buses::Int)
-    DAE_vector = trues(var_count)
-    DAE_vector[1:(n_buses * 2)] .= false
-    return DAE_vector
-end
-
-function _make_DAE_vector(mass_matrix::AbstractArray, var_count::Int, n_buses::Int)
-    DAE_vector = _init_DAE_vector(var_count, n_buses)
-    bus_range = 1:(2 * n_buses)
-    ode_range = (2 * n_buses + 1):var_count
-    mass_buses = @view mass_matrix[bus_range, bus_range]
-    DAE_ode = @view DAE_vector[ode_range]
-    mass_ode = @view mass_matrix[ode_range, ode_range]
-    for i in eachindex(DAE_vector[bus_range])
-        IS.@assert_op DAE_vector[bus_range][i] == (mass_buses[i, i] > 0.0)
-    end
-    for i in eachindex(DAE_ode)
-        DAE_ode[i] = (mass_ode[i, i] > 0.0)
-    end
+function _make_DAE_vector(mass_matrix::LinearAlgebra.Diagonal, n_buses::Int)
+    DAE_vector = mass_matrix.diag .> 0.0
+    IS.@assert_op !any(view(DAE_vector, 1:(2 * n_buses)))
     return DAE_vector
 end
 
@@ -529,7 +514,8 @@ function _adjust_states!(
     n_buses::Int,
     sys_f::Float64,
 )
-    all(iszero.(total_shunts)) && return
+    # Not `iszero.`, which stores all the zeros of a sparse matrix
+    iszero(total_shunts) && return
     line_constant = 1 / (2.0 * π * sys_f)
     # Takes the upper quadrant of the rectangular shunts matrix
     shunts = LinearAlgebra.diag(total_shunts[1:n_buses, (n_buses + 1):end])
