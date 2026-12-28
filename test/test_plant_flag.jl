@@ -137,6 +137,37 @@ end
     )
 end
 
+@testset "The build warns about a plant control that measures at another place" begin
+    p = reecb_parameters()
+    bus =
+        PSY.get_number(PSY.get_bus(get_component(PSY.StaticInjection, regc_case(p), REGC)))
+    function remote_warnings(plant; has_plant = true)
+        controls = reecb_controls(p; plant...)
+        sys = regc_case(p; with_flag(controls, has_plant)...)
+        logs, _ = Test.collect_test_logs() do
+            return PSID.SimulationInputs(MassMatrixModel, sys, ConstantFrequency())
+        end
+        return count(
+            log -> contains(string(log.message), "a remote bus or a monitored"),
+            logs,
+        )
+    end
+    remote = (; bus_control = bus + 1)
+    branch = (; from_branch_control = bus, to_branch_control = bus + 1)
+    for data in (remote, branch)
+        @test remote_warnings((; reactive = data)) == 1
+        @test remote_warnings((;
+            active = (; data..., Freq_Flag = true),
+            reactive = data,
+        )) == 1
+        # This part of the plant control does not act.
+        @test remote_warnings((; active = (; data..., Freq_Flag = false))) == 0
+        @test remote_warnings((; reactive = data); has_plant = false) == 0
+    end
+    @test remote_warnings((; reactive = (; bus_control = bus))) == 0
+    @test remote_warnings((;)) == 0
+end
+
 @testset "The data of the plant control and its flag must agree" begin
     p = reecb_parameters()
     inputs(controls) = PSID.SimulationInputs(

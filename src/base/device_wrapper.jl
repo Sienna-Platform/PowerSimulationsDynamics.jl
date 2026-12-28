@@ -241,6 +241,7 @@ function DynamicWrapper(
     sys_base_power,
     sys_base_freq,
 ) where {T <: PSY.StaticInjection, D <: PSY.DynamicInjection}
+    _warn_remote_measurement(device, dynamic_device)
     device_states = _get_states(dynamic_device)
 
     component_state_mapping, input_port_mapping =

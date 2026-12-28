@@ -270,6 +270,9 @@ Two conditions stop states during a run:
   - While the voltage of the bus is below `V_frz`, the integrator ``\xi_\text{q,oc}`` of the plant control stops, as in Figure 3-5 of [EPRI 3002014083](https://www.epri.com/research/products/3002014083).
     This voltage has no filter and no line drop compensation.
 
+The plant control measures the voltage and the power of the unit at its own bus.
+A remote bus (`bus_control`) or a monitored branch (`from_branch_control`, `to_branch_control`) has no effect, and the build gives a warning.
+
 ## Active and Reactive Generic Renewable Controller Type AD `PowerSystems.ActiveRenewableControllerAD`, `PowerSystems.ReactiveRenewableControllerAD`
 
 Active power part of the WECC electrical control REEC_D, the ramp of the reference and the power order, with the plant control REPC_A before it.

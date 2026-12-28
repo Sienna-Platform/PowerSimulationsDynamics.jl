@@ -275,6 +275,30 @@ function _warn_plant_data(active, name)
     return
 end
 
+_has_remote_measurement(::Any, ::Int) = false
+_has_remote_measurement(
+    control::Union{PlantActiveControl, PlantReactiveControl},
+    bus::Int,
+) =
+    _uses_plant(control) && !(
+        PSY.get_bus_control(control) in (0, bus) &&
+        iszero(PSY.get_from_branch_control(control)) &&
+        iszero(PSY.get_to_branch_control(control))
+    )
+
+# The plant control REPC_A measures at the bus of its unit only.
+_warn_remote_measurement(::PSY.StaticInjection, ::PSY.DynamicInjection) = nothing
+function _warn_remote_measurement(device::PSY.StaticInjection, unit::PSY.DynamicInverter)
+    bus = PSY.get_number(PSY.get_bus(device))
+    outer = get_outer_control(unit)
+    any(
+        control -> _has_remote_measurement(control, bus),
+        (get_active_power_control(outer), get_reactive_power_control(outer)),
+    ) || return
+    @warn "Device $(PSY.get_name(unit)): the data of its plant control has a remote bus or a monitored branch, which the simulation does not support. The plant control uses the voltage and the power of the unit at its bus $bus."
+    return
+end
+
 # PowerSystems has no states for the lag of the power order without the frequency control.
 function is_valid(device::PSY.AggregateDistributedGenerationA)
     if PSY.get_Freq_Flag(device)
