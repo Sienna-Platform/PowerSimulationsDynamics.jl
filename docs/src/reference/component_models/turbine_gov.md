@@ -386,3 +386,121 @@ While the limiter acts, ``f_{sel} = f_{sra}``, so equation (12k) gives ``\dot{x}
   - The lag makes the limiter late by about 1 ms. Against the exact limiter this changes the power by up to 0.0001 pu after a step of the reference and 0.0025 pu after a fault next to the unit.
   - At rest the limiter has a margin of only ``K_a T_l A_{set}``, 0.0001 pu with the usual data. So it acts in each event that raises the fuel signal faster than ``K_a (A_{set} - a)``, also a small one. With the usual data, a step of 0.02 of ``P_{ref}`` with ``R_{open} = 1`` gives up to 0.16 pu less power than without the limiter.
   - The linear model leaves the limiter out, because it does not act at rest. The state adds one eigenvalue of ``-1 / T_l`` = -1000, which moves no other state.
+
+## GGOV3 `PowerSystems.GGOV3`
+
+GGOV1 with more blocks: a filter for the speed, a second lead-lag in the turbine, and the supervisory control.
+Equations (12a) to (12k) apply, with these changes:
+
+```math
+\begin{align}
+\dot{x}_{g7} &= K_{i,mw} (P_{mw,set} - P_e) \tag{13a} \\
+T_{bd} \dot{x}_{g11} &= \left(1 - \frac{T_{cd}}{T_{bd}}\right) (W_f - W_{fnl}) - x_{g11} \tag{13b} \\
+T_b \dot{x}_{g4} &= \left(1 - \frac{T_c}{T_b}\right) K_{turb} y_{11} - x_{g4} \tag{13c}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+y_{11} &= x_{g11} + \frac{T_{cd}}{T_{bd}} (W_f - W_{fnl}) \\
+P_m &= x_{g4} + \frac{T_c}{T_b} K_{turb} y_{11} - \max(D_m, 0) \Delta\omega \\
+\Delta\omega &= \text{clamp}\left(\omega - 1 - (1 - k_{band}) \, \text{clamp}(\omega - 1, b_{min}, b_{max}), \omega_{min}, \omega_{max}\right)
+\end{align*}
+```
+
+``k_{band}`` is `band_gain`, the limits ``b`` are `speed_band`, and the limits of ``\Delta\omega`` are `speed_lim`.
+``x_{g7}`` has the non-windup limits ``\pm 1.1 R``.
+
+  - With `speed_lim = (0, 0)`, the speed has no limits.
+  - The initialization sets `P_mw_set` to the electric power at the start.
+  - The model has no delay, so `T_eng` must be zero.
+  - The model always has the state ``x_{g10}`` of the [Acceleration Limiter](@ref).
+  - `speed_band` must be around zero, and `Tcd > 0` needs `Tbd > 0`.
+
+## Hydro Governors with a Gate Servo
+
+`PowerSystems.HYG3`, `PowerSystems.HYGOV4` and `PowerSystems.HYGOVR` have the same servo and turbine, and different controls:
+
+```math
+\begin{align}
+T_p \dot{x}_{servo} &= K_g u_g - x_{servo} \tag{14a} \\
+\dot{x}_{gate} &= x_{servo} \tag{14b} \\
+T_w \dot{x}_{flow} &= h_0 - h \tag{14c}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+h &= \left(\frac{x_{flow}}{g(x_{gate})}\right)^2 \\
+P_m &= A_t h (x_{flow} - q_{nl}) - D_{turb} \Delta\omega \, x_{gate} \\
+\Delta\omega &= \omega - \omega_{ref} \\
+\tau_m &= \frac{P_m}{c \, \omega}, \quad c = \frac{S_{machine}}{T_{rate}}
+\end{align*}
+```
+
+``x_{servo}`` has the non-windup limits `V_lim`, and ``x_{gate}`` the non-windup limits `G_lim`.
+``g`` is the line through the points of `gate_curve`, from the gate to the power.
+
+  - The points (0, 0) and (1, 1) are added if they are not in the curve. An empty curve is a straight line.
+  - The governor is in per unit of `T_rate`, in MW. With `T_rate = 0`, it uses the base power of the machine, so ``c = 1``.
+  - `Tw`, `At`, `h0` and the gain of the servo must be positive.
+  - The dead band `db` applies to ``\Delta\omega`` in the controls below. The dead band of the gate is not in the models.
+
+### HYG3 `PowerSystems.HYG3`
+
+With `PID_Flag = true`, a PID control acts on the error of the speed and the droop:
+
+```math
+\begin{align}
+T_t \dot{x}_{pe} &= c \, \tau_e - x_{pe} \tag{15a} \\
+T_d \dot{x}_{in} &= P_{ref} - \Delta\omega - R_{gate} y - R_{elec} x_{pe} - x_{in} \tag{15b} \\
+\dot{x}_i &= K_i x_{in} \tag{15c} \\
+T_f \dot{x}_d &= x_{in} - x_d \tag{15d} \\
+y &= K_2 x_{in} + x_i + \frac{K_1}{T_f} (x_{in} - x_d), \quad u_g = y - x_{gate} \tag{15e}
+\end{align}
+```
+
+With `PID_Flag = false`, the control has the first and the second derivative of the speed, with two more states:
+
+```math
+\begin{align}
+T_d \dot{x}_{in} &= \Delta\omega - x_{in} \tag{16a} \\
+\dot{x}_i &= K_i \left(P_{ref} - x_{in} - \frac{K_1}{T_f} (x_{in} - x_d) - \frac{K_2}{T_f^2} (x_{in} - x_{dd1} - x_{dd2}) - R_{gate} x_i - R_{elec} x_{pe}\right) \tag{16b} \\
+T_f \dot{x}_{dd1} &= x_{in} - x_{dd1} \tag{16c} \\
+T_f \dot{x}_{dd2} &= x_{in} - x_{dd1} - x_{dd2} \tag{16d}
+\end{align}
+```
+
+Equations (15a) and (15d) stay, and ``u_g = x_i - x_{gate}``.
+
+### HYGOV4 `PowerSystems.HYGOV4`
+
+A control with a permanent and a temporary droop, where ``K_g = 1 / T_g``:
+
+```math
+\begin{align}
+T_r \dot{x}_{temp} &= x_{gate} - x_{temp} \tag{17a} \\
+u_g &= P_{ref} - \Delta\omega - R_{perm} x_{gate} - R_{temp} (x_{gate} - x_{temp}) \tag{17b}
+\end{align}
+```
+
+### HYGOVR `PowerSystems.HYGOVR`
+
+A control with four lead-lags in series and an integrator:
+
+```math
+\begin{align}
+T_t \dot{x}_{pe} &= c \, \tau_e - x_{pe} \tag{18a} \\
+T_d \dot{x}_{in} &= \Delta\omega - x_{in} \tag{18b} \\
+\dot{x}_i &= K_i (P_{ref} - y_4 - R \, s) \tag{18c} \\
+T_{2k} \dot{x}_{ll,k} &= \left(1 - \frac{T_{2k-1}}{T_{2k}}\right) y_{k-1} - x_{ll,k} \tag{18d} \\
+y_k &= x_{ll,k} + \frac{T_{2k-1}}{T_{2k}} y_{k-1}, \quad y_0 = x_{in}, \quad k = 1, \dots, 4 \tag{18e}
+\end{align}
+```
+
+``x_i`` has the non-windup limits `P_lim`, and ``u_g = x_i - x_{gate}``.
+The droop signal ``s`` is ``x_{pe}`` for `Tt > 0`, and ``x_i`` for `Tt = 0`.

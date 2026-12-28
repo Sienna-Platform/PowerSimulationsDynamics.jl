@@ -2,6 +2,24 @@
 
 AVR are used to determine the voltage in the field winding ``v_f`` (or ``V_f``) in the model.
 
+## Voltage Compensation
+
+An exciter controls the voltage of its terminal.
+With the fields `R_comp` and `X_comp` of a [`PowerSystems.DynamicGenerator`](@extref), it controls the voltage
+
+```math
+V_c = \left| V_{RI} - (R_{comp} + j X_{comp}) I_{RI} \right|
+```
+
+with the current ``I_{RI}`` out of the generator, in per unit of the machine.
+A positive `X_comp` controls the voltage at a point in the network, such as the high side of the transformer of the unit.
+A negative `X_comp` lets parallel units at one bus share the reactive power.
+
+  - The values can be zero, and then the exciter controls the voltage of the terminal.
+  - `V_ref` is the reference of the compensated voltage. The start calculates it, and the field voltage at the start does not change.
+  - An `AVRFixed` does not control a voltage, so it does not use the compensation.
+  - The time constant `Tr` of the exciter does not act on the change of the compensation.
+
 ## Fixed AVR [`PowerSystems.AVRFixed`](@extref)
 
 This is a simple model that set the field voltage to be equal to a desired constant value ``v_f = v_{\text{fix}}``.
@@ -615,3 +633,122 @@ IEEE Type ST3A static exciter: a voltage regulator, an inner field voltage regul
 
 Diagram: [https://www.powerworld.com/WebHelp/Content/TransientModels_HTML/Exciter%20ESST3A.htm](https://www.powerworld.com/WebHelp/Content/TransientModels_HTML/Exciter%20ESST3A.htm).
 The gate for an underexcitation limiter is not in the model.
+
+## Excitation System ESAC7C `PowerSystems.ESAC7C`
+
+IEEE Type AC7C exciter: an alternator with a rectifier, a PID voltage regulator and a regulator of the exciter field current.
+It covers AC7B, which has no compound source.
+Equations from IEEE Std 421.5-2016.
+
+```math
+\begin{align}
+T_r \dot{V}_t &= V_h - V_t \tag{18a} \\
+\dot{V}_r &= K_{ir} u \tag{18b} \\
+T_{dr} \dot{V}_d &= u - V_d \tag{18c} \\
+\dot{V}_a &= K_{ia} u_a \tag{18d} \\
+T_e \dot{V}_e &= \max(V_B y_a, -K_l V_{FE}) - V_{FE} \tag{18e} \\
+T_{f3} \dot{V}_f &= V_{FE} - V_f \tag{18f}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+u &= V_{ref} + V_s - V_t - \frac{K_{f3}}{T_{f3}} (V_{FE} - V_f) \\
+y_r &= \text{clamp}\left(K_{pr} u + V_r + \frac{K_{dr}}{T_{dr}} (u - V_d), V_{r,min}, V_{r,max}\right) \\
+u_a &= y_r - K_{f1} E_{fd} - K_{f2} V_{FE} \\
+y_a &= \text{clamp}(K_{pa} u_a + V_a, V_{a,min}, V_{a,max}) \\
+V_{FE} &= K_e V_e + V_e S_e(V_e) + K_d X_{ad}I_{fd} \\
+E_{fd} &= V_e F_{EX}\left(\frac{K_c X_{ad}I_{fd}}{V_e}\right) \\
+V_B &= \begin{cases}
+\min\left(V_E F_{EX}\left(\frac{K_{c1} V_{FE}}{V_E}\right), V_{B,max}\right) & SW2 = 1 \\
+K_r E_{fd} & SW2 = 2
+\end{cases} \\
+V_E &= \begin{cases}
+\left| K_p e^{j\theta_p} V_{RI} + j (K_i + K_p e^{j\theta_p} X_l) I_{RI} \right| & SW1 = 1 \\
+K_p & SW1 = 2
+\end{cases}
+\end{align*}
+```
+
+``F_{EX}`` is the function of the rectifier.
+The integrators ``V_r`` and ``V_a`` stop when the output of their regulator is at a limit.
+``V_e`` stays between `VE_min` and the voltage where ``V_{FE}`` is `VFE_max`.
+
+  - With `Kp = 0` and `Ki = 0`, ``V_B`` is 1. With `VB_max = 0`, it has no limit.
+  - The model has no inputs for overexcitation, underexcitation and stator current limiters.
+  - `K_f3 > 0` needs `T_f3 > 0`, and `K_dr > 0` needs `T_dr > 0`.
+
+## Excitation System ESST4C `PowerSystems.ESST4C`
+
+IEEE Type ST4C static exciter: ESST4B with a lag in the feedback of the field voltage, a limit for this feedback, and separate limits for the rectifier.
+Equations from IEEE Std 421.5-2016.
+
+```math
+\begin{align}
+T_r \dot{V}_t &= V_h - V_t \tag{19a} \\
+\dot{V}_r &= K_{ir} u \tag{19b} \\
+\dot{V}_m &= K_{im} u_m \tag{19c} \\
+T_a \dot{V}_a &= y_m - V_a \tag{19d} \\
+T_g \dot{V}_g &= K_g E_{fd} - V_g \tag{19e}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+u &= V_{ref} + V_s - V_t \\
+y_r &= \text{clamp}(K_{pr} u + V_r, V_{r,min}, V_{r,max}) \\
+u_m &= y_r - \min(V_g, V_{G,max}) \\
+y_m &= \text{clamp}(K_{pm} u_m + V_m, V_{m,min}, V_{m,max}) \\
+E_{fd} &= V_a \min\left(V_E F_{EX}\left(\frac{K_c X_{ad}I_{fd}}{V_E}\right), V_{B,max}\right)
+\end{align*}
+```
+
+``V_a`` has the non-windup limits `Va_lim`, and ``V_E`` is the source voltage of ESAC7C, with the same `SW1_Flag`.
+
+  - The model has no inputs for overexcitation, underexcitation and stator current limiters.
+  - One of `K_pm` and `K_im` must be above zero.
+
+## Excitation System REXS `PowerSystems.REXS`
+
+General rotating exciter, with 10 states: a voltage regulator, a regulator of the exciter field current, and an alternator with a rectifier.
+It covers the records REXSYS and REXSY1.
+Equations checked against public block diagrams.
+
+```math
+\begin{align}
+T_r \dot{V}_t &= V_h - V_t \tag{20a} \\
+\dot{V}_i &= K_{vi} u \tag{20b} \\
+T_{b1} \dot{V}_{l1} &= \left(1 - \frac{T_{c1}}{T_{b1}}\right) y_i - V_{l1} \tag{20c} \\
+T_{b2} \dot{V}_{l2} &= \left(1 - \frac{T_{c2}}{T_{b2}}\right) y_1 - V_{l2} \tag{20d} \\
+T_a \dot{V}_r &= y_2 - V_r \tag{20e} \\
+\dot{I}_f &= K_{ii} (V_r - K_h V_{FE}) \tag{20f} \\
+T_p \dot{V}_f &= K_{ip} (V_r - K_h V_{FE}) + I_f - V_f \tag{20g} \\
+T_e \dot{V}_e &= V_f + \min(X_c |I_{RI}|, V_{C,max}) - V_{FE} \tag{20h} \\
+T_{f2} \dot{V}_{l3} &= \left(1 - \frac{T_{f1}}{T_{f2}}\right) s - V_{l3} \tag{20i} \\
+T_f \dot{V}_w &= -\left(\frac{K_f}{T_f} y_3 + V_w\right) \tag{20j}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+u &= \text{clamp}(V_{ref} + V_s - V_t - y_w, -V_{i,max}, V_{i,max}) \\
+y_i &= K_{vp} u + V_i \\
+y_1 &= V_{l1} + \frac{T_{c1}}{T_{b1}} y_i, \quad y_2 = V_{l2} + \frac{T_{c2}}{T_{b2}} y_1, \quad y_3 = V_{l3} + \frac{T_{f1}}{T_{f2}} s \\
+y_w &= V_w + \frac{K_f}{T_f} y_3 \\
+s &= V_r, \; V_{FE} \; \text{or} \; E_{fd} \quad \text{for} \; feedback\_flag = 0, 1, 2 \\
+V_{FE} &= K_e V_e + V_e S_e(V_e) + K_d X_{ad}I_{fd} \\
+E_{fd} &= V_e F_{EX}\left(\frac{K_c X_{ad}I_{fd}}{V_e}\right)
+\end{align*}
+```
+
+``V_r`` and ``V_f`` have the non-windup limits `Vr_lim` and `Vf_lim`, times ``1 + F_{1imf} (V_h - 1)``.
+With `limit_flag = 1`, the limits are also multiplied by ``K_e + K_d + S_e(V_e)``.
+
+  - With `speed_flag = true`, the speed of the machine multiplies ``E_{fd}``.
+  - With `Vi_max = 0`, the input ``u`` has no limits.

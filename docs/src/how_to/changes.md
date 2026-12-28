@@ -388,8 +388,11 @@ These corrections change the results of the model, or its start:
   - [Large Systems](@ref): the option `sparse_jacobian`, and KLU for `IDA`.
   - The first simulation of a session starts in a few seconds in place of about 100 seconds. See [Precompile Workload](@ref).
   - The second simulation of a session starts faster, because systems of all sizes share the compiled Jacobian of a model.
-  - Models: the exciter `ESST3A`, the converter `RenewableEnergyConverterTypeC` (REGC_C), the electrical control `RECurrentControlD` (REEC_D) with its plant control, the battery plant control, and the grid-forming inverters `REGFMA1` and `REGFMB1`.
-  - The fields `Plant_Flag`, `Ke`, `T_vlag` and `T_freq`.
+  - Machines with saturated inductances: `GENTPJ` and `GENQEC`. See [Machines](@ref).
+  - Exciters `ESST3A`, `ESAC7C`, `ESST4C` and `REXS`, and the [Voltage Compensation](@ref) of the exciters.
+  - Governors `GGOV3`, `HYG3`, `HYGOV4` and `HYGOVR`.
+  - Models: the converter `RenewableEnergyConverterTypeC` (REGC_C), the electrical control `RECurrentControlD` (REEC_D) with its plant control, the battery plant control, and the grid-forming inverters `REGFMA1` and `REGFMB1`.
+  - The fields `Plant_Flag`, `Ke`, `T_vlag`, `T_freq`, `R_comp` and `X_comp`.
   - [`get_islands`](@ref): the islands of the network, and the times when they changed.
   - [Frequency Results](@ref): the frequency of a bus and of the center of inertia, and their rates of change.
   - [`CenterOfInertia`](@ref) as the frequency reference.

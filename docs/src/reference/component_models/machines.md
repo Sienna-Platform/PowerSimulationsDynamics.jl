@@ -256,3 +256,67 @@ with
   \gamma_{q2} &= \frac{1 - \gamma_q1}{x_q' - x_l}
 \end{align*}
 ```
+
+## GENTPJ Machine `PowerSystems.GENTPJ`
+
+A machine with 4 windings whose inductances saturate in both axes, also with the stator current.
+The saturation ``S`` depends on the current, and the current depends on ``S``.
+So ``S`` is an algebraic state, and the model needs no iteration.
+
+```math
+\begin{align}
+T_{d0}' \dot{e}_q' &= v_f - X_{ad}I_{fd} \tag{10a} \\
+T_{q0}' \dot{e}_d' &= -S_q \left(e_d' + \frac{x_q - x_q'}{x_q' - x_q''} (e_d' - e_d'')\right) \tag{10b} \\
+T_{d0}'' \dot{e}_q'' &= S_d (e_q' - e_q'') - (x_d' - x_d'') i_d \tag{10c} \\
+T_{q0}'' \dot{e}_d'' &= S_q (e_d' - e_d'') + (x_q' - x_q'') i_q \tag{10d} \\
+0 &= \text{Se}(\psi_{ag} + K_{is} \sqrt{i_d^2 + i_q^2}) - S \tag{10e}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+S_d &= 1 + S, \quad S_q = 1 + \frac{x_q}{x_d} S \\
+X_{ad}I_{fd} &= S_d \left(e_q' + \frac{x_d - x_d'}{x_d' - x_d''} (e_q' - e_q'')\right) \\
+\psi_{ag} &= \left| v_d + j v_q + (r_a + j x_l) (i_d + j i_q) \right| \\
+v_d &= e_d'' - r_a i_d + \left(x_l + \frac{x_q'' - x_l}{S_q}\right) i_q \\
+v_q &= e_q'' - r_a i_q - \left(x_l + \frac{x_d'' - x_l}{S_d}\right) i_d \\
+\tau_e &= i_d (v_d + r_a i_d) + i_q (v_q + r_a i_q)
+\end{align*}
+```
+
+``\text{Se}`` is the quadratic function (8k) of the salient pole machine, with ``\text{Se}(1.0)`` and ``\text{Se}(1.2)`` as its data.
+
+  - With `Kis = 0`, the model is GENTPF.
+  - A machine with salient poles has `Tq0_p = 0` and `Xq_p = Xq`. Then ``e_d'`` is algebraic.
+
+## GENQEC Machine `PowerSystems.GENQEC`
+
+A machine with 4 windings where the saturation scales all the inductances except the leakage one, and the field current has a compensation for the load.
+Equations from the [specification of the model](https://www.wecc.org/sites/default/files/documents/meeting/2024/GENQEC%20Model%20Specification%20-%20R3.pdf).
+
+```math
+\begin{align}
+T_{d0}' \dot{e}_q' &= v_f - X_{ad}I_{fd} \tag{11a} \\
+T_{q0}' \dot{e}_d' &= -S_1 e_d' + (x_q - x_q') \left(i_q - \frac{x_q' - x_q''}{(x_q' - x_l)^2} i_{kq}\right) \tag{11b} \\
+T_{d0}'' \dot{\psi}_{kd} &= S_1 (e_q' - \psi_{kd}) - (x_d' - x_l) i_d = i_{kd} \tag{11c} \\
+T_{q0}'' \dot{\psi}_{kq} &= S_1 (e_d' - \psi_{kq}) + (x_q' - x_l) i_q = i_{kq} \tag{11d} \\
+0 &= \text{Se}(\psi_{ag}) - S \tag{11e}
+\end{align}
+```
+
+with
+
+```math
+\begin{align*}
+S_1 &= 1 + S \\
+X_{ad}I_{fd} &= \frac{1}{1 - \text{clamp}(K_w i_d, -0.4, 0.4)} \left(S_1 e_q' + (x_d - x_d') \left(i_d + \frac{x_d' - x_d''}{(x_d' - x_l)^2} i_{kd}\right)\right) \\
+e_q'' &= \gamma_{d1} e_q' + (1 - \gamma_{d1}) \psi_{kd}, \quad \gamma_{d1} = \frac{x_d'' - x_l}{x_d' - x_l} \\
+e_d'' &= \gamma_{q1} e_d' + (1 - \gamma_{q1}) \psi_{kq}, \quad \gamma_{q1} = \frac{x_q'' - x_l}{x_q' - x_l}
+\end{align*}
+```
+
+The voltages, the torque and the flux ``\psi_{ag}`` are those of GENTPJ with ``S_d = S_q = S_1``.
+The function ``\text{Se}(\psi)`` depends on `sat_flag`: ``B \psi^A`` for 0, ``B (\psi - A)^2 / \psi`` for 1, and ``B (\psi - A)^2`` for 2.
+With 1 and 2, the saturation is zero below ``A``.
