@@ -13,7 +13,7 @@ function initialize_voltages!(
 )
     op = get_operating_point(inputs)
     bus_size = get_bus_count(inputs)
-    for bus in PSY.get_components(PSY.ACBus, sys)
+    for bus in PSY.get_components(PSY.get_available, PSY.ACBus, sys)
         bus_ix = get_lookup(inputs)[PSY.get_number(bus)]
         Vm, θ = get_voltage(op, bus)
         initial_guess[bus_ix] = Vm * cos(θ)
@@ -213,7 +213,7 @@ function read_initial_conditions(sim::Simulation)
     V_I = Dict{Int, Float64}()
     Vm = Dict{Int, Float64}()
     θ = Dict{Int, Float64}()
-    for bus in PSY.get_components(PSY.Bus, system)
+    for bus in PSY.get_components(PSY.get_available, PSY.Bus, system)
         bus_n = PSY.get_number(bus)
         bus_ix = get_lookup(simulation_inputs)[bus_n]
         V_R[bus_n] = get_initial_conditions(sim)[bus_ix]

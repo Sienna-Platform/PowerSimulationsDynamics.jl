@@ -11,7 +11,10 @@ function _show_states(
     println("Voltage Variables")
     println("====================")
     buses_sorted =
-        sort(collect(PSY.get_components(PSY.Bus, system)); by = x -> PSY.get_number(x))
+        sort(
+            collect(PSY.get_components(PSY.get_available, PSY.Bus, system));
+            by = x -> PSY.get_number(x),
+        )
     for bus in buses_sorted
         println(PSY.get_name(bus))
         println("====================")

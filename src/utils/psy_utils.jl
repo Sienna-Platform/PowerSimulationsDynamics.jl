@@ -1,5 +1,7 @@
 # This is where we do some type piracy on the PSY types
-get_n_buses(sys::PSY.System) = length(sys.bus_numbers)
+# The network does not have the unavailable buses
+get_n_buses(sys::PSY.System) =
+    count(Returns(true), PSY.get_components(PSY.get_available, PSY.ACBus, sys))
 
 _is_online(::PSY.StaticInjection) = true
 _is_online(unit::Union{PSY.ThermalGen, PSY.HydroGen, PSY.LogicalGenerationUnit}) =

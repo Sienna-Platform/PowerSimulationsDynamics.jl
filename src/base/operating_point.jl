@@ -83,7 +83,7 @@ function _read_operating_point(
     magnitudes = PF.get_bus_magnitude(data)
     angles = PF.get_bus_angles(data)
     voltages = Dict{Int, Tuple{Float64, Float64}}()
-    for bus in PSY.get_components(PSY.ACBus, sys)
+    for bus in PSY.get_components(PSY.get_available, PSY.ACBus, sys)
         number = PSY.get_number(bus)
         if !haskey(bus_lookup, number)
             throw(

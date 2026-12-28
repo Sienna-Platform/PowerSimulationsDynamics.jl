@@ -501,6 +501,40 @@ end
     @test get_jacobian(ResidualModel, sys) isa PSID.JacobianFunctionWrapper
 end
 
+function add_bus_out_of_service!(sys, number)
+    bus = ACBus(;
+        number,
+        name = "BUS $number",
+        available = false,
+        bustype = ACBusTypes.ISOLATED,
+        voltage_limits = (min = 0.9, max = 1.1),
+        base_voltage = 138.0,
+        input_basis = u"CU",
+    )
+    add_component!(sys, bus)
+    return sys
+end
+
+@testset "A bus out of service does not change the run, $model" for (model, solver) in (
+    (ResidualModel, IDA()),
+    (MassMatrixModel, Rodas4()),
+)
+    # The number is before those of the other buses
+    runs = map((build_omib(), add_bus_out_of_service!(build_omib(), 100))) do sys
+        sim = Simulation(model, sys, mktempdir(), (0.0, 1.0))
+        @test sim.status == PSID.BUILT
+        redirect_stdout(() -> show_states_initial_value(sim), devnull)
+        @test execute!(sim, solver) == PSID.SIMULATION_FINALIZED
+        eigenvalues = small_signal_analysis(sim).eigenvalues
+        (
+            sim.x0_init,
+            last(get_voltage_magnitude_series(read_results(sim), 101)),
+            eigenvalues,
+        )
+    end
+    @test runs[1] == runs[2]
+end
+
 @testset "Test the input System does not change" begin
     sys = build_threebus()
     before = joinpath(mktempdir(), "system.json")

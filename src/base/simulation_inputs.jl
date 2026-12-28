@@ -339,7 +339,7 @@ function _construct_load_wrapper(
 end
 
 function _get_ybus(sys::PSY.System, dynamic_branches::Vector{PSY.Line})
-    n_buses = length(PSY.get_components(PSY.Bus, sys))
+    n_buses = get_n_buses(sys)
     Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
     lookup = Ybus_.lookup[1]
     network_reduction_data = PNM.get_network_reduction_data(Ybus_)
