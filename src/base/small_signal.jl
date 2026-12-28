@@ -184,12 +184,15 @@ function _get_participation_factors(
 )
     factors = abs.(transpose(inv(R_eigen_vect))) .* abs.(R_eigen_vect)
     factors ./= sum(factors; dims = 1)
-    return Dict{String, Dict{Symbol, Array{Float64}}}(
+    return _get_factors_by_state(factors, jac_index)
+end
+
+_get_factors_by_state(factors::Matrix{Float64}, index) =
+    Dict{String, Dict{Symbol, Array{Float64}}}(
         device_name => Dict{Symbol, Array{Float64}}(
             state => factors[ix, :] for (state, ix) in device_index
-        ) for (device_name, device_index) in jac_index
+        ) for (device_name, device_index) in index
     )
-end
 
 """
 State with the largest participation in each mode. The rounding makes the first name win a tie.
@@ -331,6 +334,7 @@ end
     small_signal_analysis(
             sim::Simulation;
             operating_point = nothing,
+            frequencies = nothing,
     )
 
 Returns the [`SmallSignalOutput`](@ref PowerSimulationsDynamics.SmallSignalOutput) with the
@@ -344,22 +348,37 @@ before the run. For those after it, give the end of a run that ends at rest:
 small_signal_analysis(sim; operating_point = get_final_operating_point(sim))
 ```
 
+A large system needs too much memory for all its eigenvalues. Give `frequencies` to get only the modes
+near them, from the sparse Jacobian:
+
+```julia
+small_signal_analysis(sim; frequencies = 0.0:0.1:3.0)
+```
+
+This can miss a mode between two frequencies, so `stable` is then only about the modes in the result,
+and a repeated eigenvalue can be there one time. A complex pair is one eigenvalue, with its positive
+imaginary part, and `reduced_jacobian` is empty.
+
 The analysis always uses the network and the devices at the end of the run. So states from the middle
 of a run do not fit if a later event changed the system.
 
 # Arguments
 - **`sim`**: [`Simulation`](@ref) for a system **without** time delays
 - `operating_point` : Default `nothing`, which is the start of the simulation, without an [`InputSignal`](@ref). Values of all the variables of the system, in the order of the solution, at which to linearize. A warning says if they are not at rest
+- `frequencies` : Default `nothing`, which gives all the eigenvalues. Frequencies in Hz to search near them
 """
 function small_signal_analysis(
     sim::Simulation{T};
     operating_point::Union{Nothing, Vector{Float64}} = nothing,
+    frequencies = nothing,
 ) where {T <: SimulationModel}
     _check_analysis(sim)
     inputs = get_simulation_inputs(sim)
     return _at_operating_point(sim, operating_point) do x_eval, motion
         isnothing(motion) ||
             @warn "The given `operating_point` is not an equilibrium of the system, so the eigenvalues are only an approximation. $motion"
+        isnothing(frequencies) ||
+            return _small_signal_analysis_near(T, inputs, x_eval, frequencies)
         return _small_signal_analysis(T, inputs, x_eval, sim.multimachine)
     end
 end

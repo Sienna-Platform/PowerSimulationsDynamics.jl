@@ -144,6 +144,7 @@ include("base/switched_blocks.jl")
 include("base/synchronism.jl")
 include("base/simulation_initialization.jl")
 include("base/small_signal.jl")
+include("base/sparse_modes.jl")
 include("base/linear_model.jl")
 include("base/model_validation.jl")
 

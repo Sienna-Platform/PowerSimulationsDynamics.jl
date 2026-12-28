@@ -171,6 +171,20 @@ So states from the middle of the run do not fit if a later event changed the sys
 A unit that tripped has no inputs and outputs in [`linearize`](@ref), and an output of it is an error.
 Its states stay in the model without a connection to the others: each one adds a mode that decays.
 
+## Modes of a Large System
+
+All the eigenvalues of a system with many thousands of states need too much memory and time.
+With `frequencies` in Hz, [`small_signal_analysis`](@ref) uses the sparse Jacobian, and it gives only the modes near these frequencies:
+
+```julia
+sm = small_signal_analysis(sim; frequencies = 0.0:0.1:3.0)
+summary_eigenvalues(sm)
+```
+
+The search can miss a mode between two frequencies.
+`stable` is then only about the modes in the result.
+A state that depends on others at each instant, such as the derivative of the speed in a stabilizer, keeps its own participation factor here, and the analysis of all the modes removes it.
+
 ## Accessing the Jacobian function
 
 You can retrieve the Jacobian function for a simulation using the [`get_jacobian`](@ref) function as follows:

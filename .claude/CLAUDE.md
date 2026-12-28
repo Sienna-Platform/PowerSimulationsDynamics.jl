@@ -53,7 +53,7 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 - `simulation.jl`, `simulation_initialization.jl`, `initial_condition_refinement.jl`: build, start values and `execute!`.
 - `trust_region.jl`: the nonlinear solver of the refinement and of the events. The start of each device is a closed form.
 - `caches.jl`, `jacobian.jl`: buffers for `Float64` and dual numbers, and the Jacobian.
-- `small_signal.jl`, `linear_model.jl`: eigenvalues, participation factors, `linearize` and `frequency_response`.
+- `small_signal.jl`, `sparse_modes.jl`, `linear_model.jl`: eigenvalues, participation factors, `linearize` and `frequency_response`.
 - `model_validation.jl`: `is_valid`, the checks of the data of one device.
 - `simulation_results.jl`: `SimulationResults` and the public series getters.
 

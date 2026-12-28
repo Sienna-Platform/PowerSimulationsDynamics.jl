@@ -407,3 +407,48 @@ end
         execute!(sim, solver)
     end
 end
+
+@testset "The modes near given frequencies are those of the dense analysis, $model" for model in
+                                                                                        (
+    ResidualModel,
+    MassMatrixModel,
+)
+    sys = build_system(PSIDSystems, "psid_11bus_andes")
+    sim = Simulation(model, sys, mktempdir(), (0.0, 1.0); console_level = Logging.Error)
+    dense = small_signal_analysis(sim)
+    near = small_signal_analysis(sim; frequencies = 0.0:0.5:3.0)
+    distance(λ, others) = minimum(abs, others .- λ) / (1 + abs(λ))
+    @test all(λ -> distance(λ, dense.eigenvalues) < 1e-6, near.eigenvalues)
+    # The band of the search has all the modes of the dense analysis
+    in_band = filter(λ -> 0 <= imag(λ) <= 6π && real(λ) > -3, dense.eigenvalues)
+    @test length(in_band) > 5
+    @test all(λ -> distance(λ, near.eigenvalues) < 1e-6, in_band)
+    @test near.stable == dense.stable
+    @test isempty(near.reduced_jacobian)
+
+    # The mode of the areas has the same damping, participation factors and shape
+    area(sm) = argmin(k -> abs(sm.eigenvalues[k] - 3.5im), eachindex(sm.eigenvalues))
+    k, j = area(near), area(dense)
+    for (name, states) in near.participation_factors, (state, values) in states
+        @test values[k] ≈ dense.participation_factors[name][state][j] atol = 1e-6
+    end
+    shapes = summary_mode_shape.((near, dense), (k, j))
+    @test shapes[1].Name == shapes[2].Name
+    @test shapes[1].Magnitude ≈ shapes[2].Magnitude rtol = 1e-6
+    @test nrow(summary_eigenvalues(near)) == length(near.eigenvalues)
+    for frequencies in (Float64[], [-1.0], [NaN])
+        @test_throws "values in Hz" small_signal_analysis(sim; frequencies)
+    end
+end
+
+@testset "The mode between two equal machines has the factors of the dense analysis" begin
+    # The two machines have the same data, so a search from equal values does not see this mode.
+    sys = build_classical_case(; H = [3.0, 3.0], D = [1.2, 1.2], Xd_p = [0.3, 0.3])
+    sim = input_simulation(sys)
+    dense = small_signal_analysis(sim)
+    near = small_signal_analysis(sim; frequencies = [2.0])
+    k, j = (findfirst(λ -> imag(λ) > 1.0, sm.eigenvalues) for sm in (near, dense))
+    for (name, states) in near.participation_factors, (state, values) in states
+        @test values[k] ≈ dense.participation_factors[name][state][j] atol = 1e-8
+    end
+end
