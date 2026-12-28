@@ -24,6 +24,8 @@ const MACHINE_DATA = Dict{Symbol, Any}(
     :Tq0_pp => 0.05,
     :T_AA => 0.02,
     :Se => (0.1, 0.4),
+    :Kis => 0.1,
+    :Kw => 0.1,
 )
 
 const COMPONENT_DATA = Dict{Symbol, Any}(
@@ -34,6 +36,20 @@ const COMPONENT_DATA = Dict{Symbol, Any}(
     :K_c1 => 0.2,
     :gate_openings => (0.0, 0.5, 1.0),
     :power_gate_openings => (0.0, 0.6, 1.2),
+)
+
+# Flags, limits that nothing reaches, and a source that is strong enough for its rectifier
+const OWN_DATA = Dict(
+    PSY.ESAC7C => (
+        SW1_Flag = 1,
+        SW2_Flag = 1,
+        VFE_max = 1e3,
+        VE_min = 0.0,
+        Kp = 8.0,
+        Kc1 = 0.2,
+        VB_max = 1e3,
+    ),
+    PSY.ESST4C => (SW1_Flag = 1, Kp = 8.0, VB_max = 1e3, VG_max = 1e3),
 )
 
 # Numbers between 0.5 and 1.5, limits that nothing reaches, and the other fields of `T(nothing)`
@@ -52,6 +68,7 @@ function build_component(T, generator)
             k => get(() -> get_value(getfield(empty, k), generator), COMPONENT_DATA, k) for
             k in names
         )...,
+        get(OWN_DATA, T, (;))...,
     )
 end
 
@@ -85,6 +102,8 @@ end
     PSY.RoundRotorExponential,
     PSY.SalientPoleQuadratic,
     PSY.SalientPoleExponential,
+    PSY.GENTPJ,
+    PSY.GENQEC,
 )
     sys = build_controls_case(; machine = build_machine(T), avr = avr_fixed())
     @test get_start_residual(sys) < 1e-9
@@ -102,6 +121,9 @@ end
     PSY.ESST1A,
     PSY.ST6B,
     PSY.ST8C,
+    PSY.ESAC7C,
+    PSY.ESST4C,
+    PSY.REXS,
 )
     generator = Xoshiro(1)
     for _ in 1:3
@@ -121,6 +143,9 @@ end
     PSY.HydroTurbineGov,
     PSY.PIDGOV,
     PSY.WPIDHY,
+    PSY.HYG3,
+    PSY.HYGOV4,
+    PSY.HYGOVR,
 )
     generator = Xoshiro(1)
     for _ in 1:3

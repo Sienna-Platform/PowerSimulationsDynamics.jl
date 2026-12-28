@@ -18,6 +18,7 @@ include(joinpath(TEST_FILES_DIR, "utils/regfmb1_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/reec_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/bess_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/system_base.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/generator_cases.jl"))
 
 @testset "Constant frequency without a source, $model, $name" for model in
                                                                   (
@@ -1201,6 +1202,27 @@ for m in DC_MODELS
     push!(FRAME_CASES, m.name => () -> frame_generator(; avr = m.build()))
 end
 
+for (cases, name, key) in (
+    (SATURATED_MACHINES, "GENTPJ", :machine),
+    (SATURATED_MACHINES, "GENQEC", :machine),
+    (SATURATED_MACHINES, "GENQEC, exponential", :machine),
+    (REGULATOR_EXCITERS, "ESAC7C", :avr),
+    (REGULATOR_EXCITERS, "ESAC7C, compound source", :avr),
+    (REGULATOR_EXCITERS, "ESAC7C, field voltage source", :avr),
+    (REGULATOR_EXCITERS, "ESST4C", :avr),
+    (REGULATOR_EXCITERS, "REXS", :avr),
+    (REGULATOR_EXCITERS, "REXS, two PI", :avr),
+    (REGULATOR_EXCITERS, "REXS, compounding", :avr),
+    (HYDRO_GOVERNORS, "HYG3", :tg),
+    (HYDRO_GOVERNORS, "HYG3, double derivative", :tg),
+    (HYDRO_GOVERNORS, "HYGOV4", :tg),
+    (HYDRO_GOVERNORS, "HYGOVR", :tg),
+    (("GGOV3" => () -> tg_ggov3(; Ka = 10.0),), "GGOV3", :tg),
+)
+    build = Dict(cases)[name]
+    push!(FRAME_CASES, name => () -> frame_generator(; key => build()))
+end
+
 # Exciters that use the terminal current
 for (name, avr) in (
     "ESST4B with a current" => () -> ac_esst4b(; Ki = 0.5, Xl = 0.1, thetap = 20.0),
@@ -1265,7 +1287,8 @@ has_frequency(::DynamicInverter) = true
 has_frequency(::DynamicInverter{<:PSY.Converter, ActiveRenewableControllerAB}) = false
 
 # The set points that `Simulation!` writes in the system of the user, as in its docstring
-const SET_POINTS = (:P_ref, :Q_ref, :V_ref, :Pfa_ref, :Vf, :eq_p, :torque_ref, :B_shunt)
+const SET_POINTS =
+    (:P_ref, :P_mw_set, :Q_ref, :V_ref, :Pfa_ref, :Vf, :eq_p, :torque_ref, :B_shunt)
 const SOURCE_SET_POINTS = (:internal_voltage, :internal_angle)
 
 # Names of the data that is not the same in two models of a component
@@ -2096,6 +2119,9 @@ reads_speed_reference(
         PSY.HydroTurbineGov,
         PSY.WPIDHY,
         PSY.PIDGOV,
+        PSY.HYG3,
+        PSY.HYGOV4,
+        PSY.HYGOVR,
     },
 ) = true
 reads_power_reference(::PSY.TurbineGovernorDynamics) = true
@@ -2832,6 +2858,9 @@ const EXCITER_CASES = (
     "EXPIC1",
     "EX4VSA",
     "ESST3A",
+    "ESAC7C",
+    "ESST4C",
+    "REXS",
 )
 
 # The signal of a PSSFixed only moves the voltage reference, so the run is the same without it
@@ -2864,8 +2893,6 @@ const EXCITER_CASES = (
     accepted = mapreduce(union, package_methods(PSID.mdl_avr_ode!)) do method
         return component_types(method.sig)
     end
-    # The struct and the methods of ESST3A are in the tests
-    push!(accepted, ESST3A)
     @test filter(T -> T <: PSY.ExcitationSystemDynamics, accepted) == exciters
 end
 
@@ -2885,9 +2912,17 @@ const FIELD_CURRENT_EXCITERS = (
     "EXPIC1",
     "EX4VSA",
     "ESST3A",
+    "ESAC7C",
+    "ESST4C",
+    "REXS",
 )
-const TERMINAL_CURRENT_EXCITERS =
-    ("ESST4B with a current", "EXPIC1 with a current", "ST8C with a current")
+const TERMINAL_CURRENT_EXCITERS = (
+    "ESST4B with a current",
+    "EXPIC1 with a current",
+    "ST8C with a current",
+    "ESAC7C, compound source",
+    "REXS, compounding",
+)
 
 function case_exciter(name)
     unit = get_component(DynamicGenerator, Dict(FRAME_CASES)[name](), "generator-102-1")
