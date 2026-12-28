@@ -475,3 +475,55 @@ end
     )
     @test isnothing(check(1e-3))
 end
+
+@testset "The switches of all the machines are in one callback" begin
+    sys = build_system(PSIDSystems, "psid_11bus_andes")
+    units =
+        collect(get_components(x -> !isnothing(get_dynamic_injector(x)), Generator, sys))
+    for unit in units
+        old = get_dynamic_injector(unit)
+        remove_component!(sys, old)
+        new = DynamicGenerator(;
+            name = get_name(old),
+            frequency_ref = PSY.get_frequency_ref(old),
+            synchronous_machine_dynamics = PSY.get_synchronous_machine_dynamics(old),
+            shaft = PSY.get_shaft(old),
+            excitation_system_dynamics = switch_sexs(),
+            turbine_governor_dynamics = PSY.get_turbine_governor_dynamics(old),
+            power_system_stabilizer_dynamics = PSS2C(;
+                DUAL_INPUT_PSS...,
+                PSS2B_DATA...,
+                PSS2C_DATA...,
+                PSS_Hysteresis_param = (0.3, 0.5),
+            ),
+        )
+        add_component!(sys, new, unit)
+    end
+    bus = first(sort!([get_number(PSY.get_bus(unit)) for unit in units]))
+    ends = map(((ResidualModel, IDA()), (MassMatrixModel, Rodas5P()))) do (model, solver)
+        sim = Simulation(
+            model,
+            sys,
+            mktempdir(),
+            (0.0, 2.0),
+            BusFault(0.5, 0.6, bus; r = 1e-3),
+        )
+        blocks = PSID._get_switched_blocks(sim.inputs)
+        @test length(blocks) == length(units) > 1
+        side_callback = last(sim.callbacks)
+        @test length(sim.callbacks) == 2 && side_callback.len == length(blocks)
+        # Each block has its own margin, which is that of a callback with only this block
+        margins = zeros(length(blocks))
+        integrator = (; p = sim.inputs)
+        side_callback.condition(margins, sim.x0_init, 0.0, integrator)
+        for (margin, block) in zip(margins, blocks)
+            single = zeros(1)
+            PSID._write_margins!(single, block..., sim.inputs, sim.x0_init)
+            @test only(single) == margin != 0
+        end
+        @test execute!(sim, solver; abstol = 1e-9, reltol = 1e-9) ==
+              PSID.SIMULATION_FINALIZED
+        last(read_results(sim).solution.u)
+    end
+    @test ends[1] ≈ ends[2] atol = 1e-4
+end

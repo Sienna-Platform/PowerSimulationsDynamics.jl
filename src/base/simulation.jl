@@ -487,8 +487,9 @@ function _build_perturbations!(
     sim.callbacks = [
         _get_event_callback(sim, model, jacobian)
         crossing_callbacks
-        [_get_side_callback(sim, block, model, jacobian) for block in blocks]
     ]
+    isempty(blocks) ||
+        push!(sim.callbacks, _get_side_callback(sim, blocks, model, jacobian))
     return
 end
 

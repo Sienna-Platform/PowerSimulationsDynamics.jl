@@ -173,24 +173,36 @@ Call `f` with the sides of a run that ends at the state `x`.
 _with_end_sides(f, inputs::SimulationInputs, x) =
     _with_sides_at(_get_end_sides, f, inputs, x)
 
+# Write the distances of a block to its sides. The solver sees a change of sign.
+function _write_margins!(out, wrapper::DynamicWrapper, component, inputs, x)
+    sides = _get_sides(wrapper, component)
+    # The solver does not see a crossing that starts at zero, so a zero keeps its side. A
+    # tripped machine keeps its sides too.
+    out .= ifelse.(sides, floatmin(), -floatmin())
+    get_connection_status(wrapper) < 1.0 && return
+    measured = _measure(wrapper, component, inputs, x)
+    margins = _get_margins(component, measured, sides)
+    out .= ifelse.(iszero.(margins), out, margins)
+    return
+end
+
 """
-Callback that stops the solver when a side of a block changes.
+Callback that stops the solver when a side of one of the blocks changes. All the blocks are in one
+callback, because the solver interpolates all the states for each callback.
 """
 function _get_side_callback(
     sim::Simulation,
-    (wrapper, component),
+    blocks,
     model::SystemModel,
     jacobian::JacobianFunctionWrapper,
 )
+    lengths = [length(_get_idle_sides(block...)) for block in blocks]
+    ends = cumsum(lengths)
+    ranges = map((n, last) -> (last - n + 1):last, lengths, ends)
     function condition!(out, x, t, integrator)
-        sides = _get_sides(wrapper, component)
-        # The solver does not see a crossing that starts at zero, so a zero keeps its side. A
-        # tripped machine keeps its sides too.
-        out .= ifelse.(sides, floatmin(), -floatmin())
-        get_connection_status(wrapper) < 1.0 && return
-        measured = _measure(wrapper, component, integrator.p, x)
-        margins = _get_margins(component, measured, sides)
-        out .= ifelse.(iszero.(margins), out, margins)
+        for (block, range) in zip(blocks, ranges)
+            _write_margins!(view(out, range), block..., integrator.p, x)
+        end
         return
     end
     function affect!(integrator, crossings)
@@ -201,7 +213,7 @@ function _get_side_callback(
     return SciMLBase.VectorContinuousCallback(
         condition!,
         affect!,
-        length(_get_idle_sides(wrapper, component));
+        last(ends);
         # The time after the crossing, where the side already changed
         rootfind = SciMLBase.RightRootFind,
         abstol = CONDITION_TOLERANCE,
