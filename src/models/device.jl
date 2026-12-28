@@ -75,6 +75,7 @@ function device!(
     inner_vars[V_pss_var] += input_offsets.V_pss
 
     #Obtain ODEs for AVR
+    inner_vars[V_comp_var] = _get_compensation(device_states, inner_vars, dynamic_device)
     mdl_avr_ode!(device_states, output_ode, inner_vars, dynamic_device, h, t)
     inner_vars[Vf_var] += input_offsets.Vf
 

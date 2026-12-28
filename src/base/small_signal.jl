@@ -365,11 +365,10 @@ function _small_signal_analysis(
     )
 end
 
-# Only the acceleration limiter of GGOV1 changes the equations of a unit with a lag between the time
-# at rest and a run
+# Only the acceleration limiter changes the equations of a unit between the time at rest and a run
 function _warn_active_acceleration_limiter(inputs::SimulationInputs, x::Vector{Float64})
     for wrapper in get_dynamic_injectors(inputs)
-        isempty(_get_lag_states(get_device(wrapper))) && continue
+        _has_acceleration_limiter(get_device(wrapper)) || continue
         rates(t) = _evaluate_device(wrapper, inputs, x; t).ode
         rates(REST_TIME) == rates(0.0) && continue
         @warn "The acceleration limiter of $(PSY.get_name(wrapper)) acts at the given states, but the small-signal analysis leaves it out. The eigenvalues are those without this limiter."
@@ -465,7 +464,7 @@ end
 Returns the [`SmallSignalOutput`](@ref PowerSimulationsDynamics.SmallSignalOutput) with the
 eigenvalues, the damping of each mode, the eigenvectors and the participation factors.
 
-The analysis is for a steady state. The acceleration limiter of `GeneralGovModel` does not act there,
+The analysis is for a steady state. The acceleration limiter of `GeneralGovModel` and `GGOV3` does not act there,
 so the analysis leaves it out, and warns if it acts at the given `operating_point`.
 
 A run changes the simulation: a trip or a load change stays after it, and the start of the simulation

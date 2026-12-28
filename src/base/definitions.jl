@@ -33,6 +33,7 @@ Generator Inner Vars:
 *  `ψq_var` :: Stator Flux (if defined) in the q-axis
 *  `Xad_Ifd_var` :: Field current
 *  `Pe_var` :: Electric power at the terminals, per unit of the machine
+*  `V_comp_var` :: Voltage compensation of the exciter
 """
 @enum generator_inner_vars begin
     τe_var = 1
@@ -45,6 +46,7 @@ Generator Inner Vars:
     ψq_var = 8
     Xad_Ifd_var = 9
     Pe_var = 10
+    V_comp_var = 11
 end
 
 Base.to_index(ix::generator_inner_vars) = Int(ix)
@@ -119,7 +121,7 @@ Base.to_index(ix::RI_ref) = Int(ix)
 const MAPPING_DICT = Dict{String, OrderedDict{Symbol, Int}}
 const DEVICE_INTERNAL_MAPPING = Base.ImmutableDict{Int, Vector{Int}}
 
-const GEN_INNER_VARS_SIZE = 10
+const GEN_INNER_VARS_SIZE = 11
 const INV_INNER_VARS_SIZE = 25
 const PVS_INNER_VARS_SIZE = 0
 const VOLTAGE_DIVISION_LOWER_BOUND = 0.01
@@ -295,3 +297,8 @@ const SMALL_FREQUENCY_RANGE = 0.05
 
 # Seconds on each side of a point for the slope of a frequency
 const FREQUENCY_DIFFERENCE_STEP = 1e-5
+
+# GGOV1 and GGOV3 have the same controls and the same turbine
+const GeneralGovernor = Union{PSY.GeneralGovModel, PSY.GGOV3}
+
+const HydroGovernor = Union{PSY.HYG3, PSY.HYGOV4, PSY.HYGOVR}

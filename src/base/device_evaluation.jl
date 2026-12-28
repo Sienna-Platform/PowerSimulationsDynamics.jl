@@ -14,7 +14,7 @@ For a vector `v` of tuples `(device, signal)`, `ControlInput.(v)` gives the vect
 - `device::String` : Name of the dynamic device
 - `signal::Symbol` : Any of the signals below that the controls of the device use. All are in per unit.
     - `:V_ref`: Voltage reference. The field voltage when the AVR is `AVRFixed`.
-    - `:P_ref`: Active power reference, on the base power of the device. `DEGOV1`, `SteamTurbineGov1` and `HydroTurbineGov` compare it with the speed, so there it is the power times the droop. For `IEEETurbineGov1` it is a valve position: the power divided by `K1 + K3 + K5 + K7`. `GeneralGovModel` compares it with the speed too: it is the droop signal of `Rselect` times the droop `R`, on the rating of the turbine.
+    - `:P_ref`: Active power reference, on the base power of the device. `DEGOV1`, `SteamTurbineGov1` and `HydroTurbineGov` compare it with the speed, so there it is the power times the droop. For `IEEETurbineGov1` it is a valve position: the power divided by `K1 + K3 + K5 + K7`. `GeneralGovModel` and `GGOV3` compare it with the speed too: it is the droop signal of `Rselect` times the droop `R`, on the rating of the turbine. For `HYG3`, `HYGOV4` and `HYGOVR` it is the gate or the power times the droop.
     - `:Q_ref`: Reactive power reference, on the base power of the device.
     - `:ω_ref`: Frequency reference, on the system frequency.
     - `:τm`: Mechanical torque after the turbine governor, on the base power of the device.

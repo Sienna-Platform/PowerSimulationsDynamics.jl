@@ -787,3 +787,79 @@ function initialize_mach_shaft!(
     machine_states[3] = ψq_pp0 #ψq_pp
     return
 end
+
+function _check_machine_parameters(name, machine::SaturatedMachine)
+    Xl, Xd_pp, Xd_p, Xd = PSY.get_Xl(machine),
+    PSY.get_Xd_pp(machine),
+    PSY.get_Xd_p(machine),
+    PSY.get_Xd(machine)
+    Xq_pp, Xq_p, Xq = PSY.get_Xq_pp(machine), PSY.get_Xq_p(machine), PSY.get_Xq(machine)
+    Xl <= Xd_pp < Xd_p <= Xd && Xl <= Xq_pp < Xq_p <= Xq || throw(
+        IS.ConflictingInputsError(
+            "The machine of $name must have Xl <= Xd_pp < Xd_p <= Xd and Xl <= Xq_pp < Xq_p <= Xq. It has Xl = $Xl, d axis $((Xd_pp, Xd_p, Xd)) and q axis $((Xq_pp, Xq_p, Xq))",
+        ),
+    )
+    PSY.get_Td0_p(machine) > 0.0 ||
+        throw(IS.ConflictingInputsError("The machine of $name must have Td0_p above zero"))
+    return
+end
+
+_start_dampers(machine::PSY.GENTPJ, eq_p, ed_p, i_d, i_q) = (
+    eq_p - (PSY.get_Xd_p(machine) - PSY.get_Xd_pp(machine)) * i_d,
+    ed_p + (PSY.get_Xq_p(machine) - PSY.get_Xq_pp(machine)) * i_q,
+)
+_start_dampers(machine::PSY.GENQEC, eq_p, ed_p, i_d, i_q) =
+    (
+        eq_p - (PSY.get_Xd_p(machine) - PSY.get_Xl(machine)) * i_d,
+        ed_p + (PSY.get_Xq_p(machine) - PSY.get_Xl(machine)) * i_q,
+    )
+
+# The terminal gives the air-gap flux, so the start needs no iteration
+function initialize_mach_shaft!(
+    device_states,
+    static::PSY.StaticInjection,
+    op::OperatingPoint,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: SaturatedMachine,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
+    _check_machine_parameters(PSY.get_name(dynamic_device), machine)
+    P0, Q0 = get_model_power(op, static)
+    Vm, θ = get_voltage(op, PSY.get_bus(static))
+    V = Vm * cis(θ)
+    I = conj(complex(P0, Q0) / V)
+    # With the q axis on the voltage, the flux has the same magnitude
+    I_V = I * cis(-θ)
+    Sat = _saturation(machine, _saturating_flux(machine, (0.0, Vm), -imag(I_V), real(I_V)))
+    Sd, Sq = _saturation_factors(machine, Sat)
+    R, Xl = PSY.get_R(machine), PSY.get_Xl(machine)
+    δ = angle(V + complex(R, Xl + (PSY.get_Xq(machine) - Xl) / Sq) * I)
+    V_q, V_d = reim(V * cis(-δ)) .* (1, -1)
+    i_q, i_d = reim(I * cis(-δ)) .* (1, -1)
+
+    eq_pp = V_q + R * i_q + (Xl + (PSY.get_Xd_pp(machine) - Xl) / Sd) * i_d
+    eq_p = eq_pp + (PSY.get_Xd_p(machine) - PSY.get_Xd_pp(machine)) / Sd * i_d
+    ed_p = (PSY.get_Xq(machine) - PSY.get_Xq_p(machine)) / Sq * i_q
+    dampers = _start_dampers(machine, eq_p, ed_p, i_d / Sd, i_q / Sq)
+    states = (eq_p, ed_p, dampers..., Sat)
+    Vf = _machine_field_current(machine, states, i_d)
+    τ = V_d * i_d + V_q * i_q + R * (i_d^2 + i_q^2)
+
+    device_states[get_local_state_ix(dynamic_device, M)] .= states
+    shaft_states = @view device_states[get_local_state_ix(dynamic_device, S)]
+    shaft_states[1] = δ
+    shaft_states[2] = 1.0
+    inner_vars[VR_gen_var] = real(V)
+    inner_vars[VI_gen_var] = imag(V)
+    inner_vars[τe_var] = τ
+    inner_vars[τm_var] = τ
+    inner_vars[Vf_var] = Vf
+    inner_vars[Xad_Ifd_var] = Vf
+    return
+end

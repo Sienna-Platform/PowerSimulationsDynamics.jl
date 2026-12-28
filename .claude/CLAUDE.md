@@ -45,6 +45,7 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 - `frequency_reference.jl`: `ReferenceBus`, `ConstantFrequency` and `CenterOfInertia`, which give the speed of the network frame.
 - `algebraic_bus.jl`: buses without capacitance that connect dynamic branches.
 - `frequency_measurement.jl`, `voltage_lag.jl`: extra states for the measured frequency of a bus and for the lag of its voltage.
+- `voltage_compensation.jl`: the exciter controls the voltage behind `R_comp` and `X_comp` of the generator.
 - `switched_blocks.jl`: blocks that change their equations at a limit. Only events change their side.
 - `perturbations.jl`, `network_perturbations.jl`, `load_perturbations.jl`: perturbation types and their effect on the inputs. The network file also has the entries of the Ybus.
 - `event_queue.jl`, `events.jl`, `state_events.jl`: the events that a run still has to do, their callbacks, and the events that start at a condition on the states.

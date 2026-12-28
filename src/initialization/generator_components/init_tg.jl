@@ -451,7 +451,7 @@ function initialize_tg!(
     P <: PSY.PowerSystemStabilizerDynamics,
 }
     tg = PSY.get_turbine_governor_dynamics(dynamic_device)
-    _check_ggov1_data(tg, PSY.get_name(dynamic_device))
+    _check_governor_data(tg, PSY.get_name(dynamic_device))
     K_turb = PSY.get_K_turb(tg)
     Kp_load = PSY.get_Kp_load(tg)
     Tb, Tsb = PSY.get_Tb(tg), PSY.get_Tsb(tg)
@@ -502,18 +502,36 @@ function initialize_tg!(
     return
 end
 
-function _check_ggov1_data(tg::PSY.GeneralGovModel, name::String)
+# The data that only one of the two models refuses
+_check_own_data(tg::PSY.GeneralGovModel, need) = need(
+    iszero(PSY.get_Ki_mw(tg)),
+    "Ki_mw = 0, and it has Ki_mw = $(PSY.get_Ki_mw(tg)). The data has no setpoint for the supervisory control.",
+)
+function _check_own_data(tg::PSY.GGOV3, need)
+    for (field, (low, high)) in
+        ("speed_band" => PSY.get_speed_band(tg), "speed_lim" => PSY.get_speed_lim(tg))
+        need(low <= 0.0 <= high, "$field around zero, and it has ($low, $high)")
+    end
+    need(
+        iszero(PSY.get_T_eng(tg)),
+        "T_eng = 0, and it has T_eng = $(PSY.get_T_eng(tg)). The model has no delay.",
+    )
+    need(
+        PSY.get_Tbd(tg) > 0.0 || iszero(PSY.get_Tcd(tg)),
+        "Tbd > 0 when Tcd is not zero, and it has Tcd = $(PSY.get_Tcd(tg))",
+    )
+    return
+end
+
+function _check_governor_data(tg::GeneralGovernor, name::String)
     need(condition, message) =
-        condition || error("GGOV1 governor of $name needs $message")
+        condition || error("$(nameof(typeof(tg))) governor of $name needs $message")
     Rselect, fuel_flag = PSY.get_Rselect(tg), PSY.get_fuel_flag(tg)
     e_min, e_max = PSY.get_speed_error_signal(tg)
     R_close, R_open = PSY.get_R_close(tg), PSY.get_R_open(tg)
     need(Rselect in (1, -1, 0), "Rselect = 1, -1 or 0, and it has Rselect = $Rselect")
     need(fuel_flag in (0, 1), "fuel_flag = 0 or 1, and it has fuel_flag = $fuel_flag")
-    need(
-        iszero(PSY.get_Ki_mw(tg)),
-        "Ki_mw = 0, and it has Ki_mw = $(PSY.get_Ki_mw(tg)). The data has no setpoint for the supervisory control.",
-    )
+    _check_own_data(tg, need)
     for (field, value) in (
         "T_act" => PSY.get_T_act(tg),
         "K_turb" => PSY.get_K_turb(tg),
@@ -548,5 +566,145 @@ function _check_ggov1_data(tg::PSY.GeneralGovModel, name::String)
             "$lag > 0 when $lead is not zero, and it has $lag = $T_lag and $lead = $value",
         )
     end
+    return
+end
+
+function initialize_tg!(
+    device_states,
+    ::PSY.StaticInjection,
+    ::OperatingPoint,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, PSY.GGOV3, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
+    _check_governor_data(tg, PSY.get_name(dynamic_device))
+    V_min, V_max = PSY.get_valve_position_limits(tg)
+    base_ratio = _turbine_base_ratio(tg, PSY.get_base_power(dynamic_device))
+    Pm0 = base_ratio * inner_vars[τm_var]
+    Pe0 = base_ratio * inner_vars[τe_var]
+    fuel = Pm0 / PSY.get_K_turb(tg)
+    valve = fuel + PSY.get_Wf_nl(tg)
+    check_start_limits(
+        dynamic_device,
+        "valve position x_g3",
+        valve,
+        (V_min, min(V_max, 1.0)),
+    )
+    has_load_limiter = PSY.get_Kp_load(tg) > 0.0 || PSY.get_Ki_load(tg) > 0.0
+    has_load_limiter && check_start_limits(
+        dynamic_device,
+        "mechanical power on the turbine rating (upper limit Ld_ref)",
+        Pm0,
+        (-Inf, PSY.get_Ld_ref(tg)),
+    )
+    P_ref = PSY.get_R(tg) * _droop_signal(tg, Pe0, valve)
+    PSY.set_P_ref!(tg, P_ref)
+    set_P_ref(dynamic_device, P_ref)
+    PSY.set_P_mw_set!(tg, Pe0)
+    lag_part(lead, lag) = iszero(lag) ? 1.0 : 1.0 - lead / lag
+    device_states[get_local_state_ix(dynamic_device, PSY.GGOV3)] .= (
+        Pe0,
+        0.0,
+        valve,
+        valve,
+        lag_part(PSY.get_Tc(tg), PSY.get_Tb(tg)) * Pm0,
+        valve,
+        # Without the proportional gain the integral waits at its upper limit
+        PSY.get_Kp_load(tg) > 0.0 ? valve : V_max,
+        0.0,
+        0.0,
+        lag_part(PSY.get_Tsa(tg), PSY.get_Tsb(tg)) * valve,
+        valve,
+        lag_part(PSY.get_Tcd(tg), PSY.get_Tbd(tg)) * fuel,
+    )
+    return
+end
+
+function _check_hydro_data(tg::HydroGovernor, name::String)
+    need(condition, message) =
+        condition || error("$(nameof(typeof(tg))) governor of $name needs $message")
+    for (field, value) in
+        ("Tw" => PSY.get_Tw(tg), "At" => PSY.get_At(tg), "h0" => PSY.get_h0(tg))
+        need(value > 0.0, "$field > 0, and it has $field = $value")
+    end
+    _check_control_data(tg, need)
+    return
+end
+
+_check_control_data(tg::PSY.HYG3, need) = need(
+    PSY.get_Tf(tg) > 0.0 ||
+    iszero(PSY.get_K1(tg)) && (PSY.get_PID_Flag(tg) || iszero(PSY.get_K2(tg))),
+    "Tf > 0 for its derivatives, and it has Tf = $(PSY.get_Tf(tg))",
+)
+_check_control_data(tg::PSY.HYGOV4, need) =
+    need(PSY.get_Tg(tg) > 0.0, "Tg > 0, and it has Tg = $(PSY.get_Tg(tg))")
+_check_control_data(::PSY.HYGOVR, _) = nothing
+
+# Points of the gate and the power, with the points (0, 0) and (1, 1) if the data does not have them
+function _complete_gate_curve(tg::HydroGovernor, name::String)
+    points = filter(point -> !(iszero(point.x) && iszero(point.y)), PSY.get_gate_curve(tg))
+    pushfirst!(points, (x = 0.0, y = 0.0))
+    last(points).x < 1.0 && push!(points, (x = 1.0, y = max(1.0, last(points).y)))
+    all(a.x < b.x && a.y <= b.y for (a, b) in zip(points, points[2:end])) || error(
+        "$(nameof(typeof(tg))) governor of $name needs a gate_curve with increasing gates and powers, and it has $(PSY.get_gate_curve(tg))",
+    )
+    return points
+end
+
+# Gate for a power on the complete curve. The last segment goes on.
+function _get_gate(curve::Vector{IS.XY_COORDS}, power)
+    ix = min(findlast(point -> point.y <= power, curve), length(curve) - 1)
+    a, b = curve[ix], curve[ix + 1]
+    return a.x + (b.x - a.x) / (b.y - a.y) * (power - a.y)
+end
+
+# Power reference and control states with a constant gate
+_start_hydro_control(tg::PSY.HYG3, gate, Pe) = (
+    PSY.get_R_gate(tg) * gate + PSY.get_R_elec(tg) * Pe,
+    (Pe, 0.0, gate, 0.0, (PSY.get_PID_Flag(tg) ? () : (0.0, 0.0))...),
+)
+_start_hydro_control(tg::PSY.HYGOV4, gate, Pe) = (PSY.get_R_perm(tg) * gate, (gate,))
+_start_hydro_control(tg::PSY.HYGOVR, gate, Pe) =
+    (
+        PSY.get_R(tg) * (PSY.get_Tt(tg) > 0.0 ? Pe : gate),
+        (Pe, 0.0, gate, 0.0, 0.0, 0.0, 0.0),
+    )
+
+function initialize_tg!(
+    device_states,
+    ::PSY.StaticInjection,
+    ::OperatingPoint,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: HydroGovernor,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    tg = PSY.get_turbine_governor_dynamics(dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    _check_hydro_data(tg, name)
+    curve = _complete_gate_curve(tg, name)
+    ratio = _turbine_base_ratio(tg, PSY.get_base_power(dynamic_device))
+    # At rest the head is `h0`, so the power gives the flow, and the flow gives the gate
+    flow = ratio * inner_vars[τm_var] / (PSY.get_At(tg) * PSY.get_h0(tg)) + PSY.get_q_nl(tg)
+    opening = flow / sqrt(PSY.get_h0(tg))
+    opening > 0.0 || error(
+        "The flow of the hydro turbine of $name starts at $flow. It must be above zero: increase the power or the no-load flow.",
+    )
+    gate = _get_gate(curve, opening)
+    check_start_limits(dynamic_device, "gate", gate, PSY.get_G_lim(tg))
+    P_ref, control_states = _start_hydro_control(tg, gate, ratio * inner_vars[τe_var])
+    PSY.set_P_ref!(tg, P_ref)
+    set_P_ref(dynamic_device, P_ref)
+    device_states[get_local_state_ix(dynamic_device, TG)] .=
+        (0.0, gate, flow, control_states...)
     return
 end

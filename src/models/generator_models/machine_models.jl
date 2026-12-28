@@ -1182,3 +1182,166 @@ current_r::AbstractArray{<:ACCEPTED_REAL_TYPES},
     return
 end
 =#
+
+#####################################################
+##### Machines with saturated inductances ###########
+#####################################################
+
+# The reactances of GENTPJ and GENQEC depend on the saturation, the saturation on the current, and
+# the current on the reactances. The saturation is an algebraic state, so there is no iteration.
+const SaturatedMachine = Union{PSY.GENTPJ, PSY.GENQEC}
+
+_saturation(machine::PSY.GENTPJ, flux) =
+    _saturation(PSY.get_saturation_coeffs(machine), 1, flux)
+_saturation(machine::PSY.GENQEC, flux) =
+    _saturation(PSY.get_saturation_coeffs(machine), PSY.get_sat_flag(machine), flux)
+function _saturation((A, B), sat_flag, flux)
+    sat_flag == 0 && return B * flux^A
+    flux > A || return zero(flux)
+    return B * (flux - A)^2 / (sat_flag == 1 ? flux : one(flux))
+end
+
+# Flux that saturates the machine, from the voltage and the current of its terminal
+_saturating_flux(machine::PSY.GENTPJ, V_dq, i_d, i_q) =
+    _air_gap_flux(machine, V_dq, i_d, i_q) +
+    PSY.get_Kis(machine) * _magnitude(complex(i_d, i_q))
+_saturating_flux(machine::PSY.GENQEC, V_dq, i_d, i_q) =
+    _air_gap_flux(machine, V_dq, i_d, i_q)
+_air_gap_flux(machine, V_dq, i_d, i_q) =
+    _magnitude(
+        complex(V_dq...) +
+        complex(PSY.get_R(machine), PSY.get_Xl(machine)) * complex(i_d, i_q),
+    )
+
+# Factors that divide the inductances of the axes d and q
+_saturation_factors(machine::PSY.GENTPJ, Sat) =
+    (1.0 + Sat, 1.0 + PSY.get_Xq(machine) / PSY.get_Xd(machine) * Sat)
+_saturation_factors(::PSY.GENQEC, Sat) = (1.0 + Sat, 1.0 + Sat)
+
+_subtransient_flux(::PSY.GENTPJ, states) = (states[3], states[4])
+function _subtransient_flux(machine::PSY.GENQEC, states)
+    eq_p, ed_p, ψ_kd, ψ_kq = states
+    γ_d1 =
+        (PSY.get_Xd_pp(machine) - PSY.get_Xl(machine)) /
+        (PSY.get_Xd_p(machine) - PSY.get_Xl(machine))
+    γ_q1 =
+        (PSY.get_Xq_pp(machine) - PSY.get_Xl(machine)) /
+        (PSY.get_Xq_p(machine) - PSY.get_Xl(machine))
+    return γ_d1 * eq_p + (1.0 - γ_d1) * ψ_kd, γ_q1 * ed_p + (1.0 - γ_q1) * ψ_kq
+end
+
+function _stator_currents(machine::SaturatedMachine, states, V_dq)
+    eq_pp, ed_pp = _subtransient_flux(machine, states)
+    Sd, Sq = _saturation_factors(machine, states[5])
+    R, Xl = PSY.get_R(machine), PSY.get_Xl(machine)
+    Xd = Xl + (PSY.get_Xd_pp(machine) - Xl) / Sd
+    Xq = Xl + (PSY.get_Xq_pp(machine) - Xl) / Sq
+    ΔV_d, ΔV_q = V_dq[1] - ed_pp, eq_pp - V_dq[2]
+    i_d = (Xq * ΔV_q - R * ΔV_d) / (R^2 + Xd * Xq)
+    i_q = (Xd * ΔV_d + R * ΔV_q) / (R^2 + Xd * Xq)
+    τ_e = i_d * (V_dq[1] + i_d * R) + i_q * (V_dq[2] + i_q * R)
+    return i_d, i_q, τ_e
+end
+
+function _machine_field_current(machine::PSY.GENTPJ, states, i_d)
+    eq_p, _, eq_pp, _, Sat = states
+    ratio =
+        (PSY.get_Xd(machine) - PSY.get_Xd_p(machine)) /
+        (PSY.get_Xd_p(machine) - PSY.get_Xd_pp(machine))
+    return (1.0 + Sat) * (eq_p + ratio * (eq_p - eq_pp))
+end
+
+function _machine_field_current(machine::PSY.GENQEC, states, i_d)
+    eq_p, _, ψ_kd, _, Sat = states
+    Xd_p, Xl = PSY.get_Xd_p(machine), PSY.get_Xl(machine)
+    i_kd = (1.0 + Sat) * (eq_p - ψ_kd) - (Xd_p - Xl) * i_d
+    i_net = i_d + (Xd_p - PSY.get_Xd_pp(machine)) / (Xd_p - Xl)^2 * i_kd
+    return ((1.0 + Sat) * eq_p + (PSY.get_Xd(machine) - Xd_p) * i_net) /
+           _field_factor(machine, i_d)
+end
+
+_field_factor(::PSY.GENTPJ, i_d) = 1.0
+_field_factor(machine::PSY.GENQEC, i_d) = 1.0 - clamp(PSY.get_Kw(machine) * i_d, -0.4, 0.4)
+
+# Derivatives of `ed_p` and of the two damper states, times their time constants
+function _damper_derivatives(machine::PSY.GENTPJ, states, i_d, i_q)
+    eq_p, ed_p, eq_pp, ed_pp, Sat = states
+    Sd, Sq = _saturation_factors(machine, Sat)
+    ratio =
+        (PSY.get_Xq(machine) - PSY.get_Xq_p(machine)) /
+        (PSY.get_Xq_p(machine) - PSY.get_Xq_pp(machine))
+    return -Sq * (ed_p + ratio * (ed_p - ed_pp)),
+    Sd * (eq_p - eq_pp) - (PSY.get_Xd_p(machine) - PSY.get_Xd_pp(machine)) * i_d,
+    Sq * (ed_p - ed_pp) + (PSY.get_Xq_p(machine) - PSY.get_Xq_pp(machine)) * i_q
+end
+
+function _damper_derivatives(machine::PSY.GENQEC, states, i_d, i_q)
+    eq_p, ed_p, ψ_kd, ψ_kq, Sat = states
+    S = 1.0 + Sat
+    Xq_p, Xl = PSY.get_Xq_p(machine), PSY.get_Xl(machine)
+    i_kq = S * (ed_p - ψ_kq) + (Xq_p - Xl) * i_q
+    i_net = -i_q + (Xq_p - PSY.get_Xq_pp(machine)) / (Xq_p - Xl)^2 * i_kq
+    return -S * ed_p - (PSY.get_Xq(machine) - Xq_p) * i_net,
+    S * (eq_p - ψ_kd) - (PSY.get_Xd_p(machine) - Xl) * i_d,
+    i_kq
+end
+
+function mass_matrix_machine_entries!(
+    mass_matrix,
+    machine::SaturatedMachine,
+    global_index::Base.ImmutableDict{Symbol, Int64},
+)
+    constants = (
+        PSY.get_Td0_p(machine),
+        PSY.get_Tq0_p(machine),
+        PSY.get_Td0_pp(machine),
+        PSY.get_Tq0_pp(machine),
+        0.0,
+    )
+    for (state, T) in zip(PSY.get_states(machine), constants)
+        mass_matrix[global_index[state], global_index[state]] = T
+    end
+    return
+end
+
+function mdl_machine_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    current_r::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    current_i::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
+    h,
+    t,
+) where {
+    M <: SaturatedMachine,
+    S <: PSY.Shaft,
+    A <: PSY.ExcitationSystemDynamics,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    machine = PSY.get_synchronous_machine_dynamics(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, M)
+    states = @view device_states[local_ix]
+    V_R, V_I = inner_vars[VR_gen_var], inner_vars[VI_gen_var]
+    # These are `ri_dq` and `dq_ri` without their matrices
+    s, c = sincos(device_states[first(get_input_port_ix(dynamic_device, M))])
+    V_dq = (s * V_R - c * V_I, c * V_R + s * V_I)
+    i_d, i_q, τ_e = _stator_currents(machine, states, V_dq)
+    Xad_Ifd = _machine_field_current(machine, states, i_d)
+    dampers = _damper_derivatives(machine, states, i_d, i_q)
+    flux = _saturating_flux(machine, V_dq, i_d, i_q)
+
+    output_ode[local_ix[1]] = inner_vars[Vf_var] - Xad_Ifd
+    output_ode[local_ix[2]] = dampers[1]
+    output_ode[local_ix[3]] = dampers[2]
+    output_ode[local_ix[4]] = dampers[3]
+    output_ode[local_ix[5]] = _saturation(machine, flux) - states[5]
+
+    inner_vars[τe_var] = τ_e
+    inner_vars[Xad_Ifd_var] = Xad_Ifd
+    scale = PSY.get_base_power(dynamic_device) / get_system_base_power(dynamic_device)
+    current_r[1] += scale * (s * i_d + c * i_q)
+    current_i[1] += scale * (s * i_q - c * i_d)
+    return
+end

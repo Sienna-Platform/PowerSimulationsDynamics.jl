@@ -41,6 +41,8 @@ _internal_impedance(
         PSY.MarconatoMachine,
         PSY.SimpleMarconatoMachine,
         PSY.SauerPaiMachine,
+        PSY.GENTPJ,
+        PSY.GENQEC,
     },
 ) = complex(PSY.get_R(machine), (PSY.get_Xd_pp(machine) + PSY.get_Xq_pp(machine)) / 2)
 _internal_impedance(

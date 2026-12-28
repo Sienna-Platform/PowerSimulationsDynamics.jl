@@ -581,6 +581,8 @@ function _field_current(
         PSY.SimpleMarconatoMachine,
         PSY.AndersonFouadMachine,
         PSY.SimpleAFMachine,
+        PSY.GENTPJ,
+        PSY.GENQEC,
     },
     name::String,
     V_R::Vector{Float64},
@@ -600,6 +602,32 @@ function _field_current(
         return _machine_field_current(machine, machine_states, i_d)
     end
     return ts, I_fd
+end
+
+"""
+Function to obtain the output current time series of a Dynamic Generator with a GENTPJ or GENQEC machine.
+
+"""
+function _machine_current(
+    machine::SaturatedMachine,
+    name::String,
+    V_R::Vector{Float64},
+    V_I::Vector{Float64},
+    base_power_ratio::Float64,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, δ = post_proc_state_series(res, (name, :δ), dt, unique_timestamps)
+    states = map(PSY.get_states(machine)) do state
+        return last(post_proc_state_series(res, (name, state), dt, unique_timestamps))
+    end
+    I = map(eachindex(δ)) do ix
+        V_dq = ri_dq(δ[ix]) * [V_R[ix]; V_I[ix]]
+        i_d, i_q, _ = _stator_currents(machine, getindex.(states, ix), V_dq)
+        return base_power_ratio * complex(i_q, -i_d) * cis(δ[ix])
+    end
+    return ts, real.(I), imag.(I)
 end
 
 """
@@ -1028,6 +1056,7 @@ function _field_voltage(
     _, Vs = post_proc_pss_output_series(res, name, dt, unique_timestamps)
 
     V_ref = _reference_series(res, name, :V_ref, PSY.get_V_ref(avr), ts)
+    _, V_comp = _evaluate_inner_var(V_comp_var, name, res, dt, unique_timestamps)
 
     #Get parameters
     Tr = PSY.get_Tr(avr)
@@ -1047,7 +1076,7 @@ function _field_voltage(
 
     Efd = zeros(length(ts))
     for (ix, t) in enumerate(ts)
-        pid_input = V_ref[ix] + Vs[ix] - Vm[ix]
+        pid_input = V_ref[ix] + V_comp[ix] + Vs[ix] - Vm[ix]
         pi_out, dx_i = pi_block_nonwindup(pid_input, x_i[ix], K_pa, K_ia, Va_min, Va_max)
         pd_out, dx_d = high_pass_mass_matrix(pid_input, x_d[ix], K_da, T_da)
         Va = pi_out + pd_out
@@ -1110,7 +1139,7 @@ function _pss_output(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool = true,
 )
-    return _evaluate_pss_output(name, res, dt, unique_timestamps)
+    return _evaluate_inner_var(V_pss_var, name, res, dt, unique_timestamps)
 end
 
 """
@@ -1129,7 +1158,7 @@ function _pss_output(
     last_state = PSY.get_hysteresis_binary_logic(pss)
     PSY.set_hysteresis_binary_logic!(pss, 1)
     ts, V_pss = try
-        _evaluate_pss_output(name, res, dt, unique_timestamps)
+        _evaluate_inner_var(V_pss_var, name, res, dt, unique_timestamps)
     finally
         PSY.set_hysteresis_binary_logic!(pss, last_state)
     end
@@ -1140,7 +1169,9 @@ function _pss_output(
     return ts, V_pss .* is_on
 end
 
-function _evaluate_pss_output(
+# Series of an inner variable of a generator, from its model at each time
+function _evaluate_inner_var(
+    var::generator_inner_vars,
     name::String,
     res::SimulationResults,
     dt::Union{Nothing, Float64, Vector{Float64}},
@@ -1162,7 +1193,7 @@ function _evaluate_pss_output(
     ω_ref = _ω_ref_series(res, name, ts)
     history(p, t; idxs) = solution(max(t, first(solution.t)); idxs = idxs)
     τm = _input_signal_series(res, name, :τm, ts)
-    x, V_pss = zeros(length(first(solution.u))), zeros(length(ts))
+    x, series = zeros(length(first(solution.u))), zeros(length(ts))
     # A generator that does not measure a frequency has no changes.
     changes = _get_side_changes(_get_wrapper(res, name), get_device(wrapper))
     first_points = [_first_index_after(ts, first(change)) for change in changes]
@@ -1176,9 +1207,9 @@ function _evaluate_pss_output(
         n = searchsortedlast(first_points, k)
         n > 0 && _hold_sides!(wrapper, get_device(wrapper), last(changes[n]))
         device = _evaluate_device(wrapper, res, x; history, t = ts[k])
-        V_pss[k] = device.inner_vars[V_pss_var]
+        series[k] = device.inner_vars[var]
     end
-    return ts, V_pss
+    return ts, series
 end
 
 # Series of the frequency reference of a generator, on the system frequency
@@ -1515,4 +1546,85 @@ function _field_voltage(
     V_E = _compound_source_voltage.(Ref(avr), V, I)
     V_B = _source_voltage.(Ref(avr), V_E, Ifd)
     return ts, V_B .* clamp.(Vm, PSY.get_Vm_lim(avr)...)
+end
+
+function _field_voltage(
+    avr::PSY.ESAC7C,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, Ve = post_proc_state_series(res, (name, :Ve), dt, unique_timestamps)
+    _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
+    return ts, rectified_voltage.(Ve, PSY.get_Kc(avr) .* Ifd)
+end
+
+function _field_voltage(
+    avr::PSY.ESST4C,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, Va = post_proc_state_series(res, (name, :Va), dt, unique_timestamps)
+    _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
+    V, I = _terminal_phasor_series(res, name, dt, unique_timestamps)
+    return ts, clamp.(Va, PSY.get_Va_lim(avr)...) .* _source_voltage.(Ref(avr), V, I, Ifd)
+end
+
+function _field_voltage(
+    avr::PSY.REXS,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, Ve = post_proc_state_series(res, (name, :Ve), dt, unique_timestamps)
+    _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
+    return ts,
+    (PSY.get_speed_flag(avr) ? ω : one.(ω)) .*
+    rectified_voltage.(Ve, PSY.get_Kc(avr) .* Ifd)
+end
+
+function _mechanical_torque(
+    tg::PSY.GGOV3,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    series(state) = post_proc_state_series(res, (name, state), dt, unique_timestamps)
+    ts, ω = series(:ω)
+    P_m =
+        first.(
+            _turbine_power.(
+                Ref(tg),
+                last(series(:x_g3)),
+                last(series(:x_g4)),
+                last(series(:x_g11)),
+                ω,
+            )
+        )
+    device = PSY.get_component(PSY.DynamicGenerator, get_system(res), name)
+    base_ratio = _turbine_base_ratio(tg, PSY.get_base_power(device))
+    return ts, P_m ./ (base_ratio .* ω)
+end
+
+function _mechanical_torque(
+    tg::HydroGovernor,
+    name::String,
+    res::SimulationResults,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool = true,
+)
+    ts, x_gate = post_proc_state_series(res, (name, :x_gate), dt, unique_timestamps)
+    _, x_flow = post_proc_state_series(res, (name, :x_flow), dt, unique_timestamps)
+    _, ω = post_proc_state_series(res, (name, :ω), dt, unique_timestamps)
+    Δω = ω .- _ω_ref_series(res, name, ts)
+    generator = PSY.get_component(PSY.DynamicGenerator, get_system(res), name)
+    ratio = _turbine_base_ratio(tg, PSY.get_base_power(generator))
+    P_m = last.(_hydro_power.(Ref(tg), x_gate, x_flow, Δω))
+    return ts, P_m ./ (ratio .* ω)
 end

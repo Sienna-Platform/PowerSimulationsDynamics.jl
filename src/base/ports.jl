@@ -25,6 +25,9 @@ function Ports(::PSY.ExcitationSystemDynamics)
     return Ports(state_input, inner_input)
 end
 
+# The field voltage of a REXS can depend on the speed
+Ports(::PSY.REXS) = Ports([:ω], [V_pss_var, VI_gen_var, VR_gen_var])
+
 #### Machine Ports ####
 function Ports(::PSY.SynchronousMachineDynamics)
     state_input = [:δ, :ω, :Vf]

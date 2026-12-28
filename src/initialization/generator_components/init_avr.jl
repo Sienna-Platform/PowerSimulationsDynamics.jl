@@ -1056,3 +1056,128 @@ function initialize_avr!(
     avr_states .= (Vt0, Vr10, Vr20, Vm0)
     return
 end
+
+_check_flag(name, parameter, value, options) =
+    value in options || error(
+        "AVR of $name has $parameter = $value. It can be $(join(options, ", ", " or ")).",
+    )
+
+# Input and integral part of a PI controller at rest, with the output `y`
+function _start_regulator(name, gains, y, Kp, Ki)
+    iszero(Ki) || return 0.0, y
+    iszero(Kp) && error("AVR of $name must have $gains above zero.")
+    return y / Kp, 0.0
+end
+
+function initialize_avr!(
+    device_states,
+    ::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{PSY.DynamicGenerator{M, S, A, TG, P}},
+    inner_vars::AbstractVector,
+) where {
+    M <: PSY.SynchronousMachineDynamics,
+    S <: PSY.Shaft,
+    A <: RegulatorExciter,
+    TG <: PSY.TurbineGovernorDynamics,
+    P <: PSY.PowerSystemStabilizerDynamics,
+}
+    avr = PSY.get_excitation_system_dynamics(dynamic_device)
+    V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
+    V_error, states =
+        _start_exciter(avr, V_th, device_states, inner_vars, dynamic_device)
+    PSY.set_V_ref!(avr, V_th + V_error)
+    set_V_ref(dynamic_device, V_th + V_error)
+    device_states[get_local_state_ix(dynamic_device, A)] .= (V_th, states...)
+    return
+end
+
+function _start_exciter(avr::PSY.ESAC7C, _, device_states, inner_vars, dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    _check_flag(name, "SW1_Flag", PSY.get_SW1_Flag(avr), (1, 2))
+    _check_flag(name, "SW2_Flag", PSY.get_SW2_Flag(avr), (1, 2))
+    _check_saturation_points(avr, name)
+    iszero(PSY.get_K_dr(avr)) || _check_positive(name, "T_dr", PSY.get_T_dr(avr))
+    _check_positive(name, "Te", PSY.get_Te(avr))
+    _check_positive(name, "T_f3", PSY.get_T_f3(avr))
+    Efd, Ifd = inner_vars[Vf_var], inner_vars[Xad_Ifd_var]
+    check_start_limits(dynamic_device, "field voltage Vf", Efd, (0.0, Inf))
+    Ve = rectifier_source_voltage(Efd, PSY.get_Kc(avr) * Ifd)
+    V_FE, _ = _exciter_field_current(avr, Ve, Ifd)
+    check_start_limits(dynamic_device, "exciter voltage Ve", Ve, (PSY.get_VE_min(avr), Inf))
+    check_start_limits(
+        dynamic_device,
+        "exciter field current",
+        V_FE,
+        (-Inf, PSY.get_VFE_max(avr)),
+    )
+    supply =
+        _regulator_supply(avr, V_FE, Efd, device_states, inner_vars, dynamic_device)
+    supply > 0.0 || error(
+        "AVR of $name: the supply of the field current regulator is $supply at the start. It must be above zero.",
+    )
+    y_a = V_FE / supply
+    check_start_limits(dynamic_device, "field current regulator", y_a, PSY.get_Va_lim(avr))
+    u_a, Va =
+        _start_regulator(name, "K_pa or K_ia", y_a, PSY.get_K_pa(avr), PSY.get_K_ia(avr))
+    y_r = u_a + PSY.get_K_f1(avr) * Efd + PSY.get_K_f2(avr) * V_FE
+    check_start_limits(dynamic_device, "voltage regulator", y_r, PSY.get_Vr_lim(avr))
+    V_error, Vr =
+        _start_regulator(name, "K_pr or K_ir", y_r, PSY.get_K_pr(avr), PSY.get_K_ir(avr))
+    return V_error, (Vr, V_error, Va, Ve, V_FE)
+end
+
+function _start_exciter(avr::PSY.ESST4C, _, device_states, inner_vars, dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    _check_flag(name, "SW1_Flag", PSY.get_SW1_Flag(avr), (1, 2))
+    Efd = inner_vars[Vf_var]
+    V_B = _present_source_voltage(avr, device_states, inner_vars, dynamic_device)
+    V_B > 0.0 || error(
+        "AVR of $name: the source gives no voltage at the start.",
+    )
+    Va = Efd / V_B
+    check_start_limits(dynamic_device, "bridge", Va, PSY.get_Va_lim(avr))
+    check_start_limits(dynamic_device, "field voltage regulator", Va, PSY.get_Vm_lim(avr))
+    u_m, Vm =
+        _start_regulator(name, "K_pm or K_im", Va, PSY.get_K_pm(avr), PSY.get_K_im(avr))
+    y_r = u_m + min(PSY.get_Kg(avr) * Efd, PSY.get_VG_max(avr))
+    check_start_limits(dynamic_device, "voltage regulator", y_r, PSY.get_Vr_lim(avr))
+    V_error, Vr =
+        _start_regulator(name, "K_pr or K_ir", y_r, PSY.get_K_pr(avr), PSY.get_K_ir(avr))
+    return V_error, (Vr, Vm, Va, PSY.get_Kg(avr) * Efd)
+end
+
+function _start_exciter(avr::PSY.REXS, V_th, device_states, inner_vars, dynamic_device)
+    name = PSY.get_name(dynamic_device)
+    _check_flag(name, "feedback_flag", PSY.get_feedback_flag(avr), (0, 1, 2))
+    _check_flag(name, "limit_flag", PSY.get_limit_flag(avr), (0, 1))
+    _check_saturation_points(avr, name)
+    _check_positive(name, "Te", PSY.get_Te(avr))
+    iszero(PSY.get_Kf(avr)) || _check_positive(name, "Tf", PSY.get_Tf(avr))
+    Efd, Ifd = inner_vars[Vf_var], inner_vars[Xad_Ifd_var]
+    check_start_limits(dynamic_device, "field voltage Vf", Efd, (0.0, Inf))
+    Ve = rectifier_source_voltage(Efd, PSY.get_Kc(avr) * Ifd)
+    V_FE, Sx = _exciter_field_current(avr, Ve, Ifd)
+    Vf_lim = _scale_limits(avr, PSY.get_Vf_lim(avr), V_th, Ve, Sx)
+    Vr_lim = _scale_limits(avr, PSY.get_Vr_lim(avr), V_th, Ve, Sx)
+    V_f = V_FE - _current_compounding(avr, device_states, inner_vars, dynamic_device)
+    check_start_limits(dynamic_device, "bridge", V_f, Vf_lim)
+    u_f, If =
+        _start_regulator(name, "K_ip or K_ii", V_f, PSY.get_K_ip(avr), PSY.get_K_ii(avr))
+    V_r = u_f + PSY.get_Kh(avr) * V_FE
+    check_start_limits(dynamic_device, "regulator output Vr", V_r, Vr_lim)
+    V_error, Vi =
+        _start_regulator(name, "K_vp or K_vi", V_r, PSY.get_K_vp(avr), PSY.get_K_vi(avr))
+    Vi_max = iszero(PSY.get_Vi_max(avr)) ? Inf : PSY.get_Vi_max(avr)
+    check_start_limits(dynamic_device, "regulator input", V_error, (-Vi_max, Vi_max))
+    signal = _feedback_signal(avr, V_r, V_FE, Efd)
+    Vl1 = _lead_lag_start(name, V_r, ("Tc1", PSY.get_Tc1(avr)), ("Tb1", PSY.get_Tb1(avr)))
+    Vl2 = _lead_lag_start(name, V_r, ("Tc2", PSY.get_Tc2(avr)), ("Tb2", PSY.get_Tb2(avr)))
+    Vl3 = _lead_lag_start(
+        name,
+        signal,
+        ("T_f1", PSY.get_T_f1(avr)),
+        ("T_f2", PSY.get_T_f2(avr)),
+    )
+    Vw = iszero(PSY.get_Kf(avr)) ? 0.0 : -PSY.get_Kf(avr) / PSY.get_Tf(avr) * signal
+    return V_error, (Vi, Vl1, Vl2, V_r, If, V_f, Ve, Vl3, Vw)
+end

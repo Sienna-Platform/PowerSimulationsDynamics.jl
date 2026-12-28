@@ -26,6 +26,12 @@ function initialize_dynamic_device!(
     initialize_tg!(device_states, static, op, dynamic_device, initial_inner_vars)
     #Initialize PSS
     initialize_pss!(device_states, static, dynamic_device, initial_inner_vars)
+    _add_start_compensation!(
+        PSY.get_excitation_system_dynamics(dynamic_device),
+        device_states,
+        initial_inner_vars,
+        dynamic_device,
+    )
 
     return device_states
 end

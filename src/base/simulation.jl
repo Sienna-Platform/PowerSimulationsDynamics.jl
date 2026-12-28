@@ -133,6 +133,7 @@ Builds the simulation object and conducts the indexing process.
 `Simulation!` works on `system` itself. It writes the set points of the initial equilibrium in the components, so a later simulation can start with `initialize_simulation = false`. Each new initialization replaces them, so they have no effect on it. All other data stays as it is, and [`Simulation`](@ref) does not change `system` at all. The set points are:
 
 - `P_ref`, `Q_ref`, `V_ref` and `Pfa_ref` of the controls, `Vf` of an `AVRFixed` and `eq_p` of a `BaseMachine`
+- `P_mw_set` of a `GGOV3`
 - `torque_ref` and `B_shunt` of an induction machine
 - the internal voltage and angle of a `Source`, and their bias in a `PeriodicVariableSource`
 - `hysteresis_binary_logic` of a `PSS2C`, which also changes during the simulation
