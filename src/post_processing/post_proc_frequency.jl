@@ -75,7 +75,12 @@ _internal_impedance(
 ) = nothing
 # A grid-forming inverter holds the capacitor voltage behind its virtual impedance.
 _internal_impedance(
-    ::Union{PSY.VirtualInertia, PSY.ActivePowerDroop, PSY.ActiveVirtualOscillator},
+    ::Union{
+        PSY.VirtualInertia,
+        PSY.ActivePowerDroop,
+        PSY.ActiveVirtualOscillator,
+        PSY.ActiveGridFormingControllerA,
+    },
     control::PSY.VoltageModeControl,
     filter::PSY.LCLFilter,
 ) = complex(
@@ -703,26 +708,12 @@ _internal_impedance(::PSY.ActiveOuterBESSController, ::Any, ::Any) = nothing
 # The current of the inverter follows the voltage.
 _internal_impedance(::PSY.ActiveRenewableControllerAD, ::Any, ::Any) = nothing
 
-# The internal voltage behind the coupling impedance turns at the frequency of the droop.
-_internal_impedance(device::PSY.REGFMA1) = _coupling_impedance(device)
-
-function compute_frequency(
-    res::SimulationResults,
-    device::PSY.REGFMA1,
-    dt::Union{Nothing, Float64, Vector{Float64}},
-    unique_timestamps::Bool,
-)
-    name = PSY.get_name(device)
-    state(s) = post_proc_state_series(res, (name, s), dt, unique_timestamps)
-    ts, Pinv = state(:Pinv)
-    _, x_Pmax = state(:x_Pmax)
-    _, x_Pmin = state(:x_Pmin)
-    P_ref = _reference_series(res, name, :P_ref, PSY.get_P_ref(device), ts)
-    ω0 = _frequency_ref_pu(device, PSY.get_frequency(get_system(res)))
-    ω_ref = _reference_series(res, name, :ω_ref, ω0, ts)
-    Δω = first.(_frequency_droop.(Ref(device), Pinv, x_Pmax, x_Pmin, P_ref))
-    return ts, ω_ref .+ Δω
-end
+# The internal voltage behind the filter turns at the frequency of the droop.
+_internal_impedance(
+    ::PSY.ActiveGridFormingControllerA,
+    ::PSY.GridFormingVoltageControllerA,
+    filter::PSY.RLFilter,
+) = _source_impedance(filter)
 
 _internal_impedance(device::PSY.REGFMB1) = complex(PSY.get_Re(device), PSY.get_XL(device))
 

@@ -134,4 +134,7 @@ function initialize_filter!(
     return
 end
 
-_source_current(::PSY.RenewableEnergyConverterTypeC, V_cnv) = zero(V_cnv)
+_source_current(
+    ::Union{PSY.RenewableEnergyConverterTypeC, PSY.GridFormingConverter},
+    V_cnv,
+) = zero(V_cnv)

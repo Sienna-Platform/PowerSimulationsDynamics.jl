@@ -352,7 +352,10 @@ end
 
 @testset "The Jacobian tests have the grid-forming, compound source and weak grid models" begin
     types = (
-        PSY.REGFMA1,
+        PSY.ActiveGridFormingControllerA,
+        PSY.ReactiveGridFormingControllerA,
+        PSY.GridFormingVoltageControllerA,
+        PSY.GridFormingConverter,
         PSY.REGFMB1,
         PSY.ESST3A,
         PSY.RenewableEnergyConverterTypeC,

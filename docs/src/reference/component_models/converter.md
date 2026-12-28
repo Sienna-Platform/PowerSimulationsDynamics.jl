@@ -107,6 +107,11 @@ Choices where the memo is open or other documents differ:
   - The reactive current has the sign -1 in the source voltage, as at PowerWorld.
     The memo leaves it out.
 
+## Grid-Forming Converter (REGFM_A1) `PowerSystems.GridFormingConverter`
+
+A voltage source behind the impedance of its `RLFilter`, with a transient limit of the current.
+See [Droop Control (REGFM_A1)](@ref).
+
 ## Lag of the Voltage
 
 Two models are current sources that follow the voltage of their bus:

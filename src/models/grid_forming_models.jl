@@ -1,10 +1,15 @@
 # Half width of the band around `ImaxF` where the limit is smooth, as a share of `ImaxF`
 const CURRENT_LIMIT_BAND = 1e-3
 
+_transient_current_limit(device::PSY.REGFMB1) = PSY.get_ImaxF(device)
+_transient_current_limit(device::PSY.DynamicInverter) =
+    PSY.get_ImaxF(PSY.get_converter(device))
+
 # The limit cuts the magnitude of the current and keeps its angle. Zero means no limit.
 # In the band the slope goes from 1 to 0, so a solver can follow a current that moves across it.
 function _limited_source_current(device, E, δ, V_R, V_I)
-    R, X, I_max = PSY.get_Re(device), PSY.get_XL(device), PSY.get_ImaxF(device)
+    R, X = reim(_internal_impedance(device))
+    I_max = _transient_current_limit(device)
     ΔV_R = E * cos(δ) - V_R
     ΔV_I = E * sin(δ) - V_I
     Z2 = R^2 + X^2
@@ -34,125 +39,210 @@ function _power_limiter(
 end
 
 # Figure 3 (a): frequency deviation in per unit
-function _frequency_droop(device::PSY.REGFMA1, Pinv, x_Pmax, x_Pmin, P_ref)
+function _frequency_droop(
+    control::PSY.ActiveGridFormingControllerA,
+    Pinv,
+    x_Pmax,
+    x_Pmin,
+    P_ref,
+)
     y, dx_max_dt, dx_min_dt = _power_limiter(
         Pinv,
         x_Pmax,
         x_Pmin,
-        PSY.get_P_lim(device),
-        PSY.get_kppmax(device),
-        PSY.get_kipmax(device),
+        PSY.get_P_lim(control),
+        PSY.get_kppmax(control),
+        PSY.get_kipmax(control),
     )
-    return PSY.get_mp(device) * (P_ref - Pinv) + y, dx_max_dt, dx_min_dt
+    return PSY.get_mp(control) * (P_ref - Pinv) + y, dx_max_dt, dx_min_dt
 end
 
 # Figure 3 (b), up to the switch of VFlag
-function _voltage_droop(device::PSY.REGFMA1, Qinv, x_Qmax, x_Qmin, V_ref, Q_ref)
+function _voltage_droop(
+    control::PSY.ReactiveGridFormingControllerA,
+    Qinv,
+    x_Qmax,
+    x_Qmin,
+    V_ref,
+    Q_ref,
+)
     y, dx_max_dt, dx_min_dt = _power_limiter(
         Qinv,
         x_Qmax,
         x_Qmin,
-        PSY.get_Q_lim(device),
-        PSY.get_kpqmax(device),
-        PSY.get_kiqmax(device),
+        PSY.get_Q_lim(control),
+        PSY.get_kpqmax(control),
+        PSY.get_kiqmax(control),
     )
-    return V_ref + PSY.get_mq(device) * (Q_ref - Qinv) + y, dx_max_dt, dx_min_dt
+    return V_ref + PSY.get_mq(control) * (Q_ref - Qinv) + y, dx_max_dt, dx_min_dt
 end
 
-get_inner_vars_count(::PSY.REGFMA1) = 0
+##################### Droop control of REGFM_A1, in the parts of an inverter #####################
 
-function device_mass_matrix_entries!(
-    mass_matrix::AbstractArray,
-    wrapper::DynamicWrapper{PSY.REGFMA1},
+# Voltage and current where the outer control measures them
+_measured_phasors(::PSY.RLFilter, device_states, inner_vars, dynamic_device) = (
+    complex(inner_vars[Vr_filter_var], inner_vars[Vi_filter_var]),
+    complex(inner_vars[Ir_filter_var], inner_vars[Ii_filter_var]),
 )
-    device = get_device(wrapper)
-    global_index = get_global_index(wrapper)
-    mass_matrix[global_index[:Pinv], global_index[:Pinv]] = PSY.get_TPf(device)
-    mass_matrix[global_index[:Qinv], global_index[:Qinv]] = PSY.get_TQf(device)
-    mass_matrix[global_index[:Vinv], global_index[:Vinv]] = PSY.get_TVf(device)
-    return
+
+function _measured_phasors(::PSY.LCLFilter, device_states, inner_vars, dynamic_device)
+    ix = get_local_state_ix(dynamic_device, PSY.LCLFilter)
+    return complex(device_states[ix[3]], device_states[ix[4]]),
+    complex(device_states[ix[5]], device_states[ix[6]])
 end
 
-function device!(
-    device_states::AbstractArray{T},
-    output_ode::AbstractArray{T},
-    voltage_r::T,
-    voltage_i::T,
-    current_r::AbstractArray{T},
-    current_i::AbstractArray{T},
-    global_vars::AbstractArray{T},
-    ::AbstractArray{T},
-    wrapper::DynamicWrapper{PSY.REGFMA1},
-    h,
-    t,
-) where {T <: ACCEPTED_REAL_TYPES}
-    if get_connection_status(wrapper) < 1.0
-        output_ode .= .-device_states
-        return
-    end
-    device = get_device(wrapper)
-    ω_sys = global_vars[GLOBAL_VAR_SYS_FREQ_INDEX]
-    ω0 = 2 * π * get_system_base_frequency(wrapper)
+mass_matrix_outer_entries!(
+    mass_matrix,
+    outer::GridFormingOuterControlA,
+    global_index::ImmutableDict{Symbol, Int64},
+) = _set_masses!(
+    mass_matrix,
+    global_index,
+    :p_oc => PSY.get_TPf(get_active_power_control(outer)),
+    :q_oc => PSY.get_TQf(get_reactive_power_control(outer)),
+)
 
-    Pinv, Qinv, Vinv, δ_droop = @view device_states[1:4]
-    x_Pmax, x_Pmin, x_Qmax, x_Qmin = @view device_states[5:8]
+mass_matrix_inner_entries!(
+    mass_matrix,
+    control::PSY.GridFormingVoltageControllerA,
+    global_index::ImmutableDict{Symbol, Int64},
+) = _set_masses!(mass_matrix, global_index, :Vt_filt => PSY.get_TVf(control))
 
-    # Droops with the power limits
-    Δω, dx_Pmax_dt, dx_Pmin_dt =
-        _frequency_droop(device, Pinv, x_Pmax, x_Pmin, get_P_ref(wrapper))
-    V_cmd, dx_Qmax_dt, dx_Qmin_dt = _voltage_droop(
-        device,
-        Qinv,
+# States of the active and of the reactive power control
+function _split_outer(x, dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, GridFormingOuterControlA)
+    return view(x, view(local_ix, 1:4)), view(x, view(local_ix, 5:7))
+end
+
+function _voltage_droop(dynamic_device::DynamicWrapper{<:DroopInverterA}, states)
+    q_oc, x_Qmax, x_Qmin = states
+    return _voltage_droop(
+        PSY.get_reactive_power_control(dynamic_device),
+        q_oc,
         x_Qmax,
         x_Qmin,
-        get_V_ref(wrapper),
-        get_Q_ref(wrapper),
+        get_V_ref(dynamic_device),
+        get_Q_ref(dynamic_device),
     )
+end
 
-    # Internal voltage
-    E_min, E_max = PSY.get_E_lim(device)
-    if PSY.get_VFlag(device)
-        E, output_ode[9] = _limited_pi(
-            V_cmd - Vinv,
-            device_states[9],
-            PSY.get_kpv(device),
-            PSY.get_kiv(device),
-            E_min,
-            E_max,
-        )
-    else
-        E = clamp(V_cmd, E_min, E_max)
+# Magnitude of the internal voltage, and the derivative of its integrator with `VFlag = true`
+function _internal_voltage(control::PSY.GridFormingVoltageControllerA, states, V_cmd)
+    E_min, E_max = PSY.get_E_lim(control)
+    PSY.get_VFlag(control) || return clamp(V_cmd, E_min, E_max), zero(V_cmd)
+    return _limited_pi(
+        V_cmd - states[1],
+        states[2],
+        PSY.get_kpv(control),
+        PSY.get_kiv(control),
+        E_min,
+        E_max,
+    )
+end
+
+# The current follows the controls without a delay, so it comes before their equations.
+function _update_inner_vars!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ω_sys::ACCEPTED_REAL_TYPES,
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{<:REGFMA1Inverter},
+)
+    active_states, reactive_states = _split_outer(device_states, dynamic_device)
+    inner_ix = get_local_state_ix(dynamic_device, PSY.GridFormingVoltageControllerA)
+    V_cmd, _, _ = _voltage_droop(dynamic_device, reactive_states)
+    E, _ = _internal_voltage(
+        PSY.get_inner_control(dynamic_device),
+        view(device_states, inner_ix),
+        V_cmd,
+    )
+    V_r, V_i = inner_vars[Vr_inv_var], inner_vars[Vi_inv_var]
+    device = get_device(dynamic_device)
+    I = complex(_limited_source_current(device, E, active_states[1], V_r, V_i)...)
+
+    # The filter gets the source voltage that gives this current.
+    V_cnv = complex(V_r, V_i) + _internal_impedance(device) * I
+    inner_vars[Vr_cnv_var], inner_vars[Vi_cnv_var] = real(V_cnv), imag(V_cnv)
+    inner_vars[Vr_filter_var], inner_vars[Vi_filter_var] = V_r, V_i
+    for (r, i) in (
+        (Ir_cnv_var, Ii_cnv_var),
+        (Ir_filter_var, Ii_filter_var),
+        (Ir_inv_var, Ii_inv_var),
+    )
+        inner_vars[r], inner_vars[i] = real(I), imag(I)
     end
-
-    # The measurements see the current after its limit
-    ω = Δω + get_ω_ref(wrapper)
-    V_t = complex(voltage_r, voltage_i)
-    I = complex(_limited_source_current(device, E, δ_droop, voltage_r, voltage_i)...)
-    S = V_t * conj(I)
-    P, Q, V = real(S), imag(S), _magnitude(V_t)
-
-    output_ode[1] = low_pass_mass_matrix(P, Pinv, 1.0, PSY.get_TPf(device))[2]
-    output_ode[2] = low_pass_mass_matrix(Q, Qinv, 1.0, PSY.get_TQf(device))[2]
-    output_ode[3] = low_pass_mass_matrix(V, Vinv, 1.0, PSY.get_TVf(device))[2]
-    output_ode[4] = ω0 * (ω - ω_sys)
-    output_ode[5] = dx_Pmax_dt
-    output_ode[6] = dx_Pmin_dt
-    output_ode[7] = dx_Qmax_dt
-    output_ode[8] = dx_Qmin_dt
-
-    base_power_ratio = PSY.get_base_power(device) / get_system_base_power(wrapper)
-    current_r[1] += real(I) * base_power_ratio
-    current_i[1] += imag(I) * base_power_ratio
     return
 end
 
-_coupling_impedance(device::PSY.REGFMA1) = complex(PSY.get_Re(device), PSY.get_XL(device))
+function mdl_outer_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ω_sys::ACCEPTED_REAL_TYPES,
+    dynamic_device::DynamicWrapper{<:DroopInverterA},
+    h,
+    t,
+)
+    active = PSY.get_active_power_control(dynamic_device)
+    reactive = PSY.get_reactive_power_control(dynamic_device)
+    active_states, reactive_states = _split_outer(device_states, dynamic_device)
+    active_ode, reactive_ode = _split_outer(output_ode, dynamic_device)
+    θ_oc, p_oc, x_Pmax, x_Pmin = active_states
+    filter = PSY.get_filter(dynamic_device)
+    V, I = _measured_phasors(filter, device_states, inner_vars, dynamic_device)
+    S = V * conj(I)
+
+    Δω, active_ode[3], active_ode[4] =
+        _frequency_droop(active, p_oc, x_Pmax, x_Pmin, get_P_ref(dynamic_device))
+    ω_oc = Δω + get_ω_ref(dynamic_device)
+    ω0 = 2 * π * get_system_base_frequency(dynamic_device)
+    active_ode[1] = ω0 * (ω_oc - ω_sys)
+    active_ode[2] = low_pass_mass_matrix(real(S), p_oc, 1.0, PSY.get_TPf(active))[2]
+
+    q_oc = reactive_states[1]
+    V_cmd, reactive_ode[2], reactive_ode[3] =
+        _voltage_droop(dynamic_device, reactive_states)
+    reactive_ode[1] = low_pass_mass_matrix(imag(S), q_oc, 1.0, PSY.get_TQf(reactive))[2]
+
+    inner_vars[θ_oc_var] = θ_oc
+    inner_vars[ω_oc_var] = ω_oc
+    inner_vars[V_oc_var] = V_cmd
+    return
+end
+
+function mdl_inner_ode!(
+    device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    inner_vars::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    dynamic_device::DynamicWrapper{<:REGFMA1Inverter},
+    h,
+    t,
+)
+    control = PSY.get_inner_control(dynamic_device)
+    local_ix = get_local_state_ix(dynamic_device, PSY.GridFormingVoltageControllerA)
+    states, ode = view(device_states, local_ix), view(output_ode, local_ix)
+    V = _magnitude(complex(inner_vars[Vr_filter_var], inner_vars[Vi_filter_var]))
+    ode[1] = low_pass_mass_matrix(V, states[1], 1.0, PSY.get_TVf(control))[2]
+    if PSY.get_VFlag(control)
+        _, ode[2] = _internal_voltage(control, states, inner_vars[V_oc_var])
+    end
+    return
+end
+
+# `_update_inner_vars!` gives the voltage and the current of this converter.
+mdl_converter_ode!(
+    ::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ::AbstractArray{<:ACCEPTED_REAL_TYPES},
+    ::DynamicWrapper{<:REGFMA1Inverter},
+    h,
+    t,
+) = nothing
 
 # The frequency of the droop is not a state, so it cannot turn the frame of the network.
-_get_frequency_state(::DynamicWrapper{PSY.REGFMA1}) = 0
+_get_frequency_state(::DynamicWrapper{<:DroopInverterA}) = 0
 
-_get_angle_state(wrapper::DynamicWrapper{PSY.REGFMA1}) =
-    get_global_index(wrapper)[:δ_droop]
+########################## Virtual synchronous machine REGFM_B1 ##################################
 
 # Without a delay of the current, its limit depends on the current that it limits, and the equations
 # have no continuous solution.

@@ -441,6 +441,10 @@ PSY.get_converter(wrapper::DynamicWrapper{<:PSY.DynamicInverter}) =
     PSY.get_converter(wrapper.device)
 get_outer_control(wrapper::DynamicWrapper{T}) where {T <: PSY.DynamicInverter} =
     get_outer_control(wrapper.device)
+PSY.get_active_power_control(wrapper::DynamicWrapper{<:PSY.DynamicInverter}) =
+    PSY.get_active_power_control(wrapper.device)
+PSY.get_reactive_power_control(wrapper::DynamicWrapper{<:PSY.DynamicInverter}) =
+    PSY.get_reactive_power_control(wrapper.device)
 PSY.get_inner_control(wrapper::DynamicWrapper{<:PSY.DynamicInverter}) =
     PSY.get_inner_control(wrapper.device)
 PSY.get_dc_source(wrapper::DynamicWrapper{<:PSY.DynamicInverter}) =
@@ -840,7 +844,8 @@ _start_Q_ref(control::PSY.ReactiveRenewableControllerAD, _, _, _, _) =
     PSY.get_Q_ref(control)
 
 # Without initialization, the start uses the references of the component, as `Q_ref` can be zero.
-_start_Q_ref(device::PSY.REGFMA1, static, op, ω_ref) = PSY.get_Q_ref(device)
+_start_Q_ref(control::PSY.ReactiveGridFormingControllerA, _, _, _, _) =
+    PSY.get_Q_ref(control)
 
 # Without initialization, the start uses the references of the component, as `Q_ref` can be zero.
 _start_Q_ref(device::PSY.REGFMB1, static, op, ω_ref) = PSY.get_Q_ref(device)

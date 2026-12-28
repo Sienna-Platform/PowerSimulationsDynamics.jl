@@ -10,7 +10,7 @@ end
 
 # The initialization has no limit in its equations, so a start must be below the band.
 function _check_initial_current(device, I)
-    I_start = (1 - CURRENT_LIMIT_BAND) * PSY.get_ImaxF(device)
+    I_start = (1 - CURRENT_LIMIT_BAND) * _transient_current_limit(device)
     (iszero(I_start) || I <= I_start) && return
     throw(
         IS.ConflictingInputsError(
@@ -30,35 +30,95 @@ function _set_references!(wrapper::DynamicWrapper, P_ref, V_ref, Q_ref)
     return
 end
 
-function initialize_dynamic_device!(
-    wrapper::DynamicWrapper{PSY.REGFMA1},
-    static::PSY.StaticInjection,
-    op::OperatingPoint,
-    ::AbstractVector,
+function initialize_outer!(
+    device_states,
+    ::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{<:DroopInverterA},
+    inner_vars::AbstractVector,
 )
-    device = get_device(wrapper)
-    P0, Q0 = get_model_power(op, static)
-    Vm, θ = get_voltage(op, PSY.get_bus(static))
-    V0 = Vm * cis(θ)
-    I0 = conj(complex(P0, Q0) / V0)
-    E0 = V0 + _coupling_impedance(device) * I0
+    active = PSY.get_active_power_control(dynamic_device)
+    reactive = PSY.get_reactive_power_control(dynamic_device)
+    filter = PSY.get_filter(dynamic_device)
+    V0, I0 = _measured_phasors(filter, device_states, inner_vars, dynamic_device)
+    P0, Q0 = reim(V0 * conj(I0))
+    θ0 = angle(complex(inner_vars[Vr_cnv_var], inner_vars[Vi_cnv_var]))
+    device = get_device(dynamic_device)
+    _check_initial_value(device, "active power", P0, PSY.get_P_lim(active))
+    _check_initial_value(device, "reactive power", Q0, PSY.get_Q_lim(reactive))
 
-    _check_initial_value(device, "active power", P0, PSY.get_P_lim(device))
-    _check_initial_value(device, "reactive power", Q0, PSY.get_Q_lim(device))
-    _check_initial_value(device, "internal voltage", abs(E0), PSY.get_E_lim(device))
-    _check_initial_current(device, abs(I0))
+    Q_ref = PSY.get_QVFlag(reactive) ? 0.0 : Q0
+    PSY.set_P_ref!(active, P0)
+    set_P_ref(dynamic_device, P0)
+    PSY.set_Q_ref!(reactive, Q_ref)
+    set_Q_ref(dynamic_device, Q_ref)
 
-    V_control = PSY.get_VFlag(device) ? Vm : abs(E0)
-    Q_ref = PSY.get_QVFlag(device) ? 0.0 : Q0
-    V_ref = V_control + PSY.get_mq(device) * (Q0 - Q_ref)
-    _set_references!(wrapper, P0, V_ref, Q_ref)
+    local_ix = get_local_state_ix(dynamic_device, GridFormingOuterControlA)
+    device_states[local_ix] .= (θ0, P0, 0.0, 0.0, Q0, 0.0, 0.0)
+    inner_vars[P_ES_var] = P0
+    inner_vars[θ_oc_var] = θ0
+    inner_vars[ω_oc_var] = get_ω_ref(dynamic_device)
+    return
+end
 
-    device_states = zeros(PSY.get_n_states(device))
-    device_states[1:4] .= (P0, Q0, Vm, angle(E0))
-    if PSY.get_VFlag(device)
-        device_states[9] = abs(E0)
+# Set the reference that gives the voltage command `V_cmd` at the start.
+function _set_voltage_reference!(dynamic_device, outer::OuterControl, outer_states, V_cmd)
+    set_V_ref(dynamic_device, V_cmd)
+    PSY.set_V_ref!(get_reactive_power_control(outer), V_cmd)
+    return
+end
+
+function _set_voltage_reference!(
+    dynamic_device,
+    outer::GridFormingOuterControlA,
+    outer_states,
+    V_cmd,
+)
+    reactive = get_reactive_power_control(outer)
+    V_ref = V_cmd - PSY.get_mq(reactive) * (get_Q_ref(dynamic_device) - outer_states[5])
+    set_V_ref(dynamic_device, V_ref)
+    PSY.set_V_ref!(reactive, V_ref)
+    return
+end
+
+function initialize_converter!(
+    device_states,
+    ::PSY.StaticInjection,
+    ::OperatingPoint,
+    dynamic_device::DynamicWrapper{<:REGFMA1Inverter},
+    inner_vars::AbstractVector,
+)
+    I0 = complex(inner_vars[Ir_cnv_var], inner_vars[Ii_cnv_var])
+    _check_initial_current(get_device(dynamic_device), abs(I0))
+    return
+end
+
+function initialize_inner!(
+    device_states,
+    ::PSY.StaticInjection,
+    dynamic_device::DynamicWrapper{<:REGFMA1Inverter},
+    inner_vars::AbstractVector,
+)
+    control = PSY.get_inner_control(dynamic_device)
+    Vm = abs(complex(inner_vars[Vr_filter_var], inner_vars[Vi_filter_var]))
+    E0 = abs(complex(inner_vars[Vr_cnv_var], inner_vars[Vi_cnv_var]))
+    _check_initial_value(
+        get_device(dynamic_device),
+        "internal voltage",
+        E0,
+        PSY.get_E_lim(control),
+    )
+    V_cmd = PSY.get_VFlag(control) ? Vm : E0
+    outer = get_outer_control(dynamic_device)
+    outer_states = view(device_states, get_local_state_ix(dynamic_device, OuterControl))
+    _set_voltage_reference!(dynamic_device, outer, outer_states, V_cmd)
+    inner_vars[V_oc_var] = V_cmd
+
+    local_ix = get_local_state_ix(dynamic_device, PSY.GridFormingVoltageControllerA)
+    device_states[local_ix[1]] = Vm
+    if PSY.get_VFlag(control)
+        device_states[local_ix[2]] = E0
     end
-    return device_states
+    return
 end
 
 function initialize_dynamic_device!(

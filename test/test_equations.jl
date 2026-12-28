@@ -501,7 +501,7 @@ const TRIP_CASES = (
         "unit",
     ),
     (CSVGN1, equation_inverter, add_svc!, "unit"),
-    (PSY.REGFMA1, gfm_for, no_change!, "generator-102-1"),
+    (DynamicInverter, gfm_for, no_change!, "generator-102-1"),
     (PSY.REGFMB1, b1_for, no_change!, "generator-102-1"),
 )
 
@@ -1245,6 +1245,13 @@ push!(
     FRAME_CASES,
     "REGFM_B1" => () -> build_equation_case(b1_for),
     "REGFM_A1" => () -> build_equation_case(gfm_for),
+    "droop of REGFM_A1 with VoltageModeControl" =>
+        () -> frame_inverter(;
+            NamedTuple{(:active_power_control, :reactive_power_control)}(
+                gfm_controls(gfm_parameters(; P_lim = (min = 0.0, max = 5.0))),
+            )...,
+            reference_frame_rotation = no_pll(),
+        ),
     "REGFM_B1 with the PLL in the droop" =>
         () -> build_equation_case(generator -> b1_for(generator; wFlag = true)),
     # The unit at the reference bus carries 1.0 pu before the load step.

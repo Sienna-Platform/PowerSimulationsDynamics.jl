@@ -206,5 +206,8 @@ function _make_algebraic_buses(
     return buses[is_differentiated], buses[.!is_differentiated]
 end
 
+# This converter is a voltage source behind its filter.
+_hides_voltage(::PSY.RLFilter, ::DynamicWrapper{<:REGFMA1Inverter}, mass_matrix) = false
+
 # The current is a state, so it does not set the voltage of a bus without other elements.
 _hides_voltage(::PSY.RLFilter, ::DynamicWrapper{<:REGCInverter}, mass_matrix) = true

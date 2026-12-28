@@ -132,6 +132,26 @@ const BESSInverter = PSY.DynamicInverter{
     PSY.ReactiveOuterBESSController,
 }
 
+const GridFormingOuterControlA =
+    OuterControl{PSY.ActiveGridFormingControllerA, PSY.ReactiveGridFormingControllerA}
+
+const DroopInverterA = PSY.DynamicInverter{
+    <:PSY.Converter,
+    PSY.ActiveGridFormingControllerA,
+    PSY.ReactiveGridFormingControllerA,
+}
+
+# The complete REGFM_A1
+const REGFMA1Inverter = PSY.DynamicInverter{
+    PSY.GridFormingConverter,
+    PSY.ActiveGridFormingControllerA,
+    PSY.ReactiveGridFormingControllerA,
+    PSY.GridFormingVoltageControllerA,
+    <:PSY.DCSource,
+    <:PSY.ReferenceFrameRotation,
+    PSY.RLFilter,
+}
+
 const REGCInverter = PSY.DynamicInverter{
     PSY.RenewableEnergyConverterTypeC,
     <:PSY.ActivePowerControl,

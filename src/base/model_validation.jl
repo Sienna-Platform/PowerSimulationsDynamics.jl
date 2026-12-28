@@ -396,29 +396,52 @@ end
 
 _command_limit(control::PSY.RECurrentControlD) = PSY.get_I_max(control)
 
-# The parts of REEC_D work only together, and also those of the battery control.
+# These controls work only with their own pair.
+const PairedActiveControl = Union{
+    PSY.ActiveRenewableControllerAD,
+    PSY.ActiveOuterBESSController,
+    PSY.ActiveGridFormingControllerA,
+}
+const PairedReactiveControl = Union{
+    PSY.ReactiveRenewableControllerAD,
+    PSY.ReactiveOuterBESSController,
+    PSY.ReactiveGridFormingControllerA,
+}
+
 _works_with(::PSY.ActiveRenewableControllerAD, ::PSY.ReactiveRenewableControllerAD) = true
 
-_works_with(
-    ::Union{PSY.ActiveRenewableControllerAD, PSY.ActiveOuterBESSController},
-    ::PSY.ReactivePowerControl,
-) = false
+_works_with(::PSY.ActiveGridFormingControllerA, ::PSY.ReactiveGridFormingControllerA) = true
 
-_works_with(
-    ::PSY.ActivePowerControl,
-    ::Union{PSY.ReactiveRenewableControllerAD, PSY.ReactiveOuterBESSController},
-) = false
+_works_with(::PairedActiveControl, ::PSY.ReactivePowerControl) = false
 
-_works_with(
-    ::Union{PSY.ActiveRenewableControllerAD, PSY.ActiveOuterBESSController},
-    ::Union{PSY.ReactiveRenewableControllerAD, PSY.ReactiveOuterBESSController},
-) = false
+_works_with(::PSY.ActivePowerControl, ::PairedReactiveControl) = false
+
+_works_with(::PairedActiveControl, ::PairedReactiveControl) = false
 
 _gives_references(::PSY.ActiveRenewableControllerAD, ::PSY.RECurrentControlD) = true
 
-_gives_references(::PSY.ActiveRenewableControllerAD, ::PSY.InnerControl) = false
+# The droop of REGFM_A1 gives a voltage, so it also works with VoltageModeControl.
+_gives_references(::PSY.ActiveGridFormingControllerA, ::PSY.VoltageModeControl) = true
 
-_gives_references(::PSY.ActivePowerControl, ::PSY.RECurrentControlD) = false
+_gives_references(
+    ::PSY.ActiveGridFormingControllerA,
+    ::PSY.GridFormingVoltageControllerA,
+) = true
+
+_gives_references(
+    ::Union{PSY.ActiveRenewableControllerAD, PSY.ActiveGridFormingControllerA},
+    ::PSY.InnerControl,
+) = false
+
+_gives_references(
+    ::PSY.ActivePowerControl,
+    ::Union{PSY.RECurrentControlD, PSY.GridFormingVoltageControllerA},
+) = false
+
+_gives_references(
+    ::Union{PSY.ActiveRenewableControllerAD, PSY.ActiveGridFormingControllerA},
+    ::Union{PSY.RECurrentControlD, PSY.GridFormingVoltageControllerA},
+) = false
 
 function _check_inverter_data(outer::RECDOuterControl, device::PSY.DynamicInverter)
     name = PSY.get_name(device)
@@ -492,17 +515,17 @@ end
 
 _source_impedance(filter::PSY.RLFilter) = complex(PSY.get_rf(filter), PSY.get_lf(filter))
 
-_check_source_impedance(::PSY.Filter, name) = throw(
+_check_source_impedance(::PSY.Filter, converter, name) = throw(
     IS.ConflictingInputsError(
-        "Device $name: the converter RenewableEnergyConverterTypeC needs an RLFilter, which holds its source impedance.",
+        "Device $name: the converter $(nameof(typeof(converter))) needs an RLFilter, which holds its source impedance.",
     ),
 )
 
-function _check_source_impedance(filter::PSY.RLFilter, name)
+function _check_source_impedance(filter::PSY.RLFilter, converter, name)
     iszero(_source_impedance(filter)) || return
     throw(
         IS.ConflictingInputsError(
-            "Device $name: the converter RenewableEnergyConverterTypeC needs a source impedance above zero in its RLFilter.",
+            "Device $name: the converter $(nameof(typeof(converter))) needs a source impedance above zero in its RLFilter.",
         ),
     )
 end
@@ -517,7 +540,7 @@ function _check_inverter_data(
     device::PSY.DynamicInverter,
 )
     name = PSY.get_name(device)
-    _check_source_impedance(PSY.get_filter(device), name)
+    _check_source_impedance(PSY.get_filter(device), converter, name)
     for (field, limits) in
         (("w_lim", PSY.get_w_lim(converter)), ("Iqr_lims", PSY.get_Iqr_lims(converter)))
         limits.min <= 0.0 <= limits.max || throw(
@@ -532,6 +555,26 @@ function _check_inverter_data(
     return
 end
 
+function _check_inverter_data(
+    converter::PSY.GridFormingConverter,
+    device::PSY.DynamicInverter,
+)
+    name, filter = PSY.get_name(device), PSY.get_filter(device)
+    _check_source_impedance(filter, converter, name)
+    PSY.get_lf(filter) > 0.0 || throw(
+        IS.ConflictingInputsError(
+            "Device $name: the converter GridFormingConverter needs a reactance `lf` above zero in its RLFilter.",
+        ),
+    )
+    return
+end
+
+_takes_commands(::PSY.GridFormingConverter, ::PSY.GridFormingVoltageControllerA) = true
+
+_takes_commands(::PSY.GridFormingConverter, ::PSY.InnerControl) = false
+
+_takes_commands(::PSY.Converter, ::PSY.GridFormingVoltageControllerA) = false
+
 _label(device) = "$(nameof(typeof(device))) $(PSY.get_name(device))"
 
 function _check_parameter(device, is_right::Bool, text)
@@ -544,8 +587,6 @@ _check_coupling_reactance(device) = _check_parameter(
     PSY.get_XL(device) > 0.0,
     "a coupling reactance `XL` above zero",
 )
-
-is_valid(device::PSY.REGFMA1) = _check_coupling_reactance(device)
 
 function is_valid(device::PSY.REGFMB1)
     _check_coupling_reactance(device)

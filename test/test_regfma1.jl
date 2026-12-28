@@ -119,11 +119,11 @@ gfm_event(kind, sys, p; start = GFM_START) =
         @test gfm_start_residual(sim) < 1e-9
         start = read_initial_conditions(sim)[GFM]
         @test length(start) == (VFlag ? 9 : 8)
-        @test start[:Pinv] ≈ 0.6 atol = 1e-8
-        @test start[:Qinv] ≈ 0.13741710 atol = 1e-8
+        @test start[:p_oc] ≈ 0.6 atol = 1e-8
+        @test start[:q_oc] ≈ 0.13741710 atol = 1e-8
         @test all(iszero(start[s]) for s in (:x_Pmax, :x_Pmin, :x_Qmax, :x_Qmin))
         θ = -angle(1.0 + im * GFM_XG / 2 * GFM_START.I)
-        @test start[:δ_droop] - θ ≈ 0.20254221 atol = 1e-8
+        @test start[:θ_oc] - θ ≈ 0.20254221 atol = 1e-8
         VFlag && @test start[:x_E] ≈ 1.04394395 atol = 1e-8
 
         references = PSID.get_setpoints(sim)[GFM]
@@ -242,8 +242,8 @@ function run_limit(signal, step; start = GFM_START, kwargs...)
     series = gfm_series(res)
     k = findfirst(≈(10.0), series.ts)
     # At rest, the filters show the current of the simulation, not that of the post-processing.
-    @test gfm_state(res, :Pinv)[k] ≈ series.P[k] atol = 1e-7
-    @test gfm_state(res, :Qinv)[k] ≈ series.Q[k] atol = 1e-7
+    @test gfm_state(res, :p_oc)[k] ≈ series.P[k] atol = 1e-7
+    @test gfm_state(res, :q_oc)[k] ≈ series.Q[k] atol = 1e-7
     return res, series, map(x -> x[k], series), k, u[signal] + step
 end
 
@@ -329,7 +329,7 @@ end
     end
 end
 
-@testset "The current limit of REGFMA1 is smooth" begin
+@testset "The current limit of REGFM_A1 is smooth" begin
     test_smooth_current_limit(gfm_unit(infinite_bus_case()))
     test_jacobians_in_the_band(infinite_bus_case())
     test_start_at_the_smooth_limit(ImaxF -> infinite_bus_case(; ImaxF))
@@ -369,7 +369,7 @@ end
 
 const GFM_BATTERY = (min = -0.9, max = 0.9)
 
-@testset "A battery with REGFMA1 starts at P = $P, VFlag = $VFlag" for P in (-0.6, 0.6),
+@testset "A battery with REGFM_A1 starts at P = $P, VFlag = $VFlag" for P in (-0.6, 0.6),
     VFlag in (true, false)
 
     start = gfm_start(P)
@@ -379,8 +379,8 @@ const GFM_BATTERY = (min = -0.9, max = 0.9)
         states = read_initial_conditions(sim)[GFM]
         E = start.V + 0.15im * start.I
         θ = -angle(1.0 + im * GFM_XG / 2 * start.I)
-        @test states[:Pinv] ≈ P atol = 1e-8
-        @test states[:δ_droop] - θ ≈ angle(E) atol = 1e-8
+        @test states[:p_oc] ≈ P atol = 1e-8
+        @test states[:θ_oc] - θ ≈ angle(E) atol = 1e-8
         @test all(iszero(states[s]) for s in (:x_Pmax, :x_Pmin, :x_Qmax, :x_Qmin))
         @test is_stable(small_signal_analysis(sim))
         series = gfm_series(run_gfm(sys; model, solver, tspan = (0.0, 1.0)))
@@ -388,21 +388,13 @@ const GFM_BATTERY = (min = -0.9, max = 0.9)
     end
     # A generator has P_min = 0, so it cannot start while charging.
     P < 0.0 || continue
-    inputs = PSID.SimulationInputs(
-        MassMatrixModel,
+    @test_throws "starts with active power" gfm_device_start(
         infinite_bus_case(; start, VFlag),
-        ConstantFrequency(),
-    )
-    @test_throws "starts with active power" PSID.initialize_dynamic_device!(
-        only(PSID.get_dynamic_injectors(inputs)),
-        get_component(ThermalStandard, sys, GFM),
-        PSID.get_operating_point(inputs),
-        Float64[],
     )
 end
 
-@testset "A charging battery with REGFMA1 matches a separate solution, VFlag = $VFlag" for VFlag in
-                                                                                           (
+@testset "A charging battery with REGFM_A1 matches a separate solution, VFlag = $VFlag" for VFlag in
+                                                                                            (
     true,
     false,
 )
@@ -420,7 +412,7 @@ end
     end
 end
 
-@testset "A battery with REGFMA1 holds P = $limit from P = $P and releases it" for (
+@testset "A battery with REGFM_A1 holds P = $limit from P = $P and releases it" for (
     P,
     limit,
     step,
@@ -484,7 +476,7 @@ end
     end
 end
 
-@testset "Two REGFMA1 share a load step by their droops" begin
+@testset "Two REGFM_A1 share a load step by their droops" begin
     one, two = island_step(island_case(add_gfm!), 2.1)
     ΔP_1, ΔP_2 = last(one.P) - first(one.P), last(two.P) - first(two.P)
     Δω = last(one.ω) - 1.0
@@ -498,7 +490,7 @@ end
     end
 end
 
-@testset "A REGFMA1 at its power limit leaves the load to the other unit" begin
+@testset "A REGFM_A1 at its power limit leaves the load to the other unit" begin
     one, two = island_step(island_case(add_gfm!), 2.6)
     @test last(two.P) ≈ 0.9 atol = 1e-7
     @test last(one.P) < 0.9
@@ -519,7 +511,7 @@ end
     end
 end
 
-@testset "The message for a REGFMA1 as the reference" begin
+@testset "The message for a REGFM_A1 as the reference" begin
     frame(sys) = begin
         logs, inputs = Test.collect_test_logs() do
             PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
@@ -592,7 +584,7 @@ end
     end
 end
 
-@testset "A fault takes two REGFMA1 to their current limit" begin
+@testset "A fault takes two REGFM_A1 to their current limit" begin
     sys = island_case(add_gfm!)
     fault = BusFault(0.1, 0.25, 103; r = 1e-3)
     units = ((GFM_1, 101), (GFM, 102))
@@ -678,14 +670,14 @@ end
     sys = infinite_bus_case(; VFlag = false)
     unit = gfm_unit(sys)
     step = ControlReferenceChange(0.1, unit, :P_ref, GFM_START.P + 0.1)
-    start = first(gfm_state(run_gfm(sys, step; tspan = (0.0, 0.5)), :δ_droop))
+    start = first(gfm_state(run_gfm(sys, step; tspan = (0.0, 0.5)), :θ_oc))
     for (model, solver) in GFM_SOLVERS,
         action in (
             t -> GeneratorTrip(t, unit),
             t -> ControlReferenceChange(t, unit, :V_ref, PSY.get_V_ref(unit) + 0.02),
         )
 
-        event = StateEvent(ControlOutput(GFM, :δ_droop), action; above = start + 0.02)
+        event = StateEvent(ControlOutput(GFM, :θ_oc), action; above = start + 0.02)
         run(event) = run_gfm(sys, [step, event]; model, solver, tspan = (0.0, 0.5))
         res = run(event)
         time = last(only(get_state_event_times(res)))
@@ -713,4 +705,135 @@ end
         infinite_bus_case(; XL = 0.0),
         ConstantFrequency(),
     )
+end
+
+############################ Its droop with a detailed inverter ############################
+
+# The droop of REGFM_A1, or `outer`, with VoltageModeControl and an LCLFilter
+function detailed_case(outer; kwargs...)
+    function add_inverter!(sys, generator)
+        inverter = DynamicInverter(;
+            name = get_name(generator),
+            frequency_ref = 60.0,
+            base_power = get_base_power(generator),
+            converter = converter_high_power(),
+            outer...,
+            inner_control = inner_control(),
+            dc_source = dc_source_lv(),
+            reference_frame_rotation = no_pll(),
+            filter = filt(),
+        )
+        return add_component!(sys, inverter, generator)
+    end
+    return infinite_bus_case(add_inverter!; kwargs...)
+end
+
+# The limits are far away without other values for them.
+function detailed_droop(; kwargs...)
+    droop = outer_control_droop()
+    active, reactive = droop.active_power_control, droop.reactive_power_control
+    far = (min = -10.0, max = 10.0)
+    controls = gfm_controls(
+        gfm_parameters(;
+            TPf = 1 / (2π * PSY.get_active_power_filter_frequency(active)),
+            TQf = 1 / (2π * PSY.get_reactive_power_filter_frequency(reactive)),
+            mp = PSY.get_Rp(active),
+            mq = PSY.get_kq(reactive),
+            P_lim = far,
+            Q_lim = far,
+            QVFlag = false,
+            kwargs...,
+        ),
+    )
+    return NamedTuple{(:active_power_control, :reactive_power_control)}(controls)
+end
+
+function detailed_series(res)
+    return (
+        P = last(get_activepower_series(res, GFM)),
+        Q = last(get_reactivepower_series(res, GFM)),
+        V = last(get_voltage_magnitude_series(res, 102)),
+        ω = last(get_frequency_series(res, GFM)),
+    )
+end
+
+@testset "The droop of REGFM_A1 inside its limits is ActivePowerDroop, $(nameof(typeof(solver)))" for (
+    model,
+    solver,
+) in GFM_SOLVERS
+    outers = (outer_control_droop(), detailed_droop())
+    sims = map(outer -> gfm_simulation(detailed_case(outer); model), outers)
+    eigenvalues = map(sim -> small_signal_analysis(sim).eigenvalues, sims)
+    # The four limit controllers add modes at -1000.
+    @test length(eigenvalues[2]) == length(eigenvalues[1]) + 4
+    for value in eigenvalues[1]
+        @test minimum(abs, eigenvalues[2] .- value) < 1e-6 * max(1.0, abs(value))
+    end
+    for signal in (:P_ref, :V_ref, :Q_ref)
+        a, b = map(outers) do outer
+            sys = detailed_case(outer)
+            value = PSID.get_setpoints(gfm_simulation(sys))[GFM][string(signal)]
+            step = ControlReferenceChange(0.1, gfm_unit(sys), signal, value + 0.05)
+            return detailed_series(run_gfm(sys, step; model, solver, tspan = (0.0, 1.0)))
+        end
+        for s in keys(a)
+            @test maximum(abs, a[s] .- b[s]) < 1e-6
+        end
+        @test maximum(abs, a.V .- first(a.V)) > 1e-4
+    end
+end
+
+@testset "The droop of REGFM_A1 limits the $name of a detailed inverter" for (
+    name,
+    limits,
+    signal,
+    step,
+) in (
+    ("active power", (; P_lim = (min = 0.0, max = 0.7)), :P_ref, 1.0),
+    ("reactive power", (; Q_lim = (min = -0.3, max = 0.3)), :V_ref, 0.2),
+)
+    for QVFlag in (true, false)
+        sys = detailed_case(detailed_droop(; QVFlag, limits...))
+        sim = gfm_simulation(sys)
+        @test gfm_start_residual(sim) < 1e-8
+        @test small_signal_analysis(sim).stable
+        value = PSID.get_setpoints(sim)[GFM][string(signal)]
+        change = ControlReferenceChange(0.1, gfm_unit(sys), signal, value + step)
+        res = run_gfm(sys, change; tspan = (0.0, 20.0))
+        # The control measures the power at the capacitor of the filter.
+        state = signal == :P_ref ? :p_oc : :q_oc
+        @test last(gfm_state(res, state)) ≈ last(only(limits)) atol = 1e-6
+        @test last(detailed_series(res).ω) ≈ 1.0 atol = 1e-8
+    end
+end
+
+@testset "The parts of REGFM_A1 reject other parts" begin
+    parts = gfm_controls(gfm_parameters())
+    build(; kwargs...) = PSID.is_valid(
+        DynamicInverter(;
+            name = GFM,
+            frequency_ref = 60.0,
+            parts...,
+            converter = GridFormingConverter(; ImaxF = 2.0),
+            dc_source = dc_source_lv(),
+            reference_frame_rotation = no_pll(),
+            filter = RLFilter(; rf = 0.0, lf = 0.15),
+            kwargs...,
+        ),
+    )
+    @test isnothing(build())
+    droop = outer_control_droop()
+    for (text, options) in (
+        ("does not work with", (; active_power_control = first(droop))),
+        ("does not work with", (; reactive_power_control = last(droop))),
+        ("does not give the references", droop),
+        ("does not give the references", (; inner_control = current_mode_inner())),
+        ("does not give the references", (; inner_control = inner_ctrl_typeB())),
+        ("does not take the commands", (; inner_control = inner_control())),
+        ("does not take the commands", (; converter = converter_high_power())),
+        ("needs an RLFilter", (; filter = filt())),
+        ("reactance `lf` above zero", (; filter = RLFilter(; rf = 0.1, lf = 0.0))),
+    )
+        @test_throws text build(; options...)
+    end
 end

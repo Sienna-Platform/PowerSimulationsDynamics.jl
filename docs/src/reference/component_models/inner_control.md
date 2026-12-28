@@ -241,3 +241,8 @@ Choices where the memo is open or other documents differ:
     Without it, the current that they change steps the voltage that they measure.
   - A run from saved states can start in a dip.
     A hold or a delay that ran at that time is lost.
+
+## Grid-Forming Voltage Controller (REGFM_A1) `PowerSystems.GridFormingVoltageControllerA`
+
+It sets the magnitude of the internal voltage of a `GridFormingConverter`.
+See [Droop Control (REGFM_A1)](@ref).

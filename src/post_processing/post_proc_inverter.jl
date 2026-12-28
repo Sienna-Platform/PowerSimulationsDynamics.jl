@@ -143,6 +143,25 @@ function _frequency(
     return ts, ω_oc
 end
 
+function _frequency(
+    outer_control::GridFormingOuterControlA,
+    ::PSY.ReferenceFrameRotation,
+    name::String,
+    res::SimulationResults,
+    dynamic_device::PSY.DynamicInverter,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    active = get_active_power_control(outer_control)
+    state(s) = post_proc_state_series(res, (name, s), dt, unique_timestamps)
+    ts, p_oc = state(:p_oc)
+    limiters = last(state(:x_Pmax)), last(state(:x_Pmin))
+    P_ref = _reference_series(res, name, :P_ref, PSY.get_P_ref(active), ts)
+    ω_ref0 = _frequency_ref_pu(dynamic_device, PSY.get_frequency(res.system))
+    ω_ref = _reference_series(res, name, :ω_ref, ω_ref0, ts)
+    return ts, ω_ref .+ first.(_frequency_droop.(Ref(active), p_oc, limiters..., P_ref))
+end
+
 # Active and reactive power at the capacitor of the filter, on the base of the device
 function _filter_power_series(res::SimulationResults, name::String, dt, unique_timestamps)
     V_R, V_I, I_R, I_I = (
@@ -340,43 +359,30 @@ end
 _base_power_ratio(device, res::SimulationResults) =
     PSY.get_base_power(device) / PSY.get_base_power(get_system(res))
 
-# Current in per unit on the base of the device
-function _current_series(res, device, V_R, V_I, dt, unique_timestamps)
-    name = PSY.get_name(device)
-    state(s) = post_proc_state_series(res, (name, s), dt, unique_timestamps)
-    ts, δ_droop = state(:δ_droop)
-    _, Qinv = state(:Qinv)
-    _, x_Qmax = state(:x_Qmax)
-    _, x_Qmin = state(:x_Qmin)
-    V_ref = _reference_series(res, name, :V_ref, PSY.get_V_ref(device), ts)
-    Q_ref = _reference_series(res, name, :Q_ref, PSY.get_Q_ref(device), ts)
-    V_cmd =
-        first.(
-            _voltage_droop.(Ref(device), Qinv, x_Qmax, x_Qmin, V_ref, Q_ref),
-        )
-    E_min, E_max = PSY.get_E_lim(device)
-    if PSY.get_VFlag(device)
-        _, Vinv = state(:Vinv)
-        _, x_E = state(:x_E)
-        kpv, kiv = PSY.get_kpv(device), PSY.get_kiv(device)
-        E = first.(_limited_pi.(V_cmd .- Vinv, x_E, kpv, kiv, E_min, E_max))
-    else
-        E = clamp.(V_cmd, E_min, E_max)
-    end
-    return ts, _limited_source_current.(Ref(device), E, δ_droop, V_R, V_I)
-end
-
-function compute_output_current(
-    res::SimulationResults,
-    device::PSY.REGFMA1,
+function _output_current(
+    ::PSY.RLFilter,
+    ::PSY.GridFormingConverter,
+    name::String,
     V_R::Vector{Float64},
     V_I::Vector{Float64},
+    base_power_ratio::Float64,
+    res::SimulationResults,
+    device::PSY.DynamicInverter,
     dt::Union{Nothing, Float64, Vector{Float64}},
-    unique_timestamps::Bool = true,
+    unique_timestamps::Bool,
 )
-    ts, unit_current = _current_series(res, device, V_R, V_I, dt, unique_timestamps)
-    ratio = _base_power_ratio(device, res)
-    return ts, ratio .* first.(unit_current), ratio .* last.(unit_current)
+    series(s) = post_proc_state_series(res, (name, s), dt, unique_timestamps)
+    state(s) = last(series(s))
+    ts, θ_oc = series(:θ_oc)
+    reactive, inner = PSY.get_reactive_power_control(device), PSY.get_inner_control(device)
+    V_ref = _reference_series(res, name, :V_ref, PSY.get_V_ref(reactive), ts)
+    Q_ref = _reference_series(res, name, :Q_ref, PSY.get_Q_ref(reactive), ts)
+    outer_states = map(state, (:q_oc, :x_Qmax, :x_Qmin))
+    V_cmd = first.(_voltage_droop.(Ref(reactive), outer_states..., V_ref, Q_ref))
+    inner_states = collect(zip(map(state, Tuple(PSY.get_states(inner)))...))
+    E = first.(_internal_voltage.(Ref(inner), inner_states, V_cmd))
+    I = _limited_source_current.(Ref(device), E, θ_oc, V_R, V_I)
+    return ts, base_power_ratio .* first.(I), base_power_ratio .* last.(I)
 end
 
 # States of the device at each time

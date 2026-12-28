@@ -100,11 +100,8 @@ function initialize_inner!(
     #Assumes that angle is in second position
     outer_states[1] = θ_oc
     inner_vars[θ_oc_var] = θ_oc
-    set_V_ref(dynamic_device, v_refr)
-    PSY.set_V_ref!(
-        get_reactive_power_control(get_outer_control(dynamic_device)),
-        v_refr,
-    )
+    outer_control = get_outer_control(dynamic_device)
+    _set_voltage_reference!(dynamic_device, outer_control, outer_states, v_refr)
     inner_vars[V_oc_var] = v_refr
     # Update state if OuterControl is VOC
     _set_voltage_state!(outer_states, get_outer_control(dynamic_device), v_refr)

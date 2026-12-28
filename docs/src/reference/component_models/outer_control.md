@@ -261,6 +261,11 @@ Reactive power part of the WECC electrical control REEC_D, the reference of the 
 The output of the plant control is a voltage if the reference is one.
 It works with an `ActiveRenewableControllerAD` and a `RECurrentControlD`, which has the sources and the choices of the model.
 
+## Grid-Forming Droop with Power Limits (REGFM_A1) `PowerSystems.ActiveGridFormingControllerA`, `PowerSystems.ReactiveGridFormingControllerA`
+
+P-f and Q-V droop with controllers of the active and reactive power limits.
+See [Droop Control (REGFM_A1)](@ref).
+
 ## Battery Plant Control `PowerSystems.ActiveOuterBESSController`, `PowerSystems.ReactiveOuterBESSController`
 
 Active power control of a battery plant: constant power, damping of oscillations, frequency regulation, or the last two together.
