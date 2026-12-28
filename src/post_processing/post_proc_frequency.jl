@@ -80,6 +80,7 @@ _internal_impedance(
         PSY.ActivePowerDroop,
         PSY.ActiveVirtualOscillator,
         PSY.ActiveGridFormingControllerA,
+        PSY.ActiveGridFormingControllerB,
     },
     control::PSY.VoltageModeControl,
     filter::PSY.LCLFilter,
@@ -708,36 +709,52 @@ _internal_impedance(::PSY.ActiveOuterBESSController, ::Any, ::Any) = nothing
 # The current of the inverter follows the voltage.
 _internal_impedance(::PSY.ActiveRenewableControllerAD, ::Any, ::Any) = nothing
 
-# The internal voltage behind the filter turns at the frequency of the droop.
+# These controls hold the internal voltage behind the filter.
 _internal_impedance(
-    ::PSY.ActiveGridFormingControllerA,
-    ::PSY.GridFormingVoltageControllerA,
+    ::Union{PSY.ActiveGridFormingControllerA, PSY.ActiveGridFormingControllerB},
+    ::Union{PSY.GridFormingVoltageControllerA, PSY.GridFormingVoltageControllerB},
     filter::PSY.RLFilter,
 ) = _source_impedance(filter)
 
-_internal_impedance(device::PSY.REGFMB1) = complex(PSY.get_Re(device), PSY.get_XL(device))
+_inertias(control::PSY.ActiveGridFormingControllerB) = ((:ω_oc, PSY.get_H(control)),)
+# At the active current limit, `ω_oc` is not the speed of the internal voltage.
+_inertias(device::REGFMB1Inverter) =
+    ((nothing, PSY.get_H(PSY.get_active_power_control(device))),)
 
-# At the active current limit, `ω_m` is not the speed of the internal voltage.
-_inertias(device::PSY.REGFMB1) = ((nothing, PSY.get_H(device)),)
-
-# Speed of the internal voltage. It is the virtual speed `ω_m` while the angle is free, and the
+# Speed of the internal voltage. It is the virtual speed `ω_oc` while the angle is free, and the
 # speed of the PLL plus that of the limit while the active current limit holds the angle.
 function compute_frequency(
     res::SimulationResults,
-    device::PSY.REGFMB1,
+    device::REGFMB1Inverter,
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
     name = PSY.get_name(device)
+    inner, pll = PSY.get_inner_control(device), PSY.get_reference_frame_rotation(device)
     _, V_R, V_I, _, _ =
         post_proc_voltage_current_series(res, name, dt, unique_timestamps)
-    ts, states = _states_series(res, device, dt, unique_timestamps)
-    ω0 = 2 * π * PSY.get_frequency(get_system(res))
-    ω = map(states, V_R, V_I) do x, V_r, V_i
-        Id_max, _ = _current_limits(device, x[2], x[3])
-        Δω_PLL, _, speed_PLL = _pll(device, x, complex(V_r, V_i))
-        _, dδ_dt = _internal_angle(device, x, Id_max, Δω_PLL, ω0)
-        return 1.0 + speed_PLL + dδ_dt / ω0
+    ts, x_active = _states_series(
+        res,
+        name,
+        PSY.get_active_power_control(device),
+        dt,
+        unique_timestamps,
+    )
+    _, x_inner = _states_series(res, name, inner, dt, unique_timestamps)
+    _, x_pll = _states_series(res, name, pll, dt, unique_timestamps)
+    ω0, X = 2 * π * PSY.get_frequency(get_system(res)), _reactance(device)
+    ω = map(
+        x_active,
+        x_inner,
+        x_pll,
+        V_R,
+        V_I,
+    ) do (θ_oc, ω_oc), states, (ε_pll, θ_pll), V_r, V_i
+        V = complex(V_r, V_i)
+        Δω_pll, _ = _pll_deviation(pll, ε_pll, θ_pll, V)
+        dδ_dt = ω0 * (ω_oc - 1.0 - Δω_pll)
+        _, dδ_dt, _ = _limited_angle(inner, X, states, θ_oc - θ_pll, dδ_dt)
+        return 1.0 + (_is_frozen(pll, V) ? 0.0 : Δω_pll) + dδ_dt / ω0
     end
     return ts, ω
 end

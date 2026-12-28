@@ -844,8 +844,13 @@ _start_Q_ref(control::PSY.ReactiveRenewableControllerAD, _, _, _, _) =
     PSY.get_Q_ref(control)
 
 # Without initialization, the start uses the references of the component, as `Q_ref` can be zero.
-_start_Q_ref(control::PSY.ReactiveGridFormingControllerA, _, _, _, _) =
-    PSY.get_Q_ref(control)
-
-# Without initialization, the start uses the references of the component, as `Q_ref` can be zero.
-_start_Q_ref(device::PSY.REGFMB1, static, op, ω_ref) = PSY.get_Q_ref(device)
+_start_Q_ref(
+    control::Union{
+        PSY.ReactiveGridFormingControllerA,
+        PSY.ReactiveGridFormingControllerB,
+    },
+    _,
+    _,
+    _,
+    _,
+) = PSY.get_Q_ref(control)

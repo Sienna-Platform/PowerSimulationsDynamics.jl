@@ -246,3 +246,8 @@ Choices where the memo is open or other documents differ:
 
 It sets the magnitude of the internal voltage of a `GridFormingConverter`.
 See [Droop Control (REGFM_A1)](@ref).
+
+## Grid-Forming Voltage Controller with Current Limits (REGFM_B1) `PowerSystems.GridFormingVoltageControllerB`
+
+It sets the magnitude of the internal voltage of a `GridFormingConverter`, and limits its angle to hold the active current.
+See [Virtual Synchronous Machine Control (REGFM_B1)](@ref).

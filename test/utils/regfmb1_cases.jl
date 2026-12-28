@@ -36,8 +36,38 @@ b1_parameters(; kwargs...) = (;
     kwargs...,
 )
 
-b1_for(generator; kwargs...) = REGFMB1(;
-    name = get_name(generator),
-    base_power = get_base_power(generator),
-    b1_parameters(; kwargs...)...,
+function b1_controls(p)
+    pick(names...) = NamedTuple{names}(p)
+    return (
+        active_power_control = ActiveGridFormingControllerB(;
+            pick(:wFlag, :FFlag, :mp, :Tp, :H, :D1, :D2, :wD, :dw_lim, :TPf)...,
+        ),
+        reactive_power_control = ReactiveGridFormingControllerB(;
+            pick(:VdrpFlag, :QVFlag, :mq, :TQf)...,
+        ),
+        inner_control = GridFormingVoltageControllerB(;
+            pick(:PQFlag, :ESFlag, :kpv, :kiv, :ImaxSS, :kf, :kI, :Ke, :TVf, :TIf)...,
+        ),
+    )
+end
+
+b1_pll(p) = LimitedPLL(;
+    kp_pll = p.kpPLL,
+    ki_pll = p.kiPLL,
+    dw_lim = p.dwPLL_lim,
+    V_frz = p.VPLLfrz,
 )
+
+function b1_for(generator; kwargs...)
+    p = b1_parameters(; kwargs...)
+    return DynamicInverter(;
+        name = get_name(generator),
+        frequency_ref = 60.0,
+        base_power = get_base_power(generator),
+        converter = GridFormingConverter(; ImaxF = p.ImaxF),
+        b1_controls(p)...,
+        dc_source = FixedDCSource(; voltage = 1.0),
+        reference_frame_rotation = b1_pll(p),
+        filter = RLFilter(; rf = p.Re, lf = p.XL),
+    )
+end

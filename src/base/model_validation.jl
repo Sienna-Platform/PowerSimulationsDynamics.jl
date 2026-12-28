@@ -401,16 +401,20 @@ const PairedActiveControl = Union{
     PSY.ActiveRenewableControllerAD,
     PSY.ActiveOuterBESSController,
     PSY.ActiveGridFormingControllerA,
+    PSY.ActiveGridFormingControllerB,
 }
 const PairedReactiveControl = Union{
     PSY.ReactiveRenewableControllerAD,
     PSY.ReactiveOuterBESSController,
     PSY.ReactiveGridFormingControllerA,
+    PSY.ReactiveGridFormingControllerB,
 }
 
 _works_with(::PSY.ActiveRenewableControllerAD, ::PSY.ReactiveRenewableControllerAD) = true
 
 _works_with(::PSY.ActiveGridFormingControllerA, ::PSY.ReactiveGridFormingControllerA) = true
+
+_works_with(::PSY.ActiveGridFormingControllerB, ::PSY.ReactiveGridFormingControllerB) = true
 
 _works_with(::PairedActiveControl, ::PSY.ReactivePowerControl) = false
 
@@ -420,8 +424,11 @@ _works_with(::PairedActiveControl, ::PairedReactiveControl) = false
 
 _gives_references(::PSY.ActiveRenewableControllerAD, ::PSY.RECurrentControlD) = true
 
-# The droop of REGFM_A1 gives a voltage, so it also works with VoltageModeControl.
-_gives_references(::PSY.ActiveGridFormingControllerA, ::PSY.VoltageModeControl) = true
+# These controls give a voltage, so they also work with VoltageModeControl.
+_gives_references(
+    ::Union{PSY.ActiveGridFormingControllerA, PSY.ActiveGridFormingControllerB},
+    ::PSY.VoltageModeControl,
+) = true
 
 _gives_references(
     ::PSY.ActiveGridFormingControllerA,
@@ -429,19 +436,27 @@ _gives_references(
 ) = true
 
 _gives_references(
-    ::Union{PSY.ActiveRenewableControllerAD, PSY.ActiveGridFormingControllerA},
-    ::PSY.InnerControl,
-) = false
+    ::PSY.ActiveGridFormingControllerB,
+    ::PSY.GridFormingVoltageControllerB,
+) = true
 
-_gives_references(
-    ::PSY.ActivePowerControl,
-    ::Union{PSY.RECurrentControlD, PSY.GridFormingVoltageControllerA},
-) = false
+# Controls that take references only from their own pair
+const PairedInnerControl = Union{
+    PSY.RECurrentControlD,
+    PSY.GridFormingVoltageControllerA,
+    PSY.GridFormingVoltageControllerB,
+}
+const PairedReferences = Union{
+    PSY.ActiveRenewableControllerAD,
+    PSY.ActiveGridFormingControllerA,
+    PSY.ActiveGridFormingControllerB,
+}
 
-_gives_references(
-    ::Union{PSY.ActiveRenewableControllerAD, PSY.ActiveGridFormingControllerA},
-    ::Union{PSY.RECurrentControlD, PSY.GridFormingVoltageControllerA},
-) = false
+_gives_references(::PairedReferences, ::PSY.InnerControl) = false
+
+_gives_references(::PSY.ActivePowerControl, ::PairedInnerControl) = false
+
+_gives_references(::PairedReferences, ::PairedInnerControl) = false
 
 function _check_inverter_data(outer::RECDOuterControl, device::PSY.DynamicInverter)
     name = PSY.get_name(device)
@@ -569,11 +584,14 @@ function _check_inverter_data(
     return
 end
 
-_takes_commands(::PSY.GridFormingConverter, ::PSY.GridFormingVoltageControllerA) = true
+const GridFormingVoltageControl =
+    Union{PSY.GridFormingVoltageControllerA, PSY.GridFormingVoltageControllerB}
+
+_takes_commands(::PSY.GridFormingConverter, ::GridFormingVoltageControl) = true
 
 _takes_commands(::PSY.GridFormingConverter, ::PSY.InnerControl) = false
 
-_takes_commands(::PSY.Converter, ::PSY.GridFormingVoltageControllerA) = false
+_takes_commands(::PSY.Converter, ::GridFormingVoltageControl) = false
 
 _label(device) = "$(nameof(typeof(device))) $(PSY.get_name(device))"
 
@@ -582,43 +600,71 @@ function _check_parameter(device, is_right::Bool, text)
     throw(IS.ConflictingInputsError("$(_label(device)) needs $text."))
 end
 
-_check_coupling_reactance(device) = _check_parameter(
+_check_limits_around_zero(device, name, limits) = _check_parameter(
     device,
-    PSY.get_XL(device) > 0.0,
-    "a coupling reactance `XL` above zero",
+    limits.min < 0.0 < limits.max,
+    "limits `$name` below and above zero",
 )
 
-function is_valid(device::PSY.REGFMB1)
-    _check_coupling_reactance(device)
+_is_pll(::PSY.ReferenceFrameRotation) = true
+_is_pll(::PSY.FixedFrequency) = false
+
+function _check_inverter_data(outer::GridFormingOuterControlB, device::PSY.DynamicInverter)
+    active, reactive = get_active_power_control(outer), get_reactive_power_control(outer)
     require(is_right, text) = _check_parameter(device, is_right, text)
-    XL, ImaxSS = PSY.get_XL(device), PSY.get_ImaxSS(device)
-    require(PSY.get_H(device) > 0.0, "an inertia constant `H` above zero")
+    require(PSY.get_H(active) > 0.0, "an inertia constant `H` above zero")
     require(
-        !PSY.get_FFlag(device) || PSY.get_mp(device) > 0.0,
+        !PSY.get_FFlag(active) || PSY.get_mp(active) > 0.0,
         "a droop gain `mp` above zero",
     )
-    require(XL * ImaxSS <= 1.0, "a current limit `ImaxSS` up to `1 / XL`")
-    ImaxF = PSY.get_ImaxF(device)
-    require(iszero(ImaxF) || ImaxSS <= ImaxF, "a current limit `ImaxSS` up to `ImaxF`")
-    require(0.0 <= PSY.get_kf(device) <= 1.0, "a factor `kf` between 0 and 1")
-    require(0.0 <= PSY.get_Ke(device) <= 1.0, "a factor `Ke` between 0 and 1")
-    require(PSY.get_kiv(device) > 0.0, "a gain `kiv` above zero")
-    require(PSY.get_kpPLL(device) > 0.0, "a gain `kpPLL` above zero")
-    require(PSY.get_kI(device) > 0.0, "a gain `kI` above zero")
-    require(PSY.get_wD(device) >= 0.0, "a corner `wD` of zero or more")
-    for (name, limits) in
-        (("dw_lim", PSY.get_dw_lim(device)), ("dwPLL_lim", PSY.get_dwPLL_lim(device)))
-        require(limits.min < 0.0 < limits.max, "limits `$name` below and above zero")
+    require(PSY.get_wD(active) >= 0.0, "a corner `wD` of zero or more")
+    _check_limits_around_zero(device, "dw_lim", PSY.get_dw_lim(active))
+    require(
+        !PSY.get_wFlag(active) || _is_pll(PSY.get_reference_frame_rotation(device)),
+        "a phase-locked loop with `wFlag = true`",
+    )
+    require(
+        !PSY.get_VdrpFlag(reactive) || _measures_current(PSY.get_inner_control(device)),
+        "a GridFormingVoltageControllerB with `VdrpFlag = true`",
+    )
+    if iszero(PSY.get_wD(active)) && !iszero(PSY.get_D2(active))
+        @warn "$(_label(device)) has `wD = 0`, so `D2` is a permanent damping, and it changes the droop."
     end
-    if iszero(PSY.get_kf(device))
+    return
+end
+
+_measures_current(::PSY.InnerControl) = false
+_measures_current(::PSY.GridFormingVoltageControllerB) = true
+
+function _check_inverter_data(pll::PSY.LimitedPLL, device::PSY.DynamicInverter)
+    _check_parameter(device, PSY.get_kp_pll(pll) > 0.0, "a gain `kp_pll` above zero")
+    _check_limits_around_zero(device, "dw_lim", PSY.get_dw_lim(pll))
+    return
+end
+
+_is_limited_pll(::PSY.ReferenceFrameRotation) = false
+_is_limited_pll(::PSY.LimitedPLL) = true
+
+function _check_inverter_data(
+    control::PSY.GridFormingVoltageControllerB,
+    device::PSY.DynamicInverter,
+)
+    require(is_right, text) = _check_parameter(device, is_right, text)
+    require(_is_limited_pll(PSY.get_reference_frame_rotation(device)), "a LimitedPLL")
+    X, ImaxSS = _reactance(device), PSY.get_ImaxSS(control)
+    require(X * ImaxSS <= 1.0, "a current limit `ImaxSS` up to `1 / lf`")
+    ImaxF = PSY.get_ImaxF(PSY.get_converter(device))
+    require(iszero(ImaxF) || ImaxSS <= ImaxF, "a current limit `ImaxSS` up to `ImaxF`")
+    require(0.0 <= PSY.get_kf(control) <= 1.0, "a factor `kf` between 0 and 1")
+    require(0.0 <= PSY.get_Ke(control) <= 1.0, "a factor `Ke` between 0 and 1")
+    require(PSY.get_kiv(control) > 0.0, "a gain `kiv` above zero")
+    require(PSY.get_kI(control) > 0.0, "a gain `kI` above zero")
+    if iszero(PSY.get_kf(control))
         @warn "$(_label(device)) has `kf = 0`, and the simulation uses 1."
     end
-    for (name, T) in (("TIf", PSY.get_TIf(device)), ("TVf", PSY.get_TVf(device)))
+    for (name, T) in (("TIf", PSY.get_TIf(control)), ("TVf", PSY.get_TVf(control)))
         T < MIN_LIMIT_FILTER_TIME &&
             @warn "$(_label(device)) has `$name = $T`, and the simulation uses $MIN_LIMIT_FILTER_TIME s. The limits need a delay."
-    end
-    if iszero(PSY.get_wD(device)) && !iszero(PSY.get_D2(device))
-        @warn "$(_label(device)) has `wD = 0`, so `D2` is a permanent damping, and it changes the droop."
     end
     return
 end

@@ -266,6 +266,11 @@ It works with an `ActiveRenewableControllerAD` and a `RECurrentControlD`, which 
 P-f and Q-V droop with controllers of the active and reactive power limits.
 See [Droop Control (REGFM_A1)](@ref).
 
+## Virtual Synchronous Machine (REGFM_B1) `PowerSystems.ActiveGridFormingControllerB`, `PowerSystems.ReactiveGridFormingControllerB`
+
+Swing equation with damping, P-f droop and limits of the speed, and Q-V droop.
+See [Virtual Synchronous Machine Control (REGFM_B1)](@ref).
+
 ## Battery Plant Control `PowerSystems.ActiveOuterBESSController`, `PowerSystems.ReactiveOuterBESSController`
 
 Active power control of a battery plant: constant power, damping of oscillations, frequency regulation, or the last two together.

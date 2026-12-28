@@ -6,12 +6,8 @@ using OrdinaryDiffEqRosenbrock: Rodas5P
 
 const GFM = "generator-102-1"
 
-# Impedance of a unit, and its part with the limit `ImaxF`
-gfm_impedance(unit::REGFMB1) = complex(get_Re(unit), get_XL(unit))
-gfm_impedance(unit::DynamicInverter) =
+gfm_impedance(unit) =
     complex(PSY.get_rf(PSY.get_filter(unit)), PSY.get_lf(PSY.get_filter(unit)))
-limited_part(unit::REGFMB1) = unit
-limited_part(unit::DynamicInverter) = PSY.get_converter(unit)
 const GFM_W0 = 2 * π * 60.0
 const GFM_TOLERANCES = (abstol = 1e-9, reltol = 1e-9)
 
@@ -233,7 +229,7 @@ end
 
 # Expected values: the parabola with the slopes 1 and 0 at the ends of the band
 function test_smooth_current_limit(unit)
-    I_max, b = get_ImaxF(limited_part(unit)), 1e-3
+    I_max, b = get_ImaxF(PSY.get_converter(unit)), 1e-3
     size(r) = abs(limited_current(unit, r * I_max * cis(0.3))) / I_max
     slope(r) = PSID.ForwardDiff.derivative(size, r)
     for (r, limited, expected_slope) in (
@@ -264,7 +260,7 @@ function test_jacobians_in_the_band(sys)
         x = PSID.get_initial_conditions(sim)
         free = forward_diff_jacobian(sim, x)
         device = PSID.get_device(only(PSID.get_dynamic_injectors(sim.inputs)))
-        limited_part(device).ImaxF = abs(GFM_START.I)
+        PSY.get_converter(device).ImaxF = abs(GFM_START.I)
         test_jacobians(sim; distances = (0.0, 1e-6, 1e-5))
         J = forward_diff_jacobian(sim, x)
         @test !isapprox(J, free; rtol = 1e-3)
@@ -341,4 +337,32 @@ function test_current_leaves_the_limit(add_unit!, cases; kwargs...)
         end
     end
     return
+end
+
+# The two power controls `outer` with VoltageModeControl and an LCLFilter
+function detailed_case(outer; estimator = no_pll(), kwargs...)
+    function add_inverter!(sys, generator)
+        inverter = DynamicInverter(;
+            name = get_name(generator),
+            frequency_ref = 60.0,
+            base_power = get_base_power(generator),
+            converter = converter_high_power(),
+            outer...,
+            inner_control = inner_control(),
+            dc_source = dc_source_lv(),
+            reference_frame_rotation = estimator,
+            filter = filt(),
+        )
+        return add_component!(sys, inverter, generator)
+    end
+    return infinite_bus_case(add_inverter!; kwargs...)
+end
+
+function detailed_series(res)
+    return (
+        P = last(get_activepower_series(res, GFM)),
+        Q = last(get_reactivepower_series(res, GFM)),
+        V = last(get_voltage_magnitude_series(res, 102)),
+        ω = last(get_frequency_series(res, GFM)),
+    )
 end

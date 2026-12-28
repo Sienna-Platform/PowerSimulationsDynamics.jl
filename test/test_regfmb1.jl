@@ -8,6 +8,7 @@ functions written by hand, and a separate solution of its equations against an i
 using PowerSimulationsDynamics:
     _current_limits, _limited_pi, _max_angle, _steady_current_limit
 
+include(joinpath(TEST_FILES_DIR, "utils", "regfma1_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "regfmb1_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "network_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils", "gfm_cases.jl"))
@@ -26,11 +27,11 @@ b1_case(; base_power = 100.0, parallel = false, start = GFM_START, kwargs...) =
 
 # `ω` is the virtual speed. The frequency of the unit is that of its internal voltage.
 b1_series(res, name = GFM; kwargs...) =
-    merge(gfm_series(res, name; kwargs...), (; ω = gfm_state(res, :ω_m, name)))
+    merge(gfm_series(res, name; kwargs...), (; ω = gfm_state(res, :ω_oc, name)))
 
 # Current in the frame of the PLL, after the filter
 b1_current(res, k, name = GFM) =
-    complex(gfm_state(res, :Idinv, name)[k], gfm_state(res, :Iqinv, name)[k])
+    complex(gfm_state(res, :Id_filt, name)[k], gfm_state(res, :Iq_filt, name)[k])
 
 function test_b1_back_at_start(res, name = GFM; kwargs...)
     series = b1_series(res, name; kwargs...)
@@ -39,6 +40,9 @@ function test_b1_back_at_start(res, name = GFM; kwargs...)
     end
     return
 end
+
+# Angle of the swing equation ahead of the PLL
+b1_angle(res, name = GFM) = gfm_state(res, :θ_oc, name) .- gfm_state(res, :θ_pll, name)
 
 ######################### Separate solution of the specification ###########################
 
@@ -230,21 +234,21 @@ b1_event(kind, sys, p; start = GFM_START) =
         @test length(start) == 14
         θ = -angle(1.0 + im * GFM_XG / 2 * GFM_START.I)
         for (state, value) in (
-            (:Pinv, 0.6),
-            (:Qinv, 0.13741710),
-            (:Vinv, 1.02),
-            (:Idinv, 0.58823529),
-            (:Iqinv, -0.13472264),
-            (:ω_m, 1.0),
-            (:δ_IT, 0.05685700),
+            (:p_oc, 0.6),
+            (:q_oc, 0.13741710),
+            (:Vt_filt, 1.02),
+            (:Id_filt, 0.58823529),
+            (:Iq_filt, -0.13472264),
+            (:ω_oc, 1.0),
             (:x_E, 1.03514498),
-            (:δ_PLL, 0.11792015 + θ),
-            (:δ_ITmax, 0.10016742),
-            (:δ_ITmin, -0.10016742),
+            (:θ_pll, 0.11792015 + θ),
+            (:θ_oc, 0.17477715 + θ),
+            (:δ_max, 0.10016742),
+            (:δ_min, -0.10016742),
         )
             @test start[state] ≈ value atol = 1e-8
         end
-        @test all(iszero(start[s]) for s in (:ΔP, :x_D2, :x_PLL))
+        @test all(iszero(start[s]) for s in (:ΔP, :x_D2, :ε_pll))
 
         references = PSID.get_setpoints(sim)[GFM]
         V_ref = VdrpFlag ? 1.02673613 : (QVFlag ? 1.02687085 : 1.02)
@@ -405,7 +409,7 @@ end
     fault = BusFault(0.1, 0.25, 102; r = 1e-3)
     angle_change(VPLLfrz) = begin
         res = run_gfm(b1_case(; VPLLfrz), fault; model, solver, tspan = (0.0, 10.0))
-        ts, δ_PLL = get_state_series(res, (GFM, :δ_PLL))
+        ts, δ_PLL = get_state_series(res, (GFM, :θ_pll))
         test_b1_back_at_start(res)
         in_fault = δ_PLL[0.11 .< ts .< 0.24]
         maximum(in_fault) - minimum(in_fault)
@@ -427,7 +431,7 @@ function run_b1_limit(signal, step; start = GFM_START, kwargs...)
         ControlReferenceChange(20.0, unit, signal, u[signal]),
     ]
     res = run_gfm(sys, changes; tspan = (0.0, 40.0))
-    return res, findfirst(≈(20.0), first(get_state_series(res, (GFM, :ω_m))))
+    return res, findfirst(≈(20.0), first(get_state_series(res, (GFM, :ω_oc))))
 end
 
 @testset "REGFM_B1 holds the active current and releases it, PQFlag = $PQFlag, P = $P" for PQFlag in
@@ -479,7 +483,7 @@ end
 @testset "REGFM_B1 without storage does not take power" begin
     res, k = run_b1_limit(:P_ref, -1.0; ESFlag = false)
     @test b1_series(res).P[k] ≈ 0.0 atol = 1e-8
-    @test minimum(gfm_state(res, :δ_IT)) > -1e-2
+    @test minimum(b1_angle(res)) > -1e-2
     test_b1_back_at_start(res)
 end
 
@@ -495,11 +499,12 @@ end
     p = b1_parameters(; ImaxSS = 0.0, kf = 0.0, ImaxF = 0.0)
     sys = b1_case(; ImaxSS = 0.0, kf = 0.0, ImaxF = 0.0)
     unit = gfm_unit(sys)
-    @test_logs (:warn, r"REGFMB1 generator-102-1 has `kf = 0`") PSID.is_valid(unit)
+    @test_logs (:warn, r"DynamicInverter generator-102-1 has `kf = 0`") PSID.is_valid(unit)
     # The limit is 1 / XL = 10, so nothing holds the power.
-    @test _steady_current_limit(unit) == 10.0
-    @test _current_limits(unit, 6.0, 0.0) == (10.0, 8.0)
-    @test _max_angle(unit) ≈ π / 2
+    control = PSY.get_inner_control(unit)
+    @test _steady_current_limit(control, 0.1) == 10.0
+    @test _current_limits(control, 0.1, 6.0, 0.0) == (10.0, 8.0)
+    @test _max_angle(control, 0.1) ≈ π / 2
     perturbations, _ = b1_event(:pref_over, sys, p)
     series = b1_series(run_gfm(sys, perturbations; tspan = (0.0, 20.0)))
     @test last(series.P) ≈ 1.1 atol = 1e-7
@@ -542,17 +547,17 @@ end
         SourceBusVoltageChange(20.0, source, :V_ref, 1.0),
     ]
     res = run_gfm(sys, fault; tspan = (0.0, 40.0))
-    k = findfirst(≈(20.0), first(get_state_series(res, (GFM, :ω_m))))
+    k = findfirst(≈(20.0), first(get_state_series(res, (GFM, :ω_oc))))
     I, series = b1_current(res, k), b1_series(res)
     @test abs(I) ≈ 1.0 atol = 1e-7
     # At low voltage, the largest angle of equation (12) limits the active current to
     # `E * ImaxSS`, which is less than `kf * ImaxSS`.
     @test (PQFlag ? real(I) : -imag(I)) ≈ (PQFlag ? series.E[k] : 0.9) atol = 1e-7
-    PQFlag && @test gfm_state(res, :δ_IT)[k] ≈ asin(0.1) atol = 1e-7
+    PQFlag && @test b1_angle(res)[k] ≈ asin(0.1) atol = 1e-7
     test_b1_back_at_start(res)
 end
 
-@testset "The current limit of REGFMB1 is smooth" begin
+@testset "The current limit of REGFM_B1 is smooth" begin
     test_smooth_current_limit(gfm_unit(b1_case()))
     test_jacobians_in_the_band(b1_case())
     test_start_at_the_smooth_limit(ImaxF -> b1_case(; ImaxSS = 0.0, ImaxF))
@@ -562,7 +567,7 @@ end
 
 ######################################### Battery ##########################################
 
-@testset "A battery with REGFMB1 starts at P = $P" for P in (-0.6, 0.0, 0.6)
+@testset "A battery with REGFM_B1 starts at P = $P" for P in (-0.6, 0.0, 0.6)
     start = gfm_start(P)
     sys = b1_case(; start)
     x, _ = b1_start(b1_parameters(), start)
@@ -570,9 +575,9 @@ end
     for (model, solver) in GFM_SOLVERS
         sim = gfm_simulation(sys; model)
         states = read_initial_conditions(sim)[GFM]
-        @test states[:Idinv] ≈ x[2] atol = 1e-8
-        @test states[:δ_IT] ≈ x[9] atol = 1e-8
-        @test states[:δ_PLL] ≈ x[12] + θ atol = 1e-8
+        @test states[:Id_filt] ≈ x[2] atol = 1e-8
+        @test states[:θ_oc] - states[:θ_pll] ≈ x[9] atol = 1e-8
+        @test states[:θ_pll] ≈ x[12] + θ atol = 1e-8
         @test is_stable(small_signal_analysis(sim))
         series = b1_series(run_gfm(sys; model, solver, tspan = (0.0, 1.0)))
         @test maximum(abs, series.P .- P) < 1e-8
@@ -587,7 +592,7 @@ end
     ("current", 0.6, (; ImaxSS = 0.0, ImaxF = 0.6)),
 )
     sys = b1_case(; start = gfm_start(P), options...)
-    @test_throws "REGFMB1 generator-102-1 starts with $text" gfm_device_start(sys)
+    @test_throws "DynamicInverter generator-102-1 starts with $text" gfm_device_start(sys)
 end
 
 @testset "REGFM_B1 starts on its limit" begin
@@ -607,36 +612,33 @@ end
 end
 
 @testset "REGFM_B1 rejects parameters without a meaning" for (text, options) in (
-    ("`XL` above zero", (; XL = 0.0)),
+    ("needs a source impedance above zero", (; XL = 0.0)),
+    ("`lf` above zero", (; Re = 0.1, XL = 0.0)),
     ("`H` above zero", (; H = 0.0)),
     ("`mp` above zero", (; mp = 0.0)),
-    ("up to `1 / XL`", (; XL = 0.4, ImaxSS = 3.0, ImaxF = 4.0)),
+    ("up to `1 / lf`", (; XL = 0.4, ImaxSS = 3.0, ImaxF = 4.0)),
     ("up to `ImaxF`", (; ImaxSS = 1.6)),
     ("`kf` between 0 and 1", (; kf = -0.1)),
     ("`kf` between 0 and 1", (; kf = 1.5)),
     ("`Ke` between", (; Ke = -1.0)),
     ("`kiv` above zero", (; kiv = 0.0)),
-    ("`kpPLL` above zero", (; kpPLL = 0.0)),
+    ("`kp_pll` above zero", (; kpPLL = 0.0)),
     ("`kI` above zero", (; kI = 0.0)),
     ("`wD` of zero or more", (; wD = -1.0)),
     ("`dw_lim` below and above zero", (; dw_lim = (min = 0.0, max = 0.05))),
-    ("`dwPLL_lim` below and above zero", (; dwPLL_lim = (min = -0.05, max = 0.0))),
+    ("`dw_lim` below and above zero", (; dwPLL_lim = (min = -0.05, max = 0.0))),
 )
     # PowerSystems rejects some of these values when the unit goes into the System.
-    sys = b1_case()
-    unit = only(get_components(PSY.REGFMB1, sys))
-    for (field, value) in pairs(options)
-        getproperty(PSY, Symbol(:set_, field, :!))(unit, value)
-    end
-    @test_throws text PSID.SimulationInputs(MassMatrixModel, sys, ConstantFrequency())
+    generator = only(get_components(ThermalStandard, b1_case()))
+    @test_throws text PSID.is_valid(b1_for(generator; options...))
 end
 
 # The other unit is the infinite source.
-@testset "The angle limit uses the internal voltage of REGFMB1, $model" for (
+@testset "The angle limit uses the internal voltage of REGFM_B1, $model" for (
     model,
     solver,
 ) in
-                                                                            GFM_SOLVERS
+                                                                             GFM_SOLVERS
     function run(; kwargs...)
         sys = b1_case()
         step = ControlReferenceChange(0.5, gfm_unit(sys), :P_ref, 0.8)
@@ -667,7 +669,7 @@ end
 function has_b1_warning(unit, text)
     logger = Test.TestLogger()
     Logging.with_logger(() -> PSID.is_valid(unit), logger)
-    message = "REGFMB1 generator-102-1 has $text"
+    message = "DynamicInverter generator-102-1 has $text"
     return any(startswith(log.message, message) for log in logger.logs)
 end
 
@@ -676,7 +678,7 @@ end
         unit = gfm_unit(b1_case(; name => T))
         text = "`$name = $T`, and the simulation uses 0.001 s"
         @test has_b1_warning(unit, text) == is_changed
-        @test getproperty(unit, name) == T
+        @test getproperty(PSY.get_inner_control(unit), name) == T
     end
     for (model, solver) in GFM_SOLVERS
         a, b = map((0.0, 1e-3)) do T
@@ -741,8 +743,8 @@ end
     end
 end
 
-@testset "Two REGFMB1 share a load step by their droops, $model" for (model, solver) in
-                                                                     GFM_SOLVERS
+@testset "Two REGFM_B1 share a load step by their droops, $model" for (model, solver) in
+                                                                      GFM_SOLVERS
     res = b1_island_step(island_case(add_b1!), 2.1; model, solver)
     one, two = b1_island_series(res)
     ΔP_1, ΔP_2 = last(one.P) - first(one.P), last(two.P) - first(two.P)
@@ -782,9 +784,9 @@ end
         b1_island_step(island_case(add_unit!), 1.9; frequency_reference)
     end
     res = first(frames)
-    @test last(gfm_state(res, :Idinv, GFM_1)) ≈ 0.52 atol = 1e-7
+    @test last(gfm_state(res, :Id_filt, GFM_1)) ≈ 0.52 atol = 1e-7
     ω = last(get_frequency_series(res, GFM_1))
-    @test last(gfm_state(res, :ω_m, GFM_1)) - last(ω) > 1e-4
+    @test last(gfm_state(res, :ω_oc, GFM_1)) - last(ω) > 1e-4
     runs = map(b1_island_series, frames)
     for other in runs[2:end], (a, b) in zip(first(runs), other),
         s in (:P, :Q, :V, :E, :I, :ω)
@@ -792,7 +794,7 @@ end
         @test maximum(abs, a[s] .- b[s]) < 1e-6
     end
     # The frame has the speed of the integrators of the PLLs, which is that of the network at rest.
-    x_1, x_2 = map(name -> gfm_state(last(frames), :x_PLL, name), (GFM_1, GFM))
+    x_1, x_2 = map(name -> gfm_state(last(frames), :ε_pll, name), (GFM_1, GFM))
     ω_sys = last(get_state_series(last(frames), ("CenterOfInertia", :ω)))
     @test ω_sys ≈ 1.0 .+ (2 * x_1 + x_2) / 3 atol = 1e-10
     @test last(ω_sys) ≈ last(ω) atol = 1e-7
@@ -809,7 +811,7 @@ end
     end
 end
 
-@testset "The sparse Jacobian of two REGFMB1 with the center of inertia, $model" for (
+@testset "The sparse Jacobian of two REGFM_B1 with the center of inertia, $model" for (
     model,
     _,
 ) in GFM_SOLVERS
@@ -826,7 +828,7 @@ end
     test_jacobians(sim)
 end
 
-@testset "A fault takes two REGFMB1 to their current limit" begin
+@testset "A fault takes two REGFM_B1 to their current limit" begin
     sys = island_case(add_b1!)
     fault = BusFault(0.1, 0.25, 103; r = 1e-3)
     units = ((GFM_1, 101), (GFM, 102))
@@ -876,7 +878,7 @@ end
 end
 
 # A unit at its lower limit has entries in the Jacobian that it does not have at the start.
-@testset "IDA with KLU runs two REGFMB1, the second at its lower limit" begin
+@testset "IDA with KLU runs two REGFM_B1, the second at its lower limit" begin
     runs = map((:Dense, :KLU)) do linear_solver
         sys = island_case(add_b1!)
         load = only(get_components(StandardLoad, sys))
@@ -887,9 +889,9 @@ end
         solver = IDA(; linear_solver)
         return run_gfm(sys, events; model = ResidualModel, solver, tspan = (0.0, 2.0))
     end
-    lower = gfm_state(first(runs), :δ_ITmin, GFM)
+    lower = gfm_state(first(runs), :δ_min, GFM)
     @test last(lower) > -asin(0.1) + 1e-3
-    @test last(gfm_state(first(runs), :δ_IT, GFM)) ≈ last(lower) atol = 1e-8
+    @test last(b1_angle(first(runs))) ≈ last(lower) atol = 1e-8
     for (a, b) in zip(map(b1_island_series, runs)...), s in (:P, :Q, :V, :E, :I, :ω)
         @test maximum(abs, a[s] .- b[s]) < 1e-6
     end
@@ -912,8 +914,9 @@ end
     ts, h = collect(0.11:0.01:1.99), 1e-5
     slope(θ) = 1.0 .+ (θ(ts .+ h) .- θ(ts .- h)) ./ (2h * GFM_W0)
     state(s, t) = last(get_state_series(res, (GFM, s); dt = t))
-    limited(t) = clamp.(state(:δ_IT, t), state(:δ_ITmin, t), state(:δ_ITmax, t))
-    ω_unit = slope(t -> state(:δ_PLL, t) .+ limited(t))
+    δ(t) = state(:θ_oc, t) .- state(:θ_pll, t)
+    limited(t) = clamp.(δ(t), state(:δ_min, t), state(:δ_max, t))
+    ω_unit = slope(t -> state(:θ_pll, t) .+ limited(t))
     @test maximum(abs, last(get_frequency_series(res, GFM; dt = ts)) .- ω_unit) < 1e-5
     ω_angle = slope(t -> last(get_voltage_angle_series(res, 102; dt = t)))
     ω = last(get_frequency_series(res, 102; dt = ts))
@@ -939,5 +942,138 @@ end
         for s in (:P, :Q, :V, :E, :I, :ω)
             @test maximum(abs, a[s] .- b[s]) < 1e-8
         end
+    end
+end
+
+########################## Its swing equation with a detailed inverter ##########################
+
+function detailed_swing(; kwargs...)
+    controls = b1_controls(b1_parameters(; QVFlag = false, kwargs...))
+    return NamedTuple{(:active_power_control, :reactive_power_control)}(controls)
+end
+
+# The swing equation of `VirtualInertia` measures the power without a filter.
+function detailed_inertia()
+    inertia = outer_control_nopll()
+    active, reactive = inertia.active_power_control, inertia.reactive_power_control
+    return detailed_swing(;
+        FFlag = false,
+        H = PSY.get_Ta(active) / 2,
+        D1 = PSY.get_k_frequency(active),
+        D2 = 0.0,
+        TPf = 0.0,
+        TQf = 1 / (2π * PSY.get_reactive_power_filter_frequency(reactive)),
+        mq = PSY.get_kq(reactive),
+        dw_lim = (min = -1.0, max = 1.0),
+    )
+end
+
+@testset "The swing equation of REGFM_B1 without its droop is VirtualInertia, $(nameof(typeof(solver)))" for (
+    model,
+    solver,
+) in GFM_SOLVERS
+    outers = (outer_control_nopll(), detailed_inertia())
+    sims = map(outer -> gfm_simulation(detailed_case(outer); model), outers)
+    eigenvalues = map(sim -> small_signal_analysis(sim).eigenvalues, sims)
+    for value in eigenvalues[1]
+        @test minimum(abs, eigenvalues[2] .- value) < 1e-6 * max(1.0, abs(value))
+    end
+    for signal in (:P_ref, :V_ref, :Q_ref)
+        a, b = map(outers) do outer
+            sys = detailed_case(outer)
+            value = PSID.get_setpoints(gfm_simulation(sys))[GFM][string(signal)]
+            step = ControlReferenceChange(0.1, gfm_unit(sys), signal, value + 0.05)
+            return detailed_series(run_gfm(sys, step; model, solver, tspan = (0.0, 1.0)))
+        end
+        for s in keys(a)
+            @test maximum(abs, a[s] .- b[s]) < 1e-6
+        end
+        @test maximum(abs, a.V .- first(a.V)) > 1e-4
+    end
+end
+
+@testset "The droop of REGFM_B1 in a detailed inverter, wFlag = $wFlag, $(nameof(typeof(estimator)))" for (
+    wFlag,
+    estimator,
+) in (
+    (false, no_pll()),
+    (true, pll()),
+    (true, b1_pll(b1_parameters())),
+)
+    mp = b1_parameters().mp
+    sys = detailed_case(detailed_swing(; wFlag); estimator)
+    sim = gfm_simulation(sys)
+    @test gfm_start_residual(sim) < 1e-8
+    @test small_signal_analysis(sim).stable
+    P0 = PSID.get_setpoints(sim)[GFM]["P_ref"]
+    # At rest the droop gives (ω_ref - 1) / mp.
+    change = ControlReferenceChange(0.1, gfm_unit(sys), :ω_ref, 1.0 + 0.1 * mp)
+    res = run_gfm(sys, change; tspan = (0.0, 20.0))
+    @test last(gfm_state(res, :p_oc)) ≈ P0 + 0.1 atol = 1e-6
+    @test last(detailed_series(res).ω) ≈ 1.0 atol = 1e-8
+end
+
+@testset "REGFM_B1 limits the virtual speed of a detailed inverter" begin
+    limit = 0.002
+    outer = detailed_swing(; dw_lim = (min = -limit, max = limit))
+    sys = detailed_case(outer)
+    P0 = PSID.get_setpoints(gfm_simulation(sys))[GFM]["P_ref"]
+    for (step, bound) in ((0.4, maximum), (-0.4, minimum))
+        change = ControlReferenceChange(0.1, gfm_unit(sys), :P_ref, P0 + step)
+        ω = gfm_state(run_gfm(sys, change; tspan = (0.0, 20.0)), :ω_oc)
+        @test bound(ω) ≈ 1.0 + sign(step) * limit atol = 1e-6
+        @test last(ω) ≈ 1.0 atol = 1e-8
+    end
+end
+
+@testset "The parts of REGFM_B1 reject other parts" begin
+    p = b1_parameters()
+    parts = b1_controls(p)
+    build(; kwargs...) = PSID.is_valid(
+        DynamicInverter(;
+            name = GFM,
+            frequency_ref = 60.0,
+            parts...,
+            converter = GridFormingConverter(; ImaxF = 1.5),
+            dc_source = dc_source_lv(),
+            reference_frame_rotation = b1_pll(p),
+            filter = RLFilter(; rf = 0.0, lf = 0.1),
+            kwargs...,
+        ),
+    )
+    @test isnothing(build())
+    droop = outer_control_droop()
+    a1 = gfm_controls(gfm_parameters())
+    detailed = (;
+        inner_control = inner_control(),
+        converter = converter_high_power(),
+        filter = filt(),
+    )
+    @test isnothing(build(; detailed...))
+    for (text, options) in (
+        ("does not work with", (; active_power_control = first(droop))),
+        ("does not work with", (; reactive_power_control = last(droop))),
+        ("does not work with", (; active_power_control = a1.active_power_control)),
+        ("does not give the references", droop),
+        ("does not give the references", (; inner_control = a1.inner_control)),
+        ("does not give the references", (; inner_control = current_mode_inner())),
+        ("does not take the commands", (; inner_control = inner_control())),
+        ("does not take the commands", (; converter = converter_high_power())),
+        ("needs an RLFilter", (; filter = filt())),
+        ("needs a LimitedPLL", (; reference_frame_rotation = pll())),
+        (
+            "a phase-locked loop with `wFlag = true`",
+            (;
+                detailed...,
+                detailed_swing(; wFlag = true)...,
+                reference_frame_rotation = no_pll(),
+            ),
+        ),
+        (
+            "with `VdrpFlag = true`",
+            (; detailed..., detailed_swing(; VdrpFlag = true)...),
+        ),
+    )
+        @test_throws text build(; options...)
     end
 end

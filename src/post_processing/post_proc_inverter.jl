@@ -108,7 +108,10 @@ Function to obtain the frequency time series of a virtual inertia grid forming i
 
 """
 function _frequency(
-    ::OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
+    ::Union{
+        OuterControl{PSY.VirtualInertia, PSY.ReactivePowerDroop},
+        GridFormingOuterControlB,
+    },
     ::F,
     name::String,
     res::SimulationResults,
@@ -253,6 +256,23 @@ function _frequency(
     return ts, ω_pll
 end
 
+# Frequency of a grid-following inverter with a `LimitedPLL`
+function _frequency(
+    ::OuterControl{PSY.ActivePowerPI, PSY.ReactivePowerPI},
+    freq_estimator::PSY.LimitedPLL,
+    name::String,
+    res::SimulationResults,
+    dynamic_device::PSY.DynamicInverter,
+    dt::Union{Nothing, Float64, Vector{Float64}},
+    unique_timestamps::Bool,
+)
+    ts, x_pll = _states_series(res, name, freq_estimator, dt, unique_timestamps)
+    series(state) = last(post_proc_state_series(res, (name, state), dt, unique_timestamps))
+    V = complex.(series(:vr_filter), series(:vi_filter))
+    ω = map((x, v) -> 1.0 + first(_pll_deviation(freq_estimator, x..., v)), x_pll, V)
+    return ts, ω
+end
+
 """
 Function to obtain the output current time series of a LCL Filter model out of the DAE Solution. It is dispatched via the Filter type.
 
@@ -355,10 +375,6 @@ function _output_current(
     return ts, real.(I), imag.(I)
 end
 
-# Per unit of the network over per unit of the device
-_base_power_ratio(device, res::SimulationResults) =
-    PSY.get_base_power(device) / PSY.get_base_power(get_system(res))
-
 function _output_current(
     ::PSY.RLFilter,
     ::PSY.GridFormingConverter,
@@ -371,50 +387,76 @@ function _output_current(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
-    series(s) = post_proc_state_series(res, (name, s), dt, unique_timestamps)
-    state(s) = last(series(s))
-    ts, θ_oc = series(:θ_oc)
-    reactive, inner = PSY.get_reactive_power_control(device), PSY.get_inner_control(device)
-    V_ref = _reference_series(res, name, :V_ref, PSY.get_V_ref(reactive), ts)
-    Q_ref = _reference_series(res, name, :Q_ref, PSY.get_Q_ref(reactive), ts)
-    outer_states = map(state, (:q_oc, :x_Qmax, :x_Qmin))
-    V_cmd = first.(_voltage_droop.(Ref(reactive), outer_states..., V_ref, Q_ref))
-    inner_states = collect(zip(map(state, Tuple(PSY.get_states(inner)))...))
-    E = first.(_internal_voltage.(Ref(inner), inner_states, V_cmd))
-    I = _limited_source_current.(Ref(device), E, θ_oc, V_R, V_I)
+    ts, E, δ = _source_voltage_series(
+        PSY.get_inner_control(device),
+        res,
+        device,
+        dt,
+        unique_timestamps,
+    )
+    I = _limited_source_current.(Ref(device), E, δ, V_R, V_I)
     return ts, base_power_ratio .* first.(I), base_power_ratio .* last.(I)
 end
 
-# States of the device at each time
-function _states_series(res::SimulationResults, device::PSY.REGFMB1, dt, unique_timestamps)
-    name = PSY.get_name(device)
-    series = map(PSY.get_states(device)) do state
+# Times, and the states of a part of the device at each time
+function _states_series(res::SimulationResults, name, part, dt, unique_timestamps)
+    series = map(PSY.get_states(part)) do state
         post_proc_state_series(res, (name, state), dt, unique_timestamps)
     end
-    return first(first(series)),
-    [getindex.(last.(series), k) for k in eachindex(first(first(series)))]
+    ts = first(first(series))
+    return ts, [getindex.(last.(series), k) for k in eachindex(ts)]
 end
 
-function compute_output_current(
-    res::SimulationResults,
-    device::PSY.REGFMB1,
-    V_R::Vector{Float64},
-    V_I::Vector{Float64},
-    dt::Union{Nothing, Float64, Vector{Float64}},
-    unique_timestamps::Bool = true,
-)
-    name = PSY.get_name(device)
-    ts, states = _states_series(res, device, dt, unique_timestamps)
-    V_ref = _reference_series(res, name, :V_ref, PSY.get_V_ref(device), ts)
-    Q_ref = _reference_series(res, name, :Q_ref, PSY.get_Q_ref(device), ts)
-    ratio = _base_power_ratio(device, res)
-    current = map(eachindex(ts)) do k
-        x, V = states[k], complex(V_R[k], V_I[k])
-        Id_max, Iq_max = _current_limits(device, x[2], x[3])
-        E, _ = _internal_voltage(device, x, Iq_max, V_ref[k], Q_ref[k])
-        # The rated speed acts only on derivatives.
-        δ, _ = _internal_angle(device, x, Id_max, first(_pll(device, x, V)), 1.0)
-        return ratio .* _limited_source_current(device, E, x[12] + δ, V_R[k], V_I[k])
+# Voltage command of the droop at each time, from the states of the reactive power control
+function _voltage_command_series(res, name, reactive, states, ts, other...)
+    V_ref = _reference_series(res, name, :V_ref, PSY.get_V_ref(reactive), ts)
+    Q_ref = _reference_series(res, name, :Q_ref, PSY.get_Q_ref(reactive), ts)
+    return map(eachindex(ts)) do k
+        first(
+            _voltage_droop(
+                reactive,
+                states[k]...,
+                getindex.(other, k)...,
+                V_ref[k],
+                Q_ref[k],
+            ),
+        )
     end
-    return ts, first.(current), last.(current)
+end
+
+# Magnitude and angle of the internal voltage behind the filter
+function _source_voltage_series(
+    inner::PSY.GridFormingVoltageControllerA,
+    res::SimulationResults,
+    device::PSY.DynamicInverter,
+    dt,
+    unique_timestamps::Bool,
+)
+    name, reactive = PSY.get_name(device), PSY.get_reactive_power_control(device)
+    ts, θ_oc = post_proc_state_series(res, (name, :θ_oc), dt, unique_timestamps)
+    _, x_reactive = _states_series(res, name, reactive, dt, unique_timestamps)
+    _, x_inner = _states_series(res, name, inner, dt, unique_timestamps)
+    V_cmd = _voltage_command_series(res, name, reactive, x_reactive, ts)
+    return ts, first.(_internal_voltage.(Ref(inner), x_inner, V_cmd)), θ_oc
+end
+
+function _source_voltage_series(
+    inner::PSY.GridFormingVoltageControllerB,
+    res::SimulationResults,
+    device::PSY.DynamicInverter,
+    dt,
+    unique_timestamps::Bool,
+)
+    name, reactive = PSY.get_name(device), PSY.get_reactive_power_control(device)
+    ts, θ_oc = post_proc_state_series(res, (name, :θ_oc), dt, unique_timestamps)
+    _, θ_pll = post_proc_state_series(res, (name, :θ_pll), dt, unique_timestamps)
+    _, x_reactive = _states_series(res, name, reactive, dt, unique_timestamps)
+    _, x_inner = _states_series(res, name, inner, dt, unique_timestamps)
+    V_cmd =
+        _voltage_command_series(res, name, reactive, x_reactive, ts, getindex.(x_inner, 4))
+    X = _reactance(device)
+    E = first.(_internal_voltage.(Ref(inner), X, x_inner, V_cmd))
+    # The derivative of the angle has no effect on the angle.
+    δ = first.(_limited_angle.(Ref(inner), X, x_inner, θ_oc .- θ_pll, 0.0))
+    return ts, E, θ_pll .+ δ
 end

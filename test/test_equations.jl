@@ -502,7 +502,7 @@ const TRIP_CASES = (
     ),
     (CSVGN1, equation_inverter, add_svc!, "unit"),
     (DynamicInverter, gfm_for, no_change!, "generator-102-1"),
-    (PSY.REGFMB1, b1_for, no_change!, "generator-102-1"),
+    (DynamicInverter, b1_for, no_change!, "generator-102-1"),
 )
 
 # KLU needs the same stored entries in the Jacobian for all states, also after the trip
@@ -942,6 +942,8 @@ frame_grid_following(pll) = frame_inverter(;
     reference_frame_rotation = pll,
 )
 
+limited_pll() = b1_pll(b1_parameters())
+
 frame_renewable(; outer = outer_control_TypeAB(), kwargs...) = frame_inverter(;
     converter = converter_regca(),
     outer...,
@@ -1109,6 +1111,11 @@ const FRAME_CASES = Pair{String, Function}[
     ),
     "grid following with KauraPLL" => () -> frame_grid_following(pll()),
     "grid following with ReducedOrderPLL" => () -> frame_grid_following(reduced_pll()),
+    "grid following with LimitedPLL" => () -> frame_grid_following(limited_pll()),
+    "swing equation of REGFM_B1 with VoltageModeControl" => () -> frame_inverter(;
+        Base.structdiff(b1_controls(b1_parameters()), (; inner_control = nothing))...,
+        reference_frame_rotation = limited_pll(),
+    ),
     "renewable" => () -> frame_renewable(),
     "renewable with frequency control" => () -> frame_renewable(;
         outer = outer_control_TypeAB_FreqFlag(),
@@ -1471,10 +1478,15 @@ lcl_unit = (
     @test PSID.get_V_ref(wrapper) ≈ first(filtered) atol = 1e-6
 end
 
+# The integrator of a `LimitedPLL` already has the gain.
+integral_gain(pll::ReferenceFrameRotation) = PSY.get_ki_pll(pll)
+integral_gain(::LimitedPLL) = 1.0
+
 @testset "$(nameof(typeof(pll))) with an RLFilter measures the voltage of the bus" for pll in
                                                                                        (
     pll(),
     ReducedOrderPLL(; frequency_lp = 66.0, kp_pll = 0.05, ki_pll = 1.0),
+    limited_pll(),
 )
     name = "generator-102-1"
     times = 0.0:0.01:10.0
@@ -1504,7 +1516,7 @@ end
     # Speed from the integral part
     pll_speed(results) =
         1.0 .+
-        PSY.get_ki_pll(pll) .* last(get_state_series(results, (name, :ε_pll); dt = times))
+        integral_gain(pll) .* last(get_state_series(results, (name, :ε_pll); dt = times))
     ω = pll_speed(results)
     machine = last(get_frequency_series(results, "generator-101-1"; dt = times))
     # At the end the speed of the machine is a ramp. The PLL follows it with a constant error of

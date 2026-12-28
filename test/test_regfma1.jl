@@ -709,25 +709,6 @@ end
 
 ############################ Its droop with a detailed inverter ############################
 
-# The droop of REGFM_A1, or `outer`, with VoltageModeControl and an LCLFilter
-function detailed_case(outer; kwargs...)
-    function add_inverter!(sys, generator)
-        inverter = DynamicInverter(;
-            name = get_name(generator),
-            frequency_ref = 60.0,
-            base_power = get_base_power(generator),
-            converter = converter_high_power(),
-            outer...,
-            inner_control = inner_control(),
-            dc_source = dc_source_lv(),
-            reference_frame_rotation = no_pll(),
-            filter = filt(),
-        )
-        return add_component!(sys, inverter, generator)
-    end
-    return infinite_bus_case(add_inverter!; kwargs...)
-end
-
 # The limits are far away without other values for them.
 function detailed_droop(; kwargs...)
     droop = outer_control_droop()
@@ -746,15 +727,6 @@ function detailed_droop(; kwargs...)
         ),
     )
     return NamedTuple{(:active_power_control, :reactive_power_control)}(controls)
-end
-
-function detailed_series(res)
-    return (
-        P = last(get_activepower_series(res, GFM)),
-        Q = last(get_reactivepower_series(res, GFM)),
-        V = last(get_voltage_magnitude_series(res, 102)),
-        ω = last(get_frequency_series(res, GFM)),
-    )
 end
 
 @testset "The droop of REGFM_A1 inside its limits is ActivePowerDroop, $(nameof(typeof(solver)))" for (

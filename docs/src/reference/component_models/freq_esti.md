@@ -70,6 +70,23 @@ on which ``v_r + jv_i`` is the voltage in the grid reference frame on which the 
 measuring (i.e. point of common coupling), that could be in the capacitor of an LCL filter
 or the last branch of such filter.
 
+## Phase-Locked Loop with Limits `PowerSystems.LimitedPLL`
+
+This PLL is that of the grid-forming model REGFM_B1.
+Its integrator ``\varepsilon_{\text{pll}}`` is a speed, with the gain in it.
+It has no filter of the voltage, and ``\Delta\omega_{\min}`` and ``\Delta\omega_{\max}`` limit its output and its integrator:
+
+```math
+\begin{align}
+\dot{\varepsilon}_{\text{pll}} &= k_{i,\text{pll}} v_{q} \tag{3a} \\
+\Delta\omega_{\text{pll}} &= \left[ k_{p,\text{pll}} v_{q} + \varepsilon_{\text{pll}} \right]_{\Delta\omega_{\min}}^{\Delta\omega_{\max}} \tag{3b} \\
+\dot{\theta}_{\text{pll}} &= \Omega_b \left( 1 + \Delta\omega_{\text{pll}} - \omega_{\text{sys}} \right) \tag{3c}
+\end{align}
+```
+
+Below the voltage `V_frz`, ``v_q`` is zero and the angle stops: ``\dot{\theta}_{\text{pll}} = \Omega_b (1 - \omega_{\text{sys}})``.
+The integrator keeps its value, and ``\Delta\omega_{\text{pll}}`` with it, as in the specification of the model.
+
 ## Measured Frequency of a Bus
 
 These controls need the frequency of their bus, and their models have no PLL.

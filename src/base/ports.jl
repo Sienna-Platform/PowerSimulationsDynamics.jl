@@ -152,6 +152,37 @@ const REGFMA1Inverter = PSY.DynamicInverter{
     PSY.RLFilter,
 }
 
+const GridFormingOuterControlB =
+    OuterControl{PSY.ActiveGridFormingControllerB, PSY.ReactiveGridFormingControllerB}
+
+const VirtualMachineInverterB = PSY.DynamicInverter{
+    <:PSY.Converter,
+    PSY.ActiveGridFormingControllerB,
+    PSY.ReactiveGridFormingControllerB,
+}
+
+# The complete REGFM_B1
+const REGFMB1Inverter = PSY.DynamicInverter{
+    PSY.GridFormingConverter,
+    PSY.ActiveGridFormingControllerB,
+    PSY.ReactiveGridFormingControllerB,
+    PSY.GridFormingVoltageControllerB,
+    <:PSY.DCSource,
+    PSY.LimitedPLL,
+    PSY.RLFilter,
+}
+
+const GridFormingSourceInverter = Union{REGFMA1Inverter, REGFMB1Inverter}
+
+const LimitedPLLInverter = PSY.DynamicInverter{
+    <:PSY.Converter,
+    <:PSY.ActivePowerControl,
+    <:PSY.ReactivePowerControl,
+    <:PSY.InnerControl,
+    <:PSY.DCSource,
+    PSY.LimitedPLL,
+}
+
 const REGCInverter = PSY.DynamicInverter{
     PSY.RenewableEnergyConverterTypeC,
     <:PSY.ActivePowerControl,
