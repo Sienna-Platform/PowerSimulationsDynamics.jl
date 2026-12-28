@@ -356,7 +356,9 @@ function mdl_tg_ode!(
     V_min, V_max = PSY.get_V_lim(tg)
 
     #Compute auxiliary parameters
-    x_in = _clamp(P_ref - inv_R * (ω[1] - 1.0), -Inf, AT + KT * (AT - x_g3))
+    # The smaller of the speed control and the temperature control. They are equal in a unit that
+    # starts at its limit, and then the derivative is the one of the temperature control.
+    x_in = _clamp(AT + KT * (AT - x_g3), -Inf, P_ref - inv_R * (ω[1] - 1.0))
 
     #Compute block derivatives
     x_g1_sat, dxg1_dt = low_pass_nonwindup(x_in, x_g1, 1.0, T1, V_min, V_max)

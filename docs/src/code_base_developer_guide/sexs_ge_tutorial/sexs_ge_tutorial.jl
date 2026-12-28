@@ -15,14 +15,13 @@ WHERE THIS REALLY GOES:
   * initialize_avr!:
       PowerSimulationsDynamics.jl/src/initialization/generator_components/init_avr.jl
 
-Run it from the test environment so PSID's deps (Sundials/IDA, NLsolve) are available:
+Run it from the test environment so the solver (Sundials/IDA) is available:
     julia --project=test docs/src/code_base_developer_guide/sexs_ge_tutorial/sexs_ge_tutorial.jl
 =#
 
 import PowerSimulationsDynamics as PSID
 import PowerSystems as PSY
 import Sundials
-import NLsolve
 import PowerFlowFileParser
 import PowerSystemCaseBuilder
 
@@ -118,8 +117,7 @@ end
 # 3. Initialization
 #######################################################################################
 # The integrator forces its own input (V_LL) to zero at equilibrium, which pins
-# V_ref = Vm = Ec (terminal voltage). The remaining states then close in form; we still
-# solve with NLsolve to mirror the house style used by the other AVRs in init_avr.jl.
+# V_ref = Vm = Ec (terminal voltage). The remaining states then close in form.
 function PSID.initialize_avr!(
     device_states,
     static::PSY.StaticInjection,
@@ -136,49 +134,20 @@ function PSID.initialize_avr!(
     Vm = sqrt(inner_vars[PSID.VR_gen_var]^2 + inner_vars[PSID.VI_gen_var]^2)
 
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
-    Ta_Tb = get_Ta_Tb(avr)
-    Tb = get_Tb(avr)
-    Ta = Tb * Ta_Tb
     K = get_K(avr)
     Kc = get_Kc(avr)
     Tc = get_Tc(avr)
-    Emin, Emax = get_V_lim(avr)
+    PSID.check_start_limits(dynamic_device, "Vf", Vf0, get_V_lim(avr))
 
-    # Unknowns: V_ref and the states Vr, Vi, Vf  (Vm is fixed at the terminal voltage)
-    function f!(out, x)
-        V_ref = x[1]
-        Vr = x[2]
-        Vi = x[3]
-        Vf = x[4]
-        e = V_ref - Vm                      # Vs = 0 at initialization
-        V_LL = Vr + (Ta / Tb) * e
-        u_pi = Kc * V_LL + (Kc / Tc) * Vi
-        out[1] = (1.0 - Ta / Tb) * e - Vr   # lead-lag steady state
-        out[2] = V_LL                       # PI integrator input must vanish
-        out[3] = K * u_pi - Vf              # forward lag steady state
-        out[4] = Vf - Vf0                   # field voltage matches the machine
-    end
-    x0 = [1.0, 0.0, Vf0 * Tc / (K * Kc), Vf0]
-    sol = NLsolve.nlsolve(f!, x0; ftol = PSID.STRICT_NLSOLVE_F_TOLERANCE)
-    if !NLsolve.converged(sol)
-        @warn("Initialization of SEXSGE AVR in $(PSY.get_name(static)) failed")
-    else
-        sol_x0 = sol.zero
-        V_ref, Vr, Vi, Vf = sol_x0[1], sol_x0[2], sol_x0[3], sol_x0[4]
-        if (Vf > Emax + PSID.BOUNDS_TOLERANCE) || (Vf < Emin - PSID.BOUNDS_TOLERANCE)
-            @error(
-                "Field voltage Vf = $Vf outside regulator limits [$Emin, $Emax]. Consider updating the operating point."
-            )
-        end
-        PSY.set_V_ref!(avr, V_ref)
-        PSID.set_V_ref(dynamic_device, V_ref)
-        avr_ix = PSID.get_local_state_ix(dynamic_device, SEXSGE)
-        avr_states = @view device_states[avr_ix]
-        avr_states[1] = Vm
-        avr_states[2] = Vr
-        avr_states[3] = Vi
-        avr_states[4] = Vf
-    end
+    # The input of the integrator is zero at rest, so the voltage error is zero
+    PSY.set_V_ref!(avr, Vm)
+    PSID.set_V_ref(dynamic_device, Vm)
+    avr_ix = PSID.get_local_state_ix(dynamic_device, SEXSGE)
+    avr_states = @view device_states[avr_ix]
+    avr_states[1] = Vm
+    avr_states[2] = 0.0 # Vr
+    avr_states[3] = Vf0 * Tc / (K * Kc) # Vi
+    avr_states[4] = Vf0 # Vf
     return
 end
 

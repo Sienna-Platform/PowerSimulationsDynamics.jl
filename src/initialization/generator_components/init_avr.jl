@@ -75,32 +75,19 @@ function initialize_avr!(
 
     #States of AVRTypeI are Vf, Vr1, Vr2, Vm
     #To solve V_ref, Vr1, Vr2
-    function f!(out, x)
-        V_ref = x[1]
-        Vr1 = x[2]
-        Vr2 = x[3]
-
-        out[1] = Vf0 * (Ke + Se_Vf) - Vr1 #16.12c
-        out[2] = Ka * (V_ref - Vm - Vr2 - (Kf / Tf) * Vf0) - Vr1 #16.12a
-        out[3] = (Kf / Tf) * Vf0 + Vr2 #16.12b
-    end
-    x0 = [1.0, Vf0, Vf0]
-    sol = NLsolve.nlsolve(f!, x0; ftol = STRICT_NLSOLVE_F_TOLERANCE)
-    if !NLsolve.converged(sol)
-        @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
-    else
-        sol_x0 = sol.zero
-        #Update V_ref
-        PSY.set_V_ref!(avr, sol_x0[1])
-        set_V_ref(dynamic_device, sol_x0[1])
-        #Update AVR states
-        avr_ix = get_local_state_ix(dynamic_device, PSY.AVRTypeI)
-        avr_states = @view device_states[avr_ix]
-        avr_states[1] = Vf0 #δ
-        avr_states[2] = sol_x0[2] #ω
-        avr_states[3] = sol_x0[3]
-        avr_states[4] = Vm
-    end
+    Vr1 = Vf0 * (Ke + Se_Vf) #16.12c
+    Vr2 = -(Kf / Tf) * Vf0 #16.12b
+    V_ref = Vm + Vr1 / Ka #16.12a
+    #Update V_ref
+    PSY.set_V_ref!(avr, V_ref)
+    set_V_ref(dynamic_device, V_ref)
+    #Update AVR states
+    avr_ix = get_local_state_ix(dynamic_device, PSY.AVRTypeI)
+    avr_states = @view device_states[avr_ix]
+    avr_states[1] = Vf0 #δ
+    avr_states[2] = Vr1 #ω
+    avr_states[3] = Vr2
+    avr_states[4] = Vm
     return
 end
 
@@ -127,8 +114,6 @@ function initialize_avr!(
     T2 = PSY.get_T2(avr)
     T3 = PSY.get_T3(avr)
     T4 = PSY.get_T4(avr)
-    Te = PSY.get_Te(avr)
-    Tr = PSY.get_Tr(avr)
     Ae = PSY.get_Ae(avr)
     Be = PSY.get_Be(avr)
     #Obtain saturated Vf
@@ -137,40 +122,19 @@ function initialize_avr!(
 
     #States of AVRTypeII are Vf, Vr1, Vr2, Vm
     #To solve V_ref, Vr1, Vr2
-    function f!(out, x)
-        V_ref = x[1]
-        Vr1 = x[2]
-        Vr2 = x[3]
-
-        y_ll1, dVr1_dt = lead_lag(V_ref - Vm, Vr1, K0, T2, T1)
-        y_ll2, dVr2_dt = lead_lag(y_ll1, K0 * Vr2, 1.0, K0 * T4, K0 * T3)
-        Vr = y_ll2
-        _, dVf_dt = low_pass_modified(Vr, Vf0, 1.0, 1.0 + Se_Vf, Te)
-
-        out[1] = dVf_dt #16.18
-        out[2] = dVr1_dt #16.14
-        out[3] = dVr2_dt #16.20
-    end
-    x0 = [1.0, Vf0, Vf0]
-    sol = NLsolve.nlsolve(f!, x0; ftol = STRICT_NLSOLVE_F_TOLERANCE)
-    if !NLsolve.converged(sol)
-        @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
-    else
-        sol_x0 = sol.zero
-        y_ll1, _ = lead_lag(sol_x0[1] - Vm, sol_x0[2], K0, T2, T1)
-        y_ll2, _ = lead_lag(y_ll1, K0 * sol_x0[3], 1.0, K0 * T4, K0 * T3)
-        check_start_limits(dynamic_device, "regulator output Vr", y_ll2, (Va_min, Va_max))
-        #Update V_ref
-        PSY.set_V_ref!(avr, sol_x0[1])
-        set_V_ref(dynamic_device, sol_x0[1])
-        #Update AVR states
-        avr_ix = get_local_state_ix(dynamic_device, PSY.AVRTypeII)
-        avr_states = @view device_states[avr_ix]
-        avr_states[1] = Vf0 #Vf
-        avr_states[2] = sol_x0[2] #Vr1
-        avr_states[3] = sol_x0[3] #Vr2
-        avr_states[4] = Vm #Vm
-    end
+    Vr = (1.0 + Se_Vf) * Vf0 #16.18
+    V_in = Vr / K0
+    check_start_limits(dynamic_device, "regulator output Vr", Vr, (Va_min, Va_max))
+    #Update V_ref
+    PSY.set_V_ref!(avr, Vm + V_in)
+    set_V_ref(dynamic_device, Vm + V_in)
+    #Update AVR states
+    avr_ix = get_local_state_ix(dynamic_device, PSY.AVRTypeII)
+    avr_states = @view device_states[avr_ix]
+    avr_states[1] = Vf0 #Vf
+    avr_states[2] = (1.0 - T2 / T1) * Vr #Vr1
+    avr_states[3] = (1.0 - T4 / T3) * V_in #Vr2
+    avr_states[4] = Vm #Vm
     return
 end
 
@@ -194,13 +158,10 @@ function initialize_avr!(
 
     #Get parameters
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
-    Tr = PSY.get_Tr(avr)
     Tb = PSY.get_Tb(avr)
     Tc = PSY.get_Tc(avr)
     Ka = PSY.get_Ka(avr)
-    Ta = PSY.get_Ta(avr)
     Va_min, Va_max = PSY.get_Va_lim(avr)
-    Te = PSY.get_Te(avr)
     Kf = PSY.get_Kf(avr)
     Tf = PSY.get_Tf(avr)
     Kc = PSY.get_Kc(avr)
@@ -213,28 +174,13 @@ function initialize_avr!(
     #Se_Vf = saturation_function(Vm)
 
     #Solve Ve from rectifier function
-    function f_Ve!(out, x)
-        V_e0 = x[1]
-        I_N0 = Kc * Xad_Ifd0 / V_e0
-
-        out[1] = Vf0 - V_e0 * rectifier_function(I_N0)
-    end
-    x0 = [1.0]
-    sol = NLsolve.nlsolve(f_Ve!, x0; ftol = STRICT_NLSOLVE_F_TOLERANCE)
-    if !NLsolve.converged(sol)
-        @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
-    else
-        sol_x0 = sol.zero
-        V_e0 = sol_x0[1]
-        I_N0 = Kc * Xad_Ifd0 / V_e0
-    end
+    V_e0 = rectifier_source_voltage(Vf0, Kc * Xad_Ifd0)
     Se0 = saturation_function(avr, V_e0) #To do saturation function
     V_FE0 = Kd * Xad_Ifd0 + Ke * V_e0 + Se0 * V_e0
     V_r20 = V_FE0
     for limits in ((Va_min, Va_max), (Vr_min, Vr_max))
         check_start_limits(dynamic_device, "Vr2", V_r20, limits)
     end
-    Tc_Tb_ratio = Tb <= eps() ? 0.0 : Tc / Tb
     V_r30 = -(Kf / Tf) * V_FE0
     name = PSY.get_name(dynamic_device)
     V_r10 = _lead_lag_start(name, V_r20 / Ka, ("Tc", Tc), ("Tb", Tb))
@@ -242,47 +188,18 @@ function initialize_avr!(
 
     #States of ESAC1A are Vm, Vr1, Vr2, Ve, Vr3
     #To solve V_ref, Vr1, Vr2, Ve, Vr3
-    function f!(out, x)
-        V_ref = x[1]
-        Vr1 = x[2]
-        Vr2 = x[3]
-        Ve = x[4]
-        Vr3 = x[5]
 
-        #Compute auxiliary variables
-
-        I_N = Kc * Xad_Ifd0 / Ve
-        Se = saturation_function(avr, Ve)
-        V_FE = Kd * Xad_Ifd0 + Ke * Ve + Ve * Se
-        V_F = Vr3 + (Kf / Tf) * V_FE
-        V_in = V_ref - Vm0 - V_F
-        V_out = Vr1 + (Tc_Tb_ratio) * V_in
-
-        # Time Constants eliminated because don't appear in SteadyState
-        out[1] = (V_in * (1 - Tc_Tb_ratio) - Vr1) #dVr1/dt
-        out[2] = (Ka * V_out - Vr2) #dVr2/dt
-        out[3] = (-(Kf / Tf) * V_FE - Vr3) #dVr3/dt
-        out[4] = (Vr2 - V_FE) #dVe/dt
-        out[5] = Vf0 - Ve * rectifier_function(I_N)
-    end
-    x0 = [V_ref0, V_r10, V_r20, V_e0, V_r30]
-    sol = NLsolve.nlsolve(f!, x0; ftol = STRICT_NLSOLVE_F_TOLERANCE)
-    if !NLsolve.converged(sol)
-        @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
-    else
-        sol_x0 = sol.zero
-        #Update V_ref
-        PSY.set_V_ref!(avr, sol_x0[1])
-        set_V_ref(dynamic_device, sol_x0[1])
-        #Update AVR states
-        avr_ix = get_local_state_ix(dynamic_device, typeof(avr))
-        avr_states = @view device_states[avr_ix]
-        avr_states[1] = Vm0
-        avr_states[2] = sol_x0[2] #Vr1
-        avr_states[3] = sol_x0[3] #Vr2
-        avr_states[4] = sol_x0[4] #Ve
-        avr_states[5] = sol_x0[5] #Vr3
-    end
+    #Update V_ref
+    PSY.set_V_ref!(avr, V_ref0)
+    set_V_ref(dynamic_device, V_ref0)
+    #Update AVR states
+    avr_ix = get_local_state_ix(dynamic_device, typeof(avr))
+    avr_states = @view device_states[avr_ix]
+    avr_states[1] = Vm0
+    avr_states[2] = V_r10 #Vr1
+    avr_states[3] = V_r20 #Vr2
+    avr_states[4] = V_e0 #Ve
+    avr_states[5] = V_r30 #Vr3
 end
 
 function initialize_avr!(
@@ -309,32 +226,16 @@ function initialize_avr!(
 
     #States of AVRTypeI are Vf, Vr1, Vr2, Vm
     #To solve V_ref, Vr
-    function f!(out, x)
-        V_ref = x[1]
-        Vr = x[2]
 
-        V_in = V_ref - Vm
-        V_LL = Vr + Ta_Tb * V_in
-
-        out[1] = K * V_LL - Vf0
-        out[2] = V_in * (1 - Ta_Tb) - Vr
-    end
-    x0 = [1.0, Vf0]
-    sol = NLsolve.nlsolve(f!, x0; ftol = STRICT_NLSOLVE_F_TOLERANCE)
-    if !NLsolve.converged(sol)
-        @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
-    else
-        sol_x0 = sol.zero
-        check_start_limits(dynamic_device, "Vf", Vf0, (V_min, V_max))
-        #Update V_ref
-        PSY.set_V_ref!(avr, sol_x0[1])
-        set_V_ref(dynamic_device, sol_x0[1])
-        #Update AVR states
-        avr_ix = get_local_state_ix(dynamic_device, PSY.SEXS)
-        avr_states = @view device_states[avr_ix]
-        avr_states[1] = Vf0 #Vf
-        avr_states[2] = sol_x0[2] #Vr
-    end
+    check_start_limits(dynamic_device, "Vf", Vf0, (V_min, V_max))
+    #Update V_ref
+    PSY.set_V_ref!(avr, Vm + Vf0 / K)
+    set_V_ref(dynamic_device, Vm + Vf0 / K)
+    #Update AVR states
+    avr_ix = get_local_state_ix(dynamic_device, PSY.SEXS)
+    avr_states = @view device_states[avr_ix]
+    avr_states[1] = Vf0 #Vf
+    avr_states[2] = (1.0 - Ta_Tb) * Vf0 / K #Vr
 end
 
 function initialize_avr!(
@@ -358,8 +259,6 @@ function initialize_avr!(
     #Get parameters
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
     Ta_Tb = PSY.get_Ta_Tb(avr)
-    Tb = PSY.get_Tb(avr)
-    Ta = Tb * Ta_Tb
     # dont need Te >> no derivative so block is 0 (multiply by K in steady state)
     K = PSY.get_K(avr)
     V_min, V_max = PSY.get_Efd_lim(avr) #Efd_lim (V_lim) **n
@@ -369,54 +268,21 @@ function initialize_avr!(
     # do the negative current and switch? or is that alr counted in? 
     #States of AVRTypeI are Vf, Vr1, Vr2, Vm
     #To solve V_ref, Vr
-    function f!(out, x)
-        V_ref = x[1]
-        Vr1 = x[2]
-
-        V_in = V_ref - Vm # assume Vs is 0 when init
-        #lead lag block
-        #V_LL = Vr2 + Ta_Tb * V_in
-        V_LL, dVr1_dt = lead_lag_mass_matrix(V_in, Vr1, 1.0, Ta, Tb) # 1st block
-        Vr2 = K * V_LL
-
-        # Switch multiplier
-        mult = switch == 0 ? Vm : 1.0
-        V_ex = mult * Vr2
-
-        # negative current logic
-        if rc_rfd == 0.0 # a float
-            Efd = V_ex
-        else
-            if Ifd > 0.0
-                Efd = V_ex
-            else
-                Efd = -Ifd * rc_rfd
-            end
-        end
-
-        #V_ll output first block 
-        out[1] = Efd - Vf0 # we are asking for Vf0 
-        out[2] = dVr1_dt # make derivative 0 << tries to make it 0
-        #out[2] = V_in * (1 - Ta_Tb) - Vr
-    end # solve for Vref
-
-    x0 = [1.0, Vf0]
-    sol = NLsolve.nlsolve(f!, x0; ftol = STRICT_NLSOLVE_F_TOLERANCE)
-    if !NLsolve.converged(sol)
-        @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
-    else # if converge
-        sol_x0 = sol.zero
-        Vr2_0 = (sol_x0[2] + Ta_Tb * (sol_x0[1] - Vm)) * K # K * V_LL
-        check_start_limits(dynamic_device, "Vr2", Vr2_0, (V_min, V_max))
-        #Update V_ref
-        PSY.set_V_ref!(avr, sol_x0[1])
-        set_V_ref(dynamic_device, sol_x0[1])
-        #Update AVR states
-        avr_ix = get_local_state_ix(dynamic_device, PSY.SCRX)
-        avr_states = @view device_states[avr_ix]
-        avr_states[1] = sol_x0[2] #Vr1 // not Vf
-        avr_states[2] = Vr2_0 #Vr2 // not Vr
+    if rc_rfd != 0.0 && Ifd <= 0.0
+        @warn(
+            "Initialization of AVR in $(PSY.get_name(static)) failed: the field current is not positive"
+        )
     end
+    Vr2_0 = switch == 0 ? Vf0 / Vm : Vf0
+    check_start_limits(dynamic_device, "Vr2", Vr2_0, (V_min, V_max))
+    #Update V_ref
+    PSY.set_V_ref!(avr, Vm + Vr2_0 / K)
+    set_V_ref(dynamic_device, Vm + Vr2_0 / K)
+    #Update AVR states
+    avr_ix = get_local_state_ix(dynamic_device, PSY.SCRX)
+    avr_states = @view device_states[avr_ix]
+    avr_states[1] = (1.0 - Ta_Tb) * Vr2_0 / K #Vr1 // not Vf
+    avr_states[2] = Vr2_0 #Vr2 // not Vr
 end
 
 function initialize_avr!(
@@ -501,21 +367,7 @@ function initialize_avr!(
     Vr_min, Vr_max = PSY.get_Vr_lim(avr)
 
     #Solve Ve from rectifier function
-    function f_Ve!(out, x)
-        Ve = x[1]
-        IN = Kc * Ifd0 / Ve
-
-        out[1] = Vf0 - Ve * rectifier_function(IN)
-    end
-    x0 = [10.0] # initial guess for Ve
-    sol = NLsolve.nlsolve(f_Ve!, x0)
-    if !NLsolve.converged(sol)
-        @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
-    else
-        sol_x0 = sol.zero
-        Ve = sol_x0[1]
-        IN = Kc * Ifd0 / Ve
-    end
+    Ve = rectifier_source_voltage(Vf0, Kc * Ifd0)
     Se = saturation_function(avr, Ve) #To do saturation function
     VFE = Kd * Ifd0 + Ke * Ve + Se * Ve
     Vr2 = VFE
@@ -704,17 +556,13 @@ function initialize_avr!(
 
     #Get parameters
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
-    K_pr = PSY.get_K_pr(avr)
     K_ir = PSY.get_K_ir(avr)
     Vpi_min, Vpi_max = PSY.get_Vpi_lim(avr)
-    K_pa = PSY.get_K_pa(avr)
+    K_a = PSY.get_K_a(avr)
+    K_f = PSY.get_K_f(avr)
     K_ia = PSY.get_K_ia(avr)
     Va_min, Va_max = PSY.get_Va_lim(avr)
-    K_a = PSY.get_K_a(avr)
-    T_a = PSY.get_T_a(avr)
     Vr_min, Vr_max = PSY.get_Vr_lim(avr)
-    K_f = PSY.get_K_f(avr)
-    T_f = PSY.get_T_f(avr)
 
     if K_ia == 0.0
         error(
@@ -727,34 +575,7 @@ function initialize_avr!(
     V_b1, V_b2 = _st8c_rectifier_voltages(avr, V, I, Ifd)
     V_b1 > 0.0 || _error_no_rectifier_voltage(avr, PSY.get_name(static), V, I, Ifd)
     #To solve V_ref, Vr
-    function f!(out, x)
-        V_ref = x[1]
-        Vm = x[2] # Sensed Voltage
-        x_a1 = x[3] # Regulator Integrator
-        x_a2 = x[4] # Field Regulator
-        x_a3 = x[5] # Controller Integrator
-        x_a4 = x[6] # Regulator Feedback
 
-        # Compute block derivatives
-        Vs = 0.0
-        V_pi_in = V_ref + Vs - Vm
-        Ifd_ref, dxa1_dt = pi_block(V_pi_in, x_a1, K_pr, K_ir)
-        Ifd_diff = Ifd_ref - x_a4
-        pi_out, dxa2_dt = pi_block(Ifd_diff, x_a2, K_pa, K_ia)
-        _, dxa3_dt = low_pass_mass_matrix(pi_out, x_a3, K_a, T_a)
-        _, dxa4_dt = low_pass_mass_matrix(Ifd, x_a4, K_f, T_f)
-
-        Efd = V_b1 * x_a3 + V_b2
-
-        #V_ll output first block 
-        out[1] = Efd - Vf0 # we are asking for Vf0 
-        out[2] = Vm - Vt0 # Low Pass Sensor
-        out[3] = dxa1_dt
-        out[4] = dxa2_dt
-        out[5] = dxa3_dt
-        out[6] = dxa4_dt
-    end
-    # Initial Guess
     x_a30 = (Vf0 - V_b2) / V_b1
     x_a20 = x_a30 / (K_a * K_ia)
     Ifd_ref0 = K_f * Ifd
@@ -771,24 +592,17 @@ function initialize_avr!(
         (Va_min, Va_max),
     )
     check_start_limits(dynamic_device, "x_a3", x_a30, (Vr_min, Vr_max))
-    x0 = [Vt0, Vt0, K_f * Ifd / K_ir, x_a20, x_a30, Ifd * K_f]
-    sol = NLsolve.nlsolve(f!, x0; ftol = STRICT_NLSOLVE_F_TOLERANCE)
-    if !NLsolve.converged(sol)
-        @warn("Initialization of AVR in $(PSY.get_name(static)) failed")
-    else # if converge
-        sol_x0 = sol.zero
-        #Update V_ref
-        PSY.set_V_ref!(avr, sol_x0[1])
-        set_V_ref(dynamic_device, sol_x0[1])
-        #Update AVR states
-        avr_ix = get_local_state_ix(dynamic_device, PSY.ST8C)
-        avr_states = @view device_states[avr_ix]
-        avr_states[1] = sol_x0[2]
-        avr_states[2] = sol_x0[3]
-        avr_states[3] = sol_x0[4]
-        avr_states[4] = sol_x0[5]
-        avr_states[5] = sol_x0[6]
-    end
+    #Update V_ref
+    PSY.set_V_ref!(avr, Vt0)
+    set_V_ref(dynamic_device, Vt0)
+    #Update AVR states
+    avr_ix = get_local_state_ix(dynamic_device, PSY.ST8C)
+    avr_states = @view device_states[avr_ix]
+    avr_states[1] = Vt0
+    avr_states[2] = _integrator_start(dynamic_device, "K_ir", Ifd_ref0, K_ir)
+    avr_states[3] = x_a20
+    avr_states[4] = x_a30
+    avr_states[5] = Ifd_ref0
 end
 
 # The limiter can act in a transient, so this is not an error.

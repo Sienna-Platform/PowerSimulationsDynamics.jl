@@ -60,6 +60,16 @@ function rectified_voltage(V_E::ACCEPTED_REAL_TYPES, V_load::ACCEPTED_REAL_TYPES
     return V_E > 0.0 ? V_E * rectifier_function(V_load / V_E) : zero(V_E * V_load)
 end
 
+# Source voltage of a rectifier with the output voltage `Vf > 0`
+function rectifier_source_voltage(Vf::Float64, V_load::Float64)
+    V_load <= 0.0 && return Vf
+    V_E = Vf + 0.577 * V_load
+    V_load <= 0.433 * V_E && return V_E
+    V_E = sqrt((Vf^2 + V_load^2) / 0.75)
+    V_load < 0.75 * V_E && return V_E
+    return Vf / 1.732 + V_load
+end
+
 function output_pss_limiter(
     V_ss::X,
     V_ct::X,

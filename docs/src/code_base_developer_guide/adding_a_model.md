@@ -243,8 +243,9 @@ Initialization places every state at its steady-state value for the power-flow o
 point, and solves for `V_ref`. For `SEXS_GE` there is a clean simplification: the integrator
 forces its own input to zero at equilibrium, so ``V_{LL} = 0`` and therefore
 ``V_{ref} = V_m = E_c`` (the terminal voltage). The remaining states follow in closed form
-(``V_r = 0``, ``V_f = V_{f0}``, ``V_i = V_{f0}\,T_c/(K\,K_c)``). We still solve with `NLsolve`
-to match the style of the other AVRs in `init_avr.jl`.
+(``V_r = 0``, ``V_f = V_{f0}``, ``V_i = V_{f0}\,T_c/(K\,K_c)``). All the models of the package
+start from a closed form like this one. After all the devices start, the build also solves the
+equations of the full system, so a wrong start value shows as a large initial residual.
 
 ```julia
 function PSID.initialize_avr!(
@@ -262,38 +263,19 @@ function PSID.initialize_avr!(
     Vm = sqrt(inner_vars[PSID.VR_gen_var]^2 + inner_vars[PSID.VI_gen_var]^2)
 
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
-    Ta_Tb = get_Ta_Tb(avr)
-    Tb = get_Tb(avr)
-    Ta = Tb * Ta_Tb
     K = get_K(avr)
     Kc = get_Kc(avr)
     Tc = get_Tc(avr)
-    Emin, Emax = get_V_lim(avr)
+    PSID.check_start_limits(dynamic_device, "Vf", Vf0, get_V_lim(avr))
 
-    function f!(out, x)
-        V_ref, Vr, Vi, Vf = x[1], x[2], x[3], x[4]
-        e = V_ref - Vm                      # Vs = 0 at initialization
-        V_LL = Vr + (Ta / Tb) * e
-        u_pi = Kc * V_LL + (Kc / Tc) * Vi
-        out[1] = (1.0 - Ta / Tb) * e - Vr   # lead-lag steady state
-        out[2] = V_LL                       # PI integrator input must vanish
-        out[3] = K * u_pi - Vf              # forward lag steady state
-        out[4] = Vf - Vf0                   # field voltage matches the machine
-    end
-    x0 = [1.0, 0.0, Vf0 * Tc / (K * Kc), Vf0]
-    sol = NLsolve.nlsolve(f!, x0; ftol = PSID.STRICT_NLSOLVE_F_TOLERANCE)
-    if !NLsolve.converged(sol)
-        @warn("Initialization of SEXSGE AVR in $(PSY.get_name(static)) failed")
-    else
-        V_ref, Vr, Vi, Vf = sol.zero[1], sol.zero[2], sol.zero[3], sol.zero[4]
-        if (Vf > Emax + PSID.BOUNDS_TOLERANCE) || (Vf < Emin - PSID.BOUNDS_TOLERANCE)
-            @error("Field voltage Vf = $Vf outside regulator limits [$Emin, $Emax].")
-        end
-        PSY.set_V_ref!(avr, V_ref)
-        PSID.set_V_ref(dynamic_device, V_ref)
-        avr_states = @view device_states[PSID.get_local_state_ix(dynamic_device, SEXSGE)]
-        avr_states[1], avr_states[2], avr_states[3], avr_states[4] = Vm, Vr, Vi, Vf
-    end
+    # The input of the integrator is zero at rest, so the voltage error is zero
+    PSY.set_V_ref!(avr, Vm)
+    PSID.set_V_ref(dynamic_device, Vm)
+    avr_states = @view device_states[PSID.get_local_state_ix(dynamic_device, SEXSGE)]
+    avr_states[1] = Vm
+    avr_states[2] = 0.0                     # Vr
+    avr_states[3] = Vf0 * Tc / (K * Kc)     # Vi
+    avr_states[4] = Vf0                     # Vf
     return
 end
 ```
@@ -405,5 +387,5 @@ To turn this prototype into a real contribution:
     
     The complete, runnable script is at
     [`sexs_ge_tutorial/sexs_ge_tutorial.jl`](https://github.com/Sienna-Platform/PowerSimulationsDynamics.jl/tree/main/docs/src/code_base_developer_guide/sexs_ge_tutorial).
-    Run it from the test environment so PSID's solver and `NLsolve` dependencies are available:
+    Run it from the test environment so the solver of the script, `Sundials`, is available:
     `julia --project=test docs/src/code_base_developer_guide/sexs_ge_tutorial/sexs_ge_tutorial.jl`.
