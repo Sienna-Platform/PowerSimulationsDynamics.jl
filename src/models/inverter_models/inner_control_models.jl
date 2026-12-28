@@ -56,8 +56,17 @@ _set_start_values!(device::DynamicWrapper{<:PSY.DynamicInverter}, inputs, x0) =
 _set_start_values!(device::DynamicWrapper{<:PSY.DynamicGenerator}, inputs, x0) =
     _set_start_values!(device, PSY.get_excitation_system_dynamics(device), inputs, x0)
 _set_start_values!(::DynamicWrapper, ::PSY.DynamicComponent, inputs, x0) = nothing
-_set_start_values!(device::DynamicWrapper, control::PSY.RECurrentControlB, inputs, x0) =
+function _set_start_values!(
+    device::DynamicWrapper,
+    control::PSY.RECurrentControlB,
+    inputs,
+    x0,
+)
     _set_start_voltage!(device, control, x0[get_global_index(device)[:Vt_filt]])
+    # The references of the data are those of the start that gave the states.
+    _set_QP_ratio!(device, get_Q_ref(device) / get_P_ref(device))
+    return
+end
 function _set_start_values!(
     device::DynamicWrapper{PSY.AggregateDistributedGenerationA},
     inputs,
@@ -557,8 +566,6 @@ function mdl_inner_ode!(
     internal_states = @view device_states[local_ix]
     internal_ode = @view output_ode[local_ix]
 
-    # TODO: Voltage Dip Freeze logic
-
     #Dispatch inner controller ODE calculation
     _mdl_ode_RE_inner_controller_B!(
         internal_ode,
@@ -570,6 +577,67 @@ function mdl_inner_ode!(
         h,
         t,
     )
+    _is_dip(dynamic_device, inner_control) &&
+        _freeze!(internal_ode, internal_states, inner_control, dynamic_device)
+    return
+end
+
+"""
+Side of the voltage dip logic of REEC_B, and the reactive current that a dip holds.
+"""
+Base.@kwdef struct VoltageDip
+    is_dip::Bool = false
+    I_icv::Float64 = 0.0
+end
+
+# Only a run holds the side. Without it, the logic does not act.
+_get_sides(wrapper::DynamicWrapper, ::PSY.RECurrentControlB) =
+    get(get_ext(wrapper), "voltage_dip", nothing)::Union{Nothing, VoltageDip}
+
+_hold_sides!(wrapper::DynamicWrapper, ::PSY.RECurrentControlB, sides) =
+    get_ext(wrapper)["voltage_dip"] = sides
+
+_release_sides!(wrapper::DynamicWrapper, control::PSY.RECurrentControlB) =
+    _hold_sides!(wrapper, control, nothing)
+
+_get_idle_sides(::DynamicWrapper, ::PSY.RECurrentControlB) = VoltageDip()
+
+_get_dip(wrapper::DynamicWrapper, control::PSY.RECurrentControlB) =
+    something(_get_sides(wrapper, control), VoltageDip())
+
+_is_dip(wrapper::DynamicWrapper, control::PSY.RECurrentControlB) =
+    _get_dip(wrapper, control).is_dip
+
+_has_sides(control::PSY.RECurrentControlB) = _is_enabled(PSY.get_Vdip_lim(control))
+
+# REEC_B compares the voltage before its filter, and REEC_D the one after it.
+function _measure(wrapper::DynamicWrapper, control::PSY.RECurrentControlB, inputs, x)
+    inner_vars = _evaluate_device(wrapper, inputs, x).inner_vars
+    V = hypot(inner_vars[Vr_filter_var], inner_vars[Vi_filter_var])
+    I_icv = PSY.get_Q_Flag(control) ? 0.0 : x[get_global_index(wrapper)[:I_icv]]
+    return (; V, I_icv)
+end
+
+function _find_sides(control::PSY.RECurrentControlB, (; V, I_icv), sides)
+    V_min, V_max = PSY.get_Vdip_lim(control)
+    V_min <= V <= V_max && return VoltageDip()
+    was_dip = !isnothing(sides) && sides.is_dip
+    return was_dip ? sides : VoltageDip(true, I_icv)
+end
+
+_get_margins(control::PSY.RECurrentControlB, (; V), _) =
+    (V - PSY.get_Vdip_lim(control).min, V - PSY.get_Vdip_lim(control).max)
+
+# A voltage at a limit is no dip.
+_get_flags(::PSY.RECurrentControlB, _) = (true, false)
+
+function _freeze!(ode, states, control::PSY.RECurrentControlB, dynamic_device)
+    ode[2] = if PSY.get_Q_Flag(control)
+        zero(states[2])
+    else
+        I_icv = _get_dip(dynamic_device, control).I_icv
+        _frozen_rate(PSY.get_T_iq(control), I_icv, states[2])
+    end
     return
 end
 
@@ -616,7 +684,7 @@ _voltage_logic(wrapper::DynamicWrapper) =
 _is_blocked(::PSY.RECurrentControlD, wrapper::DynamicWrapper) =
     _voltage_logic(wrapper).is_blocked
 
-# The limits -1 and 2 of the memo disable a part.
+# The limits -1 and 2 disable a part.
 _is_enabled(limits) = limits.min > 0.0 || limits.max < 2.0
 
 _has_sides(control::PSY.RECurrentControlD) =

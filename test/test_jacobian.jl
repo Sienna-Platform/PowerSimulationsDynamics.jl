@@ -3,7 +3,7 @@ Test the sparse Jacobian against the dense one after each type of event and for 
 package, and its use by the KLU solver. `test_equations.jl` has the test for each device.
 """
 
-using PowerSimulationsDynamics: VoltageLogic
+using PowerSimulationsDynamics: VoltageDip, VoltageLogic
 
 import LinearAlgebra
 import SparseArrays
@@ -294,6 +294,7 @@ const REEC_LOGIC = (;
 
 # Sides of a block with the logic of REEC_D. The other blocks keep theirs.
 give_logic(logic, _, ::RECurrentControlD) = logic
+give_logic(logic, _, ::RECurrentControlB) = VoltageDip(logic.is_dip, 0.1)
 give_logic(_, block...) = PSID._get_sides(block...)
 
 # The logic of REEC_D changes the equations and not the entries. Both models have the
@@ -305,6 +306,17 @@ give_logic(_, block...) = PSID._get_sides(block...)
         "REGC_C" => regc_case(regc_parameters(; REEC_RATES...)),
         "REEC_B without its plant control" => reecb_case(
             reecb_parameters(; REEC_RATES..., Q_Flag = true, V_Flag = true),
+        ),
+        "REEC_B, dip logic" => reecb_case(
+            reecb_parameters(; T_iq = 0.0, Vdip_lim = REEC_LOGIC.Vdip_lim),
+        ),
+        "REEC_B, power factor" => reecb_case(
+            reecb_parameters(;
+                PF_Flag = true,
+                Q_Flag = true,
+                V_Flag = true,
+                Vdip_lim = REEC_LOGIC.Vdip_lim,
+            ),
         ),
         "REEC_D, Q over V" => reec_case(reec_parameters(; REEC_LOGIC...)),
         "REEC_D, all controls" => reec_case(
@@ -324,7 +336,7 @@ give_logic(_, block...) = PSID._get_sides(block...)
                 Q_Flag = true,
                 plant = plant_parameters(;
                     active = (; Freq_Flag = true),
-                    reactive = (; Ref_Flag = true, K_c = 0.05),
+                    reactive = (; Ref_Flag = true, K_c = 0.05, V_frz = 0.7),
                 ),
             ),
         ),

@@ -236,7 +236,8 @@ The PI control with the state ``\xi_Q`` is then absent, and ``Q_\text{ext}`` wit
 \end{align}
 ```
 
-Only `Q_Flag = 1` uses this value, and a simulation with this combination does not start yet.
+Only `Q_Flag = 1` uses this value.
+The output of the plant control is then a voltage, so `Q_lim` limits a voltage.
 
 With `Ref_Flag = 1` the plant controller regulates a voltage.
 The error ``q_\text{err}`` is then ``v_\text{ref} - v_\text{c,flt}``, and the filter with the time constant ``T_\text{fltr}`` has the input
@@ -250,7 +251,24 @@ The error ``q_\text{err}`` is then ``v_\text{ref} - v_\text{c,flt}``, and the fi
 on which ``\boldsymbol{v}`` is the terminal voltage, ``v_h`` its magnitude, ``q`` the reactive power at the terminal, and ``\boldsymbol{i}`` the current of the inverter into the grid, in per unit of the inverter.
 The initialization sets ``v_\text{ref}`` to ``v_c`` at the operating point.
 
-The remaining models for other flags will be included when implemented in `PowerSimulationsDynamics.jl`.
+With `PF_Flag = 1` the unit holds the power factor of the start, and the reactive part of the plant control does not act:
+
+```math
+\begin{align}
+    T_p \dot{p}_\text{r,flt} &= p_e - p_\text{r,flt} \tag{5y} \\
+    Q_\text{ext} &= \frac{q_\text{ref}}{p_\text{ref}} p_\text{r,flt} \tag{5z}
+\end{align}
+```
+
+on which ``q_\text{ref}`` and ``p_\text{ref}`` are the references at the start.
+A start with less than 0.01 pu of active power has no power factor to hold, so it is an error.
+`PF_Flag = 1` with `Q_Flag = 1` and `V_Flag = 0` would make a voltage from a power factor, so it is an error too.
+
+Two conditions stop states during a run:
+
+  - In a voltage dip, the [`RECurrentControlB`](@ref "Generic Renewable Inner Controller Type B [`PowerSystems.RECurrentControlB`](@extref)") stops ``p_\text{ord}`` and ``\xi_Q``.
+  - While the voltage of the bus is below `V_frz`, the integrator ``\xi_\text{q,oc}`` of the plant control stops, as in Figure 3-5 of [EPRI 3002014083](https://www.epri.com/research/products/3002014083).
+    This voltage has no filter and no line drop compensation.
 
 ## Active and Reactive Generic Renewable Controller Type AD `PowerSystems.ActiveRenewableControllerAD`, `PowerSystems.ReactiveRenewableControllerAD`
 

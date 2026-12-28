@@ -189,6 +189,16 @@ on which ``I_\text{oc,qcmd}`` comes from the Outer Controller and the output cur
 \end{align}
 ```
 
+While the terminal voltage ``V_t`` is outside `Vdip_lim`, these states stop, and they go on from their values after the dip:
+
+  - the power order ``p_\text{ord}`` and the integrator ``\xi_Q`` of the outer control,
+  - the integrator ``\xi_{icv}`` with `Q_Flag = 1`, or the lag ``I_{icv}`` with `Q_Flag = 0`.
+
+The proportional gains, the injection ``I_\text{qinj}`` and the current limits still act.
+The limits -1 and 2 disable this logic.
+A start in a dip is an error.
+REEC_B compares the voltage before its filter, as in Figure D-2 of [EPRI 3002014083](https://www.epri.com/research/products/3002014083), and REEC_D the one after it.
+
 The lower limit of ``I_\text{pcmd}`` is ``-K_e`` times its upper limit.
 With the default ``K_e = 0`` this control cannot take active power from the network, for example to charge a battery:
 the build stops with an error if the operating point has negative active power, a negative `P_ref` during a simulation gives zero active power,

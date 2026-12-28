@@ -357,9 +357,11 @@ These corrections change the results of the model, or its start:
 | `RECurrentControlB`                                                                          | With priority for the active current, the limit of the reactive current uses the limited active current                                        |
 | `RECurrentControlB`                                                                          | With `V_ref0` outside the dead band, the unit starts at the voltage of the power flow                                                          |
 | `RECurrentControlB`                                                                          | With `Q_Flag = 1`, the limits of the reactive current also limit the voltage integrator. In 0.16 it grew during a fault                        |
+| `RECurrentControlB`                                                                          | Outside `Vdip_lim`, the integrators and the lags stop. 0.16 ignored `Vdip_lim`. The limits -1 and 2 disable this                               |
 | `ReactiveRenewableControllerAB`                                                              | The line drop compensation uses `X_c`. 0.16 used `R_c` in its place                                                                            |
 | `ReactiveRenewableControllerAB`                                                              | With `T_ft` above zero, the unit starts at the voltage of the power flow                                                                       |
 | `ReactiveRenewableControllerAB`                                                              | The start includes `R_c`, `X_c` and `K_c`. In 0.16 the simulation could start away from the power flow                                         |
+| `ReactiveRenewableControllerAB`                                                              | Below `V_frz`, the integrator of the plant control stops. 0.16 ignored `V_frz`                                                                 |
 | `ActiveRenewableControllerAB`                                                                | The frequency droop measures the frequency of the bus. 0.16 used the speed of the network frame                                                |
 | `ActiveVirtualOscillator`                                                                    | The droop is relative to `frequency_ref`. In 0.16 it was relative to the network frame                                                         |
 | `AggregateDistributedGenerationA`                                                            | The current has the correct direction for all voltage angles. The power control with `Freq_Flag = 1` follows the published model               |
@@ -393,6 +395,7 @@ These corrections change the results of the model, or its start:
   - Governors `GGOV3`, `HYG3`, `HYGOV4` and `HYGOVR`.
   - Models: the converter `RenewableEnergyConverterTypeC` (REGC_C), the electrical control `RECurrentControlD` (REEC_D) with its plant control, the battery plant control, and the grid-forming inverters REGFM_A1 and REGFM_B1 with separate [controls and converter](@ref "Grid-Forming Inverters").
   - The fields `Plant_Flag`, `Ke`, `T_vlag`, `T_freq`, `R_comp` and `X_comp`.
+  - `ReactiveRenewableControllerAB`: a constant power factor with `PF_Flag = true`, and a voltage reference from the plant control with `V_Flag = false` and `Q_Flag = true`.
   - [`get_islands`](@ref): the islands of the network, and the times when they changed.
   - [Frequency Results](@ref): the frequency of a bus and of the center of inertia, and their rates of change.
   - [`CenterOfInertia`](@ref) as the frequency reference.

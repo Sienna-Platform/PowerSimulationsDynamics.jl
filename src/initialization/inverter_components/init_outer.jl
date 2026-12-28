@@ -290,6 +290,20 @@ function _set_plant_start!(states, y, output, K_i, lead = 0.0)
     return
 end
 
+_check_freeze_start(dynamic_device, control, inner_vars) = check_start_limits(
+    dynamic_device,
+    "terminal voltage of its plant control",
+    hypot(inner_vars[Vr_inv_var], inner_vars[Vi_inv_var]),
+    (PSY.get_V_frz(control), Inf),
+)
+
+function _check_power_factor(dynamic_device, control, P)
+    abs(P) < MIN_POWER_FACTOR_POWER && error(
+        "$(PSY.get_name(dynamic_device)) starts with an active power of $P pu, below $MIN_POWER_FACTOR_POWER pu, so PF_Flag = true of its $(nameof(typeof(control))) has no power factor to hold. Use PF_Flag = false.",
+    )
+    return
+end
+
 function initialize_outer!(
     device_states,
     static::PSY.StaticInjection,
@@ -341,7 +355,7 @@ function _initialize_outer_AB!(device_states, dynamic_device, inner_vars)
     active_power_control = get_active_power_control(outer_control)
     reactive_power_control = get_reactive_power_control(outer_control)
     inner_control = PSY.get_inner_control(dynamic_device)
-    has_plant = _has_plant_control(reactive_power_control)
+    has_plant = _uses_plant(reactive_power_control)
     q_cmd = q_elec_out
     if PSY.get_Q_Flag(inner_control) == 0
         # The current control adds its injection to the current of this reference.
@@ -360,8 +374,10 @@ function _initialize_outer_AB!(device_states, dynamic_device, inner_vars)
     PSY.set_V_ref!(reactive_power_control, V_ref)
     set_V_ref(dynamic_device, V_ref)
 
-    #Get Outer Controller parameters
-    Freq_Flag = PSY.get_Freq_Flag(active_power_control) #Frequency Flag
+    if PSY.get_PF_Flag(reactive_power_control)
+        _check_power_factor(dynamic_device, reactive_power_control, p_elec_out)
+        _set_QP_ratio!(dynamic_device, q_ref / p_elec_out)
+    end
 
     #Set state counter for variable number of states due to flags
     state_ct = 1
@@ -373,7 +389,7 @@ function _initialize_outer_AB!(device_states, dynamic_device, inner_vars)
     local_ix = get_local_state_ix(dynamic_device, outer_control)
     internal_states = @view device_states[local_ix]
 
-    if has_plant && Freq_Flag == 1
+    if _uses_plant(active_power_control)
         #Obtain Parameters
         K_ig = PSY.get_K_ig(active_power_control)
         P_lim = PSY.get_P_lim(active_power_control)
@@ -387,7 +403,7 @@ function _initialize_outer_AB!(device_states, dynamic_device, inner_vars)
         #Update Inner Vars
         inner_vars[Id_oc_var] = p_elec_out / max(V_t, 0.01)
     else
-        has_plant || check_start_limits(
+        PSY.get_Plant_Flag(active_power_control) || check_start_limits(
             dynamic_device,
             "active power p_ord",
             p_elec_out,
@@ -402,11 +418,19 @@ function _initialize_outer_AB!(device_states, dynamic_device, inner_vars)
 
     # Note: Monitoring power from other branch not supported.
     Ref_Flag = PSY.get_Ref_Flag(reactive_power_control)
-    PF_Flag = PSY.get_PF_Flag(reactive_power_control)
     V_Flag = PSY.get_V_Flag(reactive_power_control)
-    Q_lim = PSY.get_Q_lim(reactive_power_control)
-    has_plant &&
-        check_start_limits(dynamic_device, "reactive power q_oc", q_cmd, Q_lim)
+    # The plant control gives a voltage or a reactive power.
+    is_voltage = _has_voltage_reference(reactive_power_control, inner_control)
+    output = is_voltage ? V_t : q_cmd
+    if has_plant
+        check_start_limits(
+            dynamic_device,
+            is_voltage ? "voltage of its plant control" : "reactive power q_oc",
+            output,
+            PSY.get_Q_lim(reactive_power_control),
+        )
+        _check_freeze_start(dynamic_device, reactive_power_control, inner_vars)
+    end
     Q_lim_inner = PSY.get_Q_lim_inner(reactive_power_control)
     V_lim = PSY.get_V_lim(reactive_power_control)
     ξ_Q = V_t / PSY.get_K_qi(reactive_power_control)
@@ -423,25 +447,24 @@ function _initialize_outer_AB!(device_states, dynamic_device, inner_vars)
             ξ_Q = (V_limit - K_qp * V_pi_in) / PSY.get_K_qi(reactive_power_control)
         end
     end
-    PF_Flag == 0 || error("Flags for Generic Renewable Model not supported yet")
     #Update states
     reactive_states = @view internal_states[state_ct:end]
     if has_plant
         _set_plant_start!(
             reactive_states,
             Ref_Flag == 1 ? V_ref : q_elec_out,
-            q_cmd,
+            output,
             PSY.get_K_i(reactive_power_control),
             PSY.get_T_ft(reactive_power_control) / PSY.get_T_fv(reactive_power_control),
         )
-    elseif _has_voltage_reference_AB(reactive_power_control, inner_control)
-        check_start_limits(dynamic_device, "voltage V_oc", V_t, V_lim)
+    elseif PSY.get_PF_Flag(reactive_power_control)
+        reactive_states[1] = p_elec_out #pr_flt
     end
+    is_voltage && check_start_limits(dynamic_device, "voltage V_oc", V_t, V_lim)
     if V_Flag == 1
         reactive_states[end] = ξ_Q
     end
     #Update Inner Vars
-    # TODO: Fix and debug V_Flag = 0 when Q_Flag = 1, with the plant control
     inner_vars[V_oc_var] = 0.0
     inner_vars[Iq_oc_var] = q_cmd / max(V_t, 0.01)
     return
@@ -529,9 +552,7 @@ function initialize_outer!(
     )
     _check_start(dynamic_device, reactive, "reference", u, PSY.get_Q_lim_inner(reactive))
     if PSY.get_PF_Flag(reactive)
-        abs(P0) < MIN_POWER_FACTOR_POWER && error(
-            "$(PSY.get_name(dynamic_device)) starts with an active power of $P0 pu, below $MIN_POWER_FACTOR_POWER pu, so PF_Flag = true of its ReactiveRenewableControllerAD has no power factor to hold. Use PF_Flag = false.",
-        )
+        _check_power_factor(dynamic_device, reactive, P0)
         PSY.set_QP_ratio!(reactive, u / P0)
     end
     Q_ref, V_ref = is_voltage ? (Q0, u) : (u, V0)
@@ -556,6 +577,7 @@ function initialize_outer!(
     end
     if _uses_plant(reactive)
         _check_start(dynamic_device, reactive, "plant control", u, PSY.get_Q_lim(reactive))
+        _check_freeze_start(dynamic_device, reactive, inner_vars)
         plant_states = view(states, (PSY.get_n_states(active) + 1):length(states))
         y = PSY.get_Ref_Flag(reactive) ? V_ref : Q0
         lead = PSY.get_T_ft(reactive) / PSY.get_T_fv(reactive)

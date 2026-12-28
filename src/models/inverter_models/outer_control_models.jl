@@ -11,10 +11,40 @@ end
 #####################################################
 
 ### Plant control REPC_A ###
-# Whether the outer control has the plant control, or takes the references without it.
-_has_plant_control(
-    control::Union{PSY.ActiveRenewableControllerAB, PSY.ReactiveRenewableControllerAB},
-) = PSY.get_Plant_Flag(control)
+# Whether the output of the plant control acts. A power factor replaces its reactive part.
+_uses_plant(control::PlantActiveControl) =
+    PSY.get_Plant_Flag(control) && PSY.get_Freq_Flag(control)
+_uses_plant(control::PlantReactiveControl) =
+    PSY.get_Plant_Flag(control) && !PSY.get_PF_Flag(control)
+
+# Below V_frz, the integrator of the reactive power or of the voltage stops. The voltage is that of
+# the bus, without a filter and without the line drop compensation.
+_has_sides(control::PlantReactiveControl) =
+    _uses_plant(control) && PSY.get_V_frz(control) > 0.0
+
+function _measure(wrapper::DynamicWrapper, ::PlantReactiveControl, inputs, x)
+    ix = get_bus_ix(wrapper)
+    return hypot(x[ix], x[ix + get_bus_count(inputs)])
+end
+
+_find_sides(control::PlantReactiveControl, V, _) = (V < PSY.get_V_frz(control),)
+
+_get_margins(control::PlantReactiveControl, V, _) = (V - PSY.get_V_frz(control),)
+
+# The voltage V_frz itself does not stop the integrator.
+_get_flags(::PlantReactiveControl, _) = (true,)
+
+# Only a run holds the side. Without it, the integrator does not stop.
+_get_sides(wrapper::DynamicWrapper, ::PlantReactiveControl) =
+    get(get_ext(wrapper), "plant_freeze", nothing)::Union{Nothing, Tuple{Bool}}
+_hold_sides!(wrapper::DynamicWrapper, ::PlantReactiveControl, sides) =
+    get_ext(wrapper)["plant_freeze"] = sides
+_release_sides!(wrapper::DynamicWrapper, control::PlantReactiveControl) =
+    _hold_sides!(wrapper, control, nothing)
+_get_idle_sides(::DynamicWrapper, ::PlantReactiveControl) = (false,)
+
+_is_frozen(wrapper::DynamicWrapper, control::PlantReactiveControl) =
+    _get_sides(wrapper, control) === (true,)
 
 # It gives the references of the electrical control, and its states are the first ones of the
 # active and of the reactive control.
@@ -112,8 +142,6 @@ function _mdl_ode_plant_reactive_control!(
     K_i = PSY.get_K_i(reactive_power_control)
     T_ft = PSY.get_T_ft(reactive_power_control)
     T_fv = PSY.get_T_fv(reactive_power_control)
-    # V_frz not implemented yet
-    # V_frz = PSY.get_V_frz(reactive_power_control)
     e_min, e_max = PSY.get_e_lim(reactive_power_control)
     dbd1, dbd2 = PSY.get_dbd_pnts(reactive_power_control)
     Q_min, Q_max = PSY.get_Q_lim(reactive_power_control)
@@ -140,7 +168,8 @@ function _mdl_ode_plant_reactive_control!(
 
     #Update ODEs
     reactive_controller_ode[1] = dyflt_dt
-    reactive_controller_ode[2] = dξqoc_dt
+    reactive_controller_ode[2] =
+        _is_frozen(dynamic_device, reactive_power_control) ? zero(dξqoc_dt) : dξqoc_dt
     reactive_controller_ode[3] = dqLL_dt
     return Q_ext
 end
@@ -228,9 +257,6 @@ _mdl_ode_RE_active_controller_AB!(
 
 ### Reactive Controllers ###
 
-# Order of Flags are:
-# PF_Flag, V_Flag. PF_Flag = 1 has no method yet.
-
 # V_Flag == 1: PI control of the reactive power
 # Compliant, except plant Q (Ref_Flag = 0) with Q_Flag = 0 of the inner control
 function _mdl_ode_RE_reactive_controller_AB!(
@@ -238,7 +264,6 @@ function _mdl_ode_RE_reactive_controller_AB!(
     reactive_controller_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     q_elec_out::ACCEPTED_REAL_TYPES,
     Q_ext::ACCEPTED_REAL_TYPES,
-    ::Val{false},
     ::Val{true},
     reactive_power_control::PSY.ReactivePowerControl,
 )
@@ -256,20 +281,35 @@ end
 
 # V_Flag == 0: the reference is the voltage. Without the plant control, it is V_ref.
 # With Q_Flag = 0, plant Q (Ref_Flag = 0) does not meet the CAISO requirements, and plant V does.
-# CURRENTLY NOT WORKING with Q_Flag = 1 and the plant control
 _mdl_ode_RE_reactive_controller_AB!(
     ::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ::ACCEPTED_REAL_TYPES,
     Q_ext::ACCEPTED_REAL_TYPES,
     ::Val{false},
-    ::Val{false},
     reactive_power_control::PSY.ReactivePowerControl,
 ) = clamp(Q_ext, PSY.get_V_lim(reactive_power_control)...)
 
-# Without the plant control, the reference is the voltage or the reactive power.
-_has_voltage_reference_AB(reactive_power_control, inner_control) =
-    PSY.get_V_Flag(reactive_power_control) == 0 && PSY.get_Q_Flag(inner_control) == 1
+# The reference of the electrical control is a voltage.
+_has_voltage_reference(
+    control::PlantReactiveControl,
+    inner::Union{PSY.RECurrentControlB, PSY.RECurrentControlD},
+) = PSY.get_Q_Flag(inner) && !PSY.get_V_Flag(control)
+
+# Reactive power for each pu of active power, which the start sets with PF_Flag = 1
+_set_QP_ratio!(wrapper::DynamicWrapper, ratio::Float64) =
+    get_ext(wrapper)["QP_ratio"] = ratio
+_get_QP_ratio(wrapper::DynamicWrapper) = get(get_ext(wrapper), "QP_ratio", 0.0)::Float64
+
+mass_matrix_outer_entries!(
+    mass_matrix,
+    outer::OuterControl{PSY.ActiveRenewableControllerAB, PSY.ReactiveRenewableControllerAB},
+    global_index::Base.ImmutableDict{Symbol, Int64},
+) = _set_masses!(
+    mass_matrix,
+    global_index,
+    :pr_flt => PSY.get_T_p(get_reactive_power_control(outer)),
+)
 
 ############################################
 ### ODE calculations via device dispatch ###
@@ -689,6 +729,7 @@ function _mdl_outer_ode_AB!(device_states, output_ode, inner_vars, ω_sys, dynam
     inner_ctrl_ix = get_local_state_ix(dynamic_device, typeof(inner_ctrl))
     inner_ctrl_states = @view device_states[inner_ctrl_ix]
     Vt_filt = inner_ctrl_states[1]
+    is_dip = _is_dip(dynamic_device, inner_ctrl)
 
     #Monitoring power from other branch not supported.
     Vr_filter = inner_vars[Vr_filter_var]
@@ -739,15 +780,21 @@ function _mdl_outer_ode_AB!(device_states, output_ode, inner_vars, ω_sys, dynam
         active_states,
         p_elec_out,
         ω_plant,
-        Val(_has_plant_control(active_power_control)),
+        Val(PSY.get_Plant_Flag(active_power_control)),
         Val(Freq_Flag),
         active_power_control,
         dynamic_device,
     )
+    is_dip && (active_ode[end] = zero(p_ord))
     inner_vars[Id_oc_var] = p_ord / V_div
 
     #Dispatch reactive power controller
-    Q_ext = if _has_plant_control(reactive_power_control)
+    Q_ext = if PF_Flag
+        P_filt = reactive_states[1]
+        T_p = PSY.get_T_p(reactive_power_control)
+        reactive_ode[1] = low_pass_mass_matrix(p_elec_out, P_filt, 1.0, T_p)[2]
+        _get_QP_ratio(dynamic_device) * P_filt
+    elseif _uses_plant(reactive_power_control)
         _mdl_ode_plant_reactive_control!(
             reactive_ode,
             reactive_states,
@@ -757,7 +804,7 @@ function _mdl_outer_ode_AB!(device_states, output_ode, inner_vars, ω_sys, dynam
             dynamic_device,
             inner_vars,
         )
-    elseif _has_voltage_reference_AB(reactive_power_control, inner_ctrl)
+    elseif _has_voltage_reference(reactive_power_control, inner_ctrl)
         oftype(q_elec_out, get_V_ref(dynamic_device))
     else
         oftype(q_elec_out, get_Q_ref(dynamic_device))
@@ -767,10 +814,10 @@ function _mdl_outer_ode_AB!(device_states, output_ode, inner_vars, ω_sys, dynam
         reactive_states,
         q_elec_out,
         Q_ext,
-        Val(PF_Flag),
         Val(V_Flag),
         reactive_power_control,
     )
+    is_dip && V_Flag && (reactive_ode[end] = zero(V_oc))
     inner_vars[V_oc_var] = V_oc - Vt_filt
     inner_vars[Iq_oc_var] = Q_ext / V_div
     return
@@ -931,21 +978,8 @@ function mdl_outer_ode!(
     return
 end
 
-# Whether the output of the plant control acts. Its three states are then the first ones.
-_uses_plant(control::PSY.ActiveRenewableControllerAD) =
-    PSY.get_Plant_Flag(control) && PSY.get_Freq_Flag(control)
-
-_uses_plant(control::PSY.ReactiveRenewableControllerAD) =
-    PSY.get_Plant_Flag(control) && !PSY.get_PF_Flag(control)
-
+# The states of the plant control are the first ones.
 _count_plant_states(control) = _uses_plant(control) ? 3 : 0
-
-# The reference of the electrical control is a voltage.
-_has_voltage_reference(
-    control::PSY.ReactiveRenewableControllerAD,
-    inner::PSY.RECurrentControlD,
-) =
-    PSY.get_Q_Flag(inner) && !PSY.get_V_Flag(control)
 
 # Voltage reference of the reactive power control, or `u` itself if it is a voltage. `u` is the
 # reference after its limits.

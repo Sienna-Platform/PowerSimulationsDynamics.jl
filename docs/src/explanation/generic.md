@@ -45,13 +45,16 @@ With `Freq_Flag = 1` and a droop, the plant [measures the frequency of its bus](
 
 ### Reactive Controller
 
-The following table describes the current available combination of flags in PSID:
+`Ref_Flag` selects what the plant control regulates: the reactive power with 0, or a voltage with 1.
+The other three flags select the local control:
 
-| `REF_Flag` | `PF_Flag` | `V_Flag` | `Q_Flag` |
-|:----------:|:---------:|:--------:|:--------:|
-| 0          | 0         | 0        | 0        |
-| 0          | 0         | 1        | 0        |
-| 1          | 0         | 1        | 1        |
-| 1          | 0         | 0        | 0        |
+| `PF_Flag` | `V_Flag` | `Q_Flag` | Local control                                     |
+|:---------:|:--------:|:--------:|:------------------------------------------------- |
+| 0         | 0 or 1   | 0        | Reactive power                                    |
+| 1         | 0 or 1   | 0        | Power factor                                      |
+| 0         | 0        | 1        | Voltage                                           |
+| 0         | 1        | 1        | Reactive power and voltage                        |
+| 1         | 1        | 1        | Power factor through the reactive power control   |
+| 1         | 0        | 1        | An error, because a power factor gives no voltage |
 
-Any combination outside of these cases may not converge to a feasible operating point. Check the following [CAISO report](http://www.caiso.com/Documents/InverterBasedInterconnectionRequestsIBRDynamicModelReviewGuideline.pdf) for the description and compliance of each flag combination.
+Check the following [CAISO report](http://www.caiso.com/Documents/InverterBasedInterconnectionRequestsIBRDynamicModelReviewGuideline.pdf) for the description and compliance of each flag combination.

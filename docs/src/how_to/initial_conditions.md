@@ -57,6 +57,7 @@ The build also gives a warning if all the states of a unit are zero, as after it
 A build without a warning does not prove that the states fit: at strict tolerances, `IDA` can also fail with a smaller residual, and `Rodas5P` then helps.
 
 The set points `P_ref` and `V_ref` come from the components, and `Q_ref` from the operating point.
+A `ReactiveRenewableControllerAB` with `PF_Flag = true` holds the power factor of these `Q_ref` and `P_ref`.
 A `CSVGN1` gets its `V_ref` from the operating point.
 An `AggregateDistributedGenerationA` does so too if its `V_ref` is zero, or outside its dead band at the start.
 The log gives a warning with both values if the dead band is the reason.

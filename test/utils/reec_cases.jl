@@ -35,6 +35,7 @@ plant_parameters(; active = (;), reactive = (;)) = (
         e_lim = (min = -0.5, max = 0.5),
         dbd_pnts = (-0.001, 0.001),
         Q_lim = (min = -1.3, max = 1.3),
+        V_frz = 0.0,
         reactive...,
     ),
 )
@@ -181,6 +182,7 @@ function reec_plant(c, V, I, p, u)
             r.Ref_Flag ? (plant_voltage(r, V, I), u.V) : (imag(S), u.Q)
         error = regc_bound(plant_dead_band(reference - y_f, r.dbd_pnts), r.e_lim...)
         y, dx = plant_pi(error, x_Q, r.K_p, r.K_i, r.Q_lim)
+        abs(V) < r.V_frz && (dx = 0.0)
         dz = (y - z_Q) / r.T_fv
         reactive_rates = ((measured - y_f) / r.T_fltr, dx, dz)
         Q_ref = z_Q + r.T_ft * dz
@@ -250,7 +252,7 @@ function reec_signals(c, V, I, p, u)
     return rates, Ip, Iq, is_blocked, Iq_bl, p_high
 end
 
-function reec_margins(s, p)
+function reec_margins(s, p, u)
     V, Vf = s[1], s[12]
     return (
         V - p.V_frz,
@@ -261,6 +263,7 @@ function reec_margins(s, p)
         s[22],
         s[23],
         s[24],
+        abs(first(regc_network(s, p, u))) - get(p.plant.reactive, :V_frz, 0.0),
     )
 end
 
@@ -283,7 +286,7 @@ function reec_switch!(s, p, u, k, is_up)
         is_out = is_up == (k == 5)
         c[11] = !is_out && c[10] > 0.0 ? start_timer(p.T_blk) : TIMER_OFF
         c[10] = is_out
-    elseif k > 5
+    elseif k in 6:8
         c[k + 5] = TIMER_OFF
     end
     return

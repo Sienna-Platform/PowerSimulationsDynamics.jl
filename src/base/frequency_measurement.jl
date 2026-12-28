@@ -18,9 +18,8 @@ _measures_frequency(pss::Union{PSY.PSS2A, PSY.PSS2B, PSY.PSS2C}) =
     PSY.get_input_code_1(pss) == 2 || PSY.get_input_code_2(pss) == 2
 _measures_frequency(::PSY.ActivePowerControl) = false
 # Without a droop, the frequency has no effect.
-_measures_frequency(control::PSY.ActiveRenewableControllerAB) =
-    _has_plant_control(control) &&
-    PSY.get_Freq_Flag(control) &&
+_measures_frequency(control::PlantActiveControl) =
+    _uses_plant(control) &&
     !(iszero(PSY.get_D_dn(control)) && iszero(PSY.get_D_up(control)))
 
 _get_measurement_time(::PSY.DynamicInjection) = FREQUENCY_MEASUREMENT_TIME
@@ -224,8 +223,3 @@ function _set_states!(
     x[get_global_index(wrapper)[:θ_freq]] = atan(V_i, V_r) - angle
     return
 end
-
-# Without a droop, the frequency has no effect.
-_measures_frequency(control::PSY.ActiveRenewableControllerAD) =
-    _uses_plant(control) &&
-    !(iszero(PSY.get_D_dn(control)) && iszero(PSY.get_D_up(control)))

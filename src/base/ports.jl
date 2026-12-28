@@ -113,6 +113,13 @@ function Ports(::PSY.InnerControl)
     return Ports(state_input, inner_input)
 end
 
+# The outer controls that have the plant control REPC_A
+const PlantActiveControl =
+    Union{PSY.ActiveRenewableControllerAB, PSY.ActiveRenewableControllerAD}
+
+const PlantReactiveControl =
+    Union{PSY.ReactiveRenewableControllerAB, PSY.ReactiveRenewableControllerAD}
+
 const RECDOuterControl =
     OuterControl{PSY.ActiveRenewableControllerAD, PSY.ReactiveRenewableControllerAD}
 

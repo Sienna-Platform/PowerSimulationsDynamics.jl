@@ -89,6 +89,7 @@ end
         ((;), droop, true, [:ω_ref, :P_ref, :Q_ref]),
         ((;), droop, false, [:P_ref, :Q_ref]),
         ((; Q_Flag = true), (;), false, [:V_ref, :P_ref]),
+        ((; PF_Flag = true), (;), false, [:P_ref]),
         ((; Q_Flag = true, V_Flag = true), voltage, false, [:P_ref, :Q_ref]),
     )
         p = reecb_parameters(; flags...)
@@ -129,10 +130,6 @@ end
     @test contains(up, "lowers its power at a low frequency")
     @test isempty(plant_warnings(; active = (; droop..., Freq_Flag = false)))
     @test isempty(plant_warnings(; active = (; droop..., D_dn = 20.0, D_up = 0.0)))
-    @test contains(
-        only(plant_warnings(; reactive = (; V_frz = 0.7))),
-        "ignores V_frz = 0.7",
-    )
     no_gains = (active = (; K_pg = 0.0, K_ig = 0.0), reactive = (; K_p = 0.0, K_i = 0.0))
     @test contains(
         only(plant_warnings(; no_gains...)),

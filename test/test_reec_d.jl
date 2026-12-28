@@ -560,9 +560,6 @@ end
         name in (:K_ig, :K_i) && (text *= " For a plant control without this part, set it")
         @test_throws text inputs(reec_parameters(; plant = zero_data))
     end
-    @test_logs (:warn, r"ignores V_frz = 0.7") match_mode = :any inputs(
-        reec_parameters(; plant = plant_parameters(; reactive = (; V_frz = 0.7))),
-    )
     @test_logs (:warn, r"D_dn = -20.0 of its plant control") match_mode = :any inputs(
         reec_parameters(;
             plant = plant_parameters(; active = (; Freq_Flag = true, D_dn = -20.0)),

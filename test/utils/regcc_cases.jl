@@ -30,7 +30,7 @@ regc_parameters(; kwargs...) = (;
     T_net = 1e-3,
     control = regc_lag_control,
     hold! = (s, p) -> nothing,
-    margins = (s, p) -> (s[1] - p.V_frz,),
+    margins = (s, p, u) -> (s[1] - p.V_frz,),
     switch! = (s, p, u, k, is_up) -> nothing,
     kwargs...,
 )
@@ -309,7 +309,7 @@ end
 # One step, or two steps around the time when one of the margins of the diagram changes its sign
 function regc_advance(s, p, u, h)
     next = regc_step(s, p, u, h)
-    before, after = p.margins(s, p), p.margins(next, p)
+    before, after = p.margins(s, p, u), p.margins(next, p, u)
     any(before .* after .< 0.0) || return next
     crossed = findall(before .* after .< 0.0)
     part, k = findmin(k -> before[k] / (before[k] - after[k]), crossed)

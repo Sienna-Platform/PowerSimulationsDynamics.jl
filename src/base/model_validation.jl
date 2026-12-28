@@ -242,16 +242,27 @@ function _check_inverter_data(
     name, reactive = PSY.get_name(device), get_reactive_power_control(outer)
     active = get_active_power_control(outer)
     _check_plant_flag(active, reactive, name)
+    _check_power_factor_flags(reactive, PSY.get_inner_control(device), name)
     PSY.get_Plant_Flag(active) || return
     T_fv = PSY.get_T_fv(reactive)
     T_fv > 0.0 ||
+        !_uses_plant(reactive) ||
         error("Device $name: T_fv = $T_fv of its plant control must be above zero.")
-    _warn_plant_data(active, reactive, name)
+    _warn_plant_data(active, name)
     return
 end
 
+function _check_power_factor_flags(reactive, inner, name)
+    PSY.get_PF_Flag(reactive) && _has_voltage_reference(reactive, inner) || return
+    throw(
+        IS.ConflictingInputsError(
+            "Device $name: it has PF_Flag = true and Q_Flag = true with V_Flag = false, so a power factor would give a voltage reference. Use V_Flag = true or Q_Flag = false.",
+        ),
+    )
+end
+
 # Data of the plant control REPC_A that act the wrong way or have no effect in the simulation
-function _warn_plant_data(active, reactive, name)
+function _warn_plant_data(active, name)
     if PSY.get_Freq_Flag(active)
         for (gain, value, wrong) in (
             ("D_dn", PSY.get_D_dn(active), "raises its power at a high"),
@@ -261,8 +272,6 @@ function _warn_plant_data(active, reactive, name)
                 @warn "Device $name: $gain = $value of its plant control is below zero, so the unit $wrong frequency. Use zero or a positive value."
         end
     end
-    PSY.get_V_frz(reactive) > 0.0 &&
-        @warn "Device $name: the simulation ignores V_frz = $(PSY.get_V_frz(reactive)) of its plant control."
     return
 end
 
@@ -340,7 +349,7 @@ function _check_plant_control(active, reactive, name)
             )
         end
     end
-    _warn_plant_data(active, reactive, name)
+    _warn_plant_data(active, name)
     return
 end
 
@@ -468,13 +477,7 @@ function _check_inverter_data(outer::RECDOuterControl, device::PSY.DynamicInvert
             "Device $name: P_Flag = true of its ActiveRenewableControllerAD needs the speed of a wind turbine, and an inverter does not have it. Use P_Flag = false.",
         ),
     )
-    PSY.get_PF_Flag(control) &&
-        _has_voltage_reference(control, inner) &&
-        throw(
-            IS.ConflictingInputsError(
-                "Device $name: it has PF_Flag = true and Q_Flag = true with V_Flag = false, so a power factor would give a voltage reference. Use V_Flag = true or Q_Flag = false.",
-            ),
-        )
+    _check_power_factor_flags(control, inner, name)
     PSY.get_V_Flag(control) &&
         !PSY.get_Q_Flag(inner) &&
         throw(

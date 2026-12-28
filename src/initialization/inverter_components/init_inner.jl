@@ -223,6 +223,12 @@ function initialize_inner!(
     Ip_min, Ip_max, Iq_min, Iq_max =
         current_limit_logic(inner_control, Val(PQ_Flag), V_t, Ip_oc, Iq_cmd)
 
+    check_start_limits(
+        dynamic_device,
+        "terminal voltage V_t",
+        V_t,
+        PSY.get_Vdip_lim(inner_control),
+    )
     check_start_limits(dynamic_device, "active current Ip", Ip_oc, (Ip_min, Ip_max))
     # The limit acts on the sum of the command and the reactive injection
     check_start_limits(dynamic_device, "reactive current Iq", Iq_cmd, (Iq_min, Iq_max))

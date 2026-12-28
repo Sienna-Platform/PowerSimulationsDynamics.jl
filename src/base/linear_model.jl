@@ -139,11 +139,11 @@ _dead_bands(tg::GeneralGovernor) = (P_ref = (-PSY.get_db(tg), PSY.get_db(tg)),)
 _dead_bands(tg::HydroGovernor) = (ω_ref = (-PSY.get_db(tg), PSY.get_db(tg)),)
 _dead_bands(::PSY.ActivePowerControl) = (;)
 _dead_bands(::PSY.ReactivePowerControl) = (;)
-_dead_bands(control::PSY.ActiveRenewableControllerAB) =
-    _has_plant_control(control) ? (ω_ref = PSY.get_fdbd_pnts(control),) : (;)
+_dead_bands(control::PlantActiveControl) =
+    _uses_plant(control) ? (ω_ref = PSY.get_fdbd_pnts(control),) : (;)
 # Its flags choose which of the two references passes the dead band
-function _dead_bands(control::PSY.ReactiveRenewableControllerAB)
-    _has_plant_control(control) || return (;)
+function _dead_bands(control::PlantReactiveControl)
+    _uses_plant(control) || return (;)
     return (V_ref = PSY.get_dbd_pnts(control), Q_ref = PSY.get_dbd_pnts(control))
 end
 
@@ -382,11 +382,3 @@ _dead_bands(reactive::PSY.ReactiveOuterBESSController) =
     else
         (;)
     end
-
-_dead_bands(control::PSY.ActiveRenewableControllerAD) =
-    _uses_plant(control) ? (ω_ref = PSY.get_fdbd_pnts(control),) : (;)
-
-function _dead_bands(control::PSY.ReactiveRenewableControllerAD)
-    _uses_plant(control) || return (;)
-    return (V_ref = PSY.get_dbd_pnts(control), Q_ref = PSY.get_dbd_pnts(control))
-end
