@@ -9,6 +9,19 @@ function _check_filter_angle(static::PSY.StaticInjection, θ, bus_angle)
     return
 end
 
+# LVPL is the upper limit of the active current of a REGCA converter
+function _check_active_current(dynamic_device, converter, V_t, Ip)
+    iszero(PSY.get_Lvpl_sw(converter)) && return
+    LVPL = get_LVPL_gain(
+        V_t,
+        PSY.get_Zerox(converter),
+        PSY.get_Brkpt(converter),
+        PSY.get_Lvpl1(converter),
+    )
+    check_start_limits(dynamic_device, "active current of the converter", Ip, (-Inf, LVPL))
+    return
+end
+
 function initialize_converter!(
     device_states,
     static::PSY.StaticInjection,
@@ -69,6 +82,8 @@ function initialize_converter!(
             "Power flow solution outside of inverter limits $(PSY.get_name(static)). Update parameters."
         )
     end
+
+    _check_active_current(dynamic_device, converter, V_t, Ip)
 
     #Update converter states
     converter_ix = get_local_state_ix(dynamic_device, PSY.RenewableEnergyConverterTypeA)
@@ -132,6 +147,8 @@ function initialize_converter!(
             "Power flow solution outside of inverter limits $(PSY.get_name(static)). Update parameters."
         )
     end
+
+    _check_active_current(dynamic_device, converter, V_t, Ip)
 
     #Update converter states
     converter_ix =

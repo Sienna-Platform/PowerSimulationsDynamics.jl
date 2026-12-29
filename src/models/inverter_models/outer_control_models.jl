@@ -70,8 +70,7 @@ function _mdl_ode_RE_active_controller_AB!(
     p_ord = active_controller_states[4]
 
     #Compute additional terms
-    f_err = deadband_function(ω_ref - ω_plant, fdbd1, fdbd2)
-    p_droop = min(D_dn * f_err, 0.0) + max(D_up * f_err, 0.0)
+    p_droop = droop_function(ω_ref - ω_plant, fdbd1, fdbd2, D_dn, D_up)
     p_err = clamp(p_ref + p_droop - p_flt, fe_min, fe_max)
 
     #Compute block derivatives REPCA

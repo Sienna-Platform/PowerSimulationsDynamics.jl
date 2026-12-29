@@ -1382,8 +1382,7 @@ function _mdl_ode_AggregateDistributedGenerationA!(
 
     #STATE PowerPI, the output of the integrator
     PowerPI_input = clamp(
-        min(deadband_function(ω_ref - Fmeas, fdbd1, fdbd2) * D_dn, 0.0) +
-        max(deadband_function(ω_ref - Fmeas, fdbd1, fdbd2) * D_up, 0.0) - Pmeas + P_ref,
+        droop_function(ω_ref - Fmeas, fdbd1, fdbd2, D_dn, D_up) - Pmeas + P_ref,
         fe_lim[:min],
         fe_lim[:max],
     )

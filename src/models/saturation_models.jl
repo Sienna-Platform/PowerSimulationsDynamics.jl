@@ -95,6 +95,25 @@ function deadband_function(
     end
 end
 
+# Droop outside a deadband, with one gain for each side. It compares only the values: the
+# derivative of `min` and `max` at zero can be the one of no side.
+function droop_function(
+    x::T,
+    db_low::Float64,
+    db_high::Float64,
+    D_low::Float64,
+    D_high::Float64,
+) where {T <: ACCEPTED_REAL_TYPES}
+    value = ForwardDiff.value(x)
+    if value >= db_high
+        return D_high * (x - db_high)
+    elseif value <= db_low
+        return D_low * (x - db_low)
+    else
+        return zero(T)
+    end
+end
+
 # Largest current in one axis, with `I_cmd` in the other one. The slope of a root is infinite at
 # zero, so a dual number gives zero there.
 function _remaining_current(I_max::Float64, I_cmd::X) where {X <: ACCEPTED_REAL_TYPES}

@@ -548,3 +548,41 @@ end
         @test !occursin("field current limiter", get_log(sim))
     end
 end
+
+@testset "The slope of a droop at the edge of its deadband [$low, $high] is the one of a side" for (
+    low,
+    high,
+) in (
+    (-0.01, 0.0),
+    (0.0, 0.01),
+    (0.0, 0.0),
+    (-0.01, 0.01),
+)
+    D_low, D_high = 20.0, 5.0
+    droop(x) = PSID.droop_function(x, low, high, D_low, D_high)
+    @test droop(low - 0.01) ≈ -0.01 * D_low
+    @test droop(high + 0.01) ≈ 0.01 * D_high
+    for edge in (low, high, -0.0), direction in (1.0, -1.0)
+        # As in a Jacobian, `x` does not depend on the first unknown
+        x = PSID.ForwardDiff.Dual{:test}(edge, copysign(0.0, direction), direction)
+        slopes = PSID.ForwardDiff.partials(droop(x))
+        sides = [(droop(edge + h) - droop(edge)) / h * direction for h in (1e-6, -1e-6)]
+        @test iszero(slopes[1])
+        @test any(side -> isapprox(side, slopes[2]; atol = 1e-6), sides)
+    end
+end
+
+@testset "Start of a REGCA converter with an active current above LVPL, Lvpl_sw = $Lvpl_sw" for Lvpl_sw in
+                                                                                                (
+    0,
+    1,
+)
+    sys = limited_renewable_case(identity; Q_Flag = 0)
+    converter = PSY.get_converter(get_component(DynamicInverter, sys, "generator-103-1"))
+    PSY.set_Lvpl_sw!(converter, Lvpl_sw)
+    PSY.set_Lvpl1!(converter, 0.1)
+    sim = input_simulation(sys; console_level = Logging.Error + 1)
+    @test sim.status == (iszero(Lvpl_sw) ? PSID.BUILT : PSID.BUILD_FAILED)
+    log = read(joinpath(sim.simulation_folder, PSID.SIMULATION_LOG_FILENAME), String)
+    @test contains(log, "active current of the converter") != iszero(Lvpl_sw)
+end
