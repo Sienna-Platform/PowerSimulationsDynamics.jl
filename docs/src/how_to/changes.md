@@ -381,7 +381,7 @@ These corrections change the results of the model, or its start:
   - [`InputSignal`](@ref): a function of time on a control input.
   - [Loss of Synchronism](@ref) and [`critical_clearing_time`](@ref).
   - The keyword `frequencies` of [`small_signal_analysis`](@ref), for the [Modes of a Large System](@ref).
-  - [Linear Model](@ref): the matrices of the system with inputs and outputs, and [`frequency_response`](@ref).
+  - [Build a Linear Model](@ref): the matrices of the system with inputs and outputs, and [`frequency_response`](@ref).
   - [`get_final_operating_point`](@ref): the states at the end of a run, to analyze the system [After a Run](@ref). [`show_states_final_value`](@ref) prints them.
   - [`summary_mode_shape`](@ref) for the shape of a mode.
   - [Large Systems](@ref): the option `sparse_jacobian`, and KLU for `IDA`.

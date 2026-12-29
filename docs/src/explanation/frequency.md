@@ -1,20 +1,10 @@
 # Frequency Results
 
-These functions calculate frequencies from the results of a simulation.
+[`get_frequency_series`](@ref), [`get_coi_frequency_series`](@ref), [`get_rocof_series`](@ref) and [`get_coi_rocof_series`](@ref) calculate frequencies from the results of a simulation.
 They do not change the simulation, and no control uses them.
 The controls have [their own measurement](@ref "Measured Frequency of a Bus").
+See [Explore frequencies](@ref) for the calls.
 
-| Function                                                          | Result                                           |
-|:----------------------------------------------------------------- |:------------------------------------------------ |
-| [`get_frequency_series`](@ref)`(results, "DeviceName")`           | Speed of a device                                |
-| [`get_frequency_series`](@ref)`(results, BusNumber)`              | Frequency of a bus                               |
-| [`get_rocof_series`](@ref)`(results, BusNumber)`                  | Its rate of change                               |
-| [`get_coi_frequency_series`](@ref)`(results)`                     | Frequency of the center of inertia of the system |
-| [`get_coi_frequency_series`](@ref)`(results, BusNumber)`          | The same for the island of a bus                 |
-| [`get_coi_rocof_series`](@ref)`(results)`, `(results, BusNumber)` | Its rate of change                               |
-
-Frequencies are in per unit, and rates of change in per unit per second.
-Multiply both by the nominal frequency to get Hz and Hz/s.
 The results do not depend on the speed of the network frame: see [Speed of the Network Frame](@ref).
 
 ## Frequency of the Center of Inertia

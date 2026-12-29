@@ -1,0 +1,76 @@
+# Set the Initial Conditions
+
+By default `PowerSimulationsDynamics.jl` initializes the system following the steps described below.
+It is possible to provide an initial guess for the initial conditions to speed up the initialization process.
+The following uses [`Simulation`](@ref) with [`ResidualModel`](@ref) (other simulation models and kwargs are available in the API reference):
+
+```julia
+Simulation(
+    ResidualModel,
+    sys,
+    pwd(),
+    (0.0, 20.0);
+    initial_conditions = x0_init,
+)
+```
+
+It is also possible to initialize the simulation using a flat start (`V_mag = 1.0`, `V_angle = 0.0` and `x0 = zeros`)
+using `initialize_simulation = false`. However, for medium or large system this is unlikely to
+result in a valid initial condition for the simulation.
+
+```julia
+Simulation(
+    ResidualModel,
+    sys,
+    pwd(),
+    (0.0, 20.0);
+    initialize_simulation = false,
+)
+```
+
+If you want to avoid `PowerSimulationsDynamics.jl` from finding an stable equilibrium automatically
+and provide the initial condition manually you can use the following flag combination.
+
+```julia
+Simulation(
+    ResidualModel,
+    sys,
+    pwd(),
+    (0.0, 20.0);
+    initialize_simulation = false,
+    initial_conditions = x0_init,
+)
+```
+
+<span style="color:red">*WARNING!*</span>: when the `initialize_simulation` is set to `false`,
+neither the device set points nor the inner vars are initialized. Use these keywords with care
+and make sure the values in the system components match the initial conditions provided.
+
+The initial conditions can also be the states of another simulation in the middle of a transient, if they fit the network of the new simulation:
+
+  - At the time of an event, `solution(t)` gives the states before the event. Take the states after it with `solution(t; continuity = :right)`.
+  - The new system must already contain the change of the network, such as an open line or a unit that tripped. A unit that tripped must not stay in the system.
+  - The loads that depend on the voltage take the voltage of the power flow as their reference. After a change of the network, such as a generator trip, the power flow of the new system can give another voltage at a bus with a load. The states then do not fit.
+
+The build gives a warning if the states do not satisfy the algebraic equations. It gives the size and the place of the largest residual. The solver can then fail, or give other results.
+The build also gives a warning if all the states of a unit are zero, as after its trip.
+A build without a warning does not prove that the states fit: at strict tolerances, `IDA` can also fail with a smaller residual, and `Rodas5P` then helps.
+
+The set points `P_ref` and `V_ref` come from the components, and `Q_ref` from the operating point.
+A `CSVGN1` gets its `V_ref` from the operating point.
+An `AggregateDistributedGenerationA` does so too if its `V_ref` is zero, or outside its dead band at the start.
+The log gives a warning with both values if the dead band is the reason.
+A `RECurrentControlB` with `V_ref0 = 0` takes the voltage of the given states as its reference. For a start in the middle of a transient, give `V_ref0`.
+A second `execute!` of the simulation starts from the same given states, also after a change of a parameter.
+It gives an error if a bus, a device, a dynamic branch or the state of [`CenterOfInertia`](@ref) is new or not there any more, or has another type or other states.
+Then make a new `Simulation` with the states of the new system.
+Do so also after a change of a control flag.
+[`Simulation!`](@ref) writes the set points of the equilibrium in the components of `sys`, and [`Simulation`](@ref) works on a copy, so `sys` keeps its values.
+
+With set points from `Simulation!`, a system starts at rest without initialization.
+The initialization also replaces two parameters of the exciters, and `Simulation!` keeps their values in the `ext` of the exciter:
+
+  - `Ke` of an `IEEET1`, `ESDC1A` or `ESDC2A` with `Ke = 0`. Without this value, a start from given states is an error.
+  - `I_lr` of an `ST6B` whose field current limiter acts at the operating point. Without this value, the start uses the data, and gives a warning if the limiter acts there.
+
+[`get_setpoints`](@ref) of the first simulation gives both values. A change of the parameter in the data goes before the value in `ext`.

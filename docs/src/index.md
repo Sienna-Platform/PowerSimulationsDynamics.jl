@@ -27,6 +27,15 @@ year={2023}
 }
 ```
 
+## How to Use This Documentation
+
+The pages are in four groups:
+
+  - **Tutorials** teach the package with complete examples. Start with the [Quick Start Guide](@ref).
+  - **How-to Guides** give the steps for one task, such as [Run a Simulation](@ref) or [Apply Perturbations](@ref).
+  - **Explanation** gives the equations and the reasons, such as the [Reference Frames](@ref).
+  - **Reference** describes each model, each signal and the API.
+
 ## Structure
 
 The following figure shows the interactions between `PowerSimulationsDynamics.jl`, `PowerSystems.jl`, `ForwardDiff.jl`, `SciMLBase.jl` and the integrators.

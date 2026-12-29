@@ -1,4 +1,4 @@
-# Linear Model
+# Build a Linear Model
 
 [`linearize`](@ref) gives the linear model of a system around an equilibrium:
 
@@ -26,9 +26,9 @@ outputs = [ControlOutput("BUS 2", :Vm), ControlOutput("generator-102-1", :ω)]
 model = linearize(sim; inputs, outputs)
 ```
 
-The rows of `get_input_matrix(model)` follow `get_states(model)`, and its columns follow `get_inputs(model)`.
-The rows of `get_output_matrix(model)` follow `get_outputs(model)`.
-`get_operating_point(model)` has the values `x` of the states and `y` of the outputs, to which the changes ``\Delta x`` and ``\Delta y`` add.
+The rows of `model.B` follow `model.states`, and its columns follow `model.inputs`.
+The rows of `model.C` follow `model.outputs`.
+`model.operating_point` has the values `x` of the states and `y` of the outputs, to which the changes ``\Delta x`` and ``\Delta y`` add.
 
 For several devices, make the lists from tuples of a name and a signal.
 This model of another system has the voltage reference and the speed of every generator:
@@ -59,34 +59,13 @@ States that are not at rest are an error.
 The model uses the network and the devices at the end of the run, so states from the middle of the run do not fit if a later event changed the system.
 See [After a Run](@ref).
 
-## Units
-
-| Quantity                                  | Unit                                                                |
-|:----------------------------------------- |:------------------------------------------------------------------- |
-| Time, eigenvalues                         | s, 1/s                                                              |
-| Frequency in [`frequency_response`](@ref) | rad/s                                                               |
-| Inputs `:P_ref`, `:Q_ref`, `:τm`          | per unit on the base power of the device                            |
-| Inputs `:V_ref`, `:V_pss`, `:Vf`          | per unit                                                            |
-| Input `:ω_ref`                            | per unit of the system frequency                                    |
-| Outputs `:P`, `:Q`                        | per unit on the base power of the system, positive into the network |
-| Output `:Vm`                              | per unit                                                            |
-| Output `:Im`                              | per unit on the base power of the system                            |
-| Output `:θ`                               | rad                                                                 |
-| Outputs `:Vf`, `:ω`                       | per unit                                                            |
-| Output `:τm`                              | per unit on the base power of the device                            |
-| States                                    | units of the device model                                           |
-
-`DEGOV1`, `SteamTurbineGov1` and `HydroTurbineGov` compare `:P_ref` with the speed, so there it is the power times the droop.
-For `IEEETurbineGov1` it is a valve position: the power divided by `K1 + K3 + K5 + K7`.
-`GeneralGovModel` compares it with the speed too: it is the droop signal of `Rselect` times the droop `R`, on the rating of the turbine.
-Its [Acceleration Limiter](@ref) is not in the linear model, but a simulation with a small step of `:P_ref` has it.
-The angle `:θ` is in the network frame, which turns at the frequency of the system.
+[Signals and Units](@ref) has the unit of each input and output, and [Limits of the Linear Model](@ref) explains when the model holds.
 
 ## Eigenvalues
 
 ```julia
 using LinearAlgebra
-eigvals(get_state_matrix(model))
+eigvals(model.A)
 ```
 
 ```raw
@@ -140,21 +119,6 @@ plot(
 
 The gain is 0.91 at 0.01 rad/s, 1.13 at 0.5 rad/s and 0.54 at 1 rad/s.
 The small peak near 8.6 rad/s is the swing mode.
-
-## Limits of the model
-
-The model holds for small changes, while no limiter acts or releases.
-[`linearize`](@ref) logs a warning that names each device at a limiter, and each input that has no effect at the operating point.
-An input inside a dead band has no effect, so its columns of `B` and `D` are zero.
-The limiter check compares the slopes on both sides of the operating point, so it does not see:
-
-  - a limit more than about 1e-4 per unit away from the operating point,
-  - a saturated limiter that no control input of the device can move, because the slope is zero on both sides.
-
-A block with a time constant of zero is algebraic, and the model eliminates it.
-A block with a numerator and no lag, for example `IEEEST` with `A1 = A2 = 0` and `A5` above zero, ties some of its states to its input, and the model eliminates these too.
-So `get_states(model)` can have fewer states than the devices.
-If the system has no model of this form, [`linearize`](@ref) throws an error that names the variables that its equations do not determine.
 
 ## Check a design in the nonlinear simulation
 
