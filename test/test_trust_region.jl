@@ -178,6 +178,16 @@ end
     @test solution.iterations == 1
 end
 
+@testset "The last step of a solve does not raise the residual" begin
+    # The slope at the start gives a short step to the other side of a very steep part.
+    f!(residual, x) = (residual[1] = x[1] > -5e-10 ? 1e-3 + x[1] * 1e6 : 1.0)
+    jacobian!(J, _) = (J[1, 1] = 1e6)
+    solution =
+        PSID.solve_trust_region(f!, jacobian!, [0.0], ones(1, 1); ftol = 1e-9, xtol = 1e-8)
+    @test solution.x_converged && !solution.f_converged
+    @test solution.zero == [0.0] && solution.residual_norm == 1e-3
+end
+
 @testset "A solve finds the solution behind a limit" begin
     # A regulator without a lag: the first step of Newton goes past its limit and has a larger error
     function f!(residual, x)

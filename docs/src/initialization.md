@@ -140,7 +140,8 @@ is singular, because all the angles can turn together. The method then takes the
 least-squares step, so the angles stay near the ones of the power flow. The tolerance is
 `1e-9`. If the solver stops with a residual above `1e-6`, it might usually reflect small signal
 stability problems in the system. The simulation then continues only with a residual below `1e-4`,
-and the user is warned.
+and the user is warned. There is no warning if a last Newton step near zero shows that the solver
+cannot come closer.
 
 ![Initialization of the system](assets/sys_init.svg)
 

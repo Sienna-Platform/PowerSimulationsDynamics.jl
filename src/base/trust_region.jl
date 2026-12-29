@@ -163,8 +163,11 @@ function solve_trust_region(
         all(isfinite, SparseArrays.nonzeros(J_sparse)) || return finish(false, count - 1)
         newton_step, is_least_squares = _get_newton_step(J_sparse, residual, qr_factors)
         if LinearAlgebra.norm(newton_step, Inf) <= xtol
-            x .-= newton_step
-            f!(residual, x)
+            f!(trial, x .- newton_step)
+            if LinearAlgebra.norm(trial) <= old_error
+                x .-= newton_step
+                copyto!(residual, trial)
+            end
             return finish(true, count)
         end
         gradient = J_sparse' * residual
