@@ -1332,6 +1332,11 @@ end
         inputs,
         PSID.MAX_INIT_RESIDUAL,
     )
+    # The limit is for each equation, and not for their sum, which grows with the system.
+    residual .= 0.9 * PSID.MAX_INIT_RESIDUAL
+    @test isnothing(PSID._check_residual(residual, inputs, PSID.MAX_INIT_RESIDUAL))
+    residual[1] = NaN
+    @test_throws "NaN" PSID._check_residual(residual, inputs, PSID.MAX_INIT_RESIDUAL)
 
     # Data of another System is still an error.
     for line in get_components(Line, sys)

@@ -25,7 +25,7 @@ function _get_model_closure(
 end
 
 function _sorted_residuals(residual::Vector{Float64})
-    if isapprox(sum(abs.(residual)), 0.0; atol = STRICT_NLSOLVE_F_TOLERANCE)
+    if maximum(abs, residual) <= STRICT_NLSOLVE_F_TOLERANCE
         @debug "Residual is zero with tolerance $(STRICT_NLSOLVE_F_TOLERANCE)"
         return
     end
@@ -44,11 +44,10 @@ function _check_residual(
     tolerance::Float64,
 )
     @debug _sorted_residuals(residual)
-    _, ix = findmax(abs, residual)
+    largest, ix = findmax(abs, residual)
     val = residual[ix]
-    sum_residual = sum(abs.(residual))
-    @info "Residual from initial guess: max = $(val) at $ix, total = $sum_residual"
-    if sum_residual > tolerance
+    @info "Residual from initial guess: max = $(val) at $ix, total = $(sum(abs, residual))"
+    if !(largest <= tolerance)
         state_map = make_global_state_map(inputs)
         for (k, val) in state_map
             inputs.global_state_map[k] = val
@@ -185,8 +184,8 @@ function refine_initial_condition!(
         )
     end
 
-    f!(residual, initial_guess)
-    if !converged || (sum(abs, residual) > MINIMAL_ACCEPTABLE_NLSOLVE_F_TOLERANCE)
+    if !converged
+        f!(residual, initial_guess)
         _check_residual(residual, inputs, MINIMAL_ACCEPTABLE_NLSOLVE_F_TOLERANCE)
         @warn("Initialization didn't found a solution to desired tolerances.\\
               Initial conditions do not meet conditions for an stable equilibrium. \\
