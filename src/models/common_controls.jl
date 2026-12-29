@@ -1569,8 +1569,8 @@ function pi_block_nonwindup(
     x::Z,
     kp::Float64,
     ki::Float64,
-    y_min::Float64,
-    y_max::Float64,
+    y_min::ACCEPTED_REAL_TYPES,
+    y_max::ACCEPTED_REAL_TYPES,
 ) where {Z <: ACCEPTED_REAL_TYPES}
     y, _ = pi_block(u, x, kp, ki)
     # The proportional part can put y outside its limits; the integrator then holds.

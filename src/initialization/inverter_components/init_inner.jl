@@ -241,6 +241,12 @@ function initialize_inner!(
         K_vi = PSY.get_K_vi(inner_control)
         V_ref0 = _start_voltage(dynamic_device, inner_control)
         Iq_inj = _get_reactive_injection(inner_control, V_ref0, V_t)
+        check_start_limits(
+            dynamic_device,
+            "reactive current without the injection",
+            Iq_cmd - Iq_inj,
+            (Iq_min, Iq_max),
+        )
         #Define internal states for Inner Control
         internal_states = @view device_states[local_ix]
         internal_states[1] = V_t

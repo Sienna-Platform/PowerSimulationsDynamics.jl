@@ -166,11 +166,14 @@ function _mdl_ode_RE_inner_controller_B!(
 
     #Compute block derivatives
     _, dVtfilt_dt = low_pass_mass_matrix(V_t, Vt_filt, 1.0, T_rv)
-    I_icv, dξicv_dt = pi_block(V_oc, ξ_icv, K_vp, K_vi)
-    Iq_cmd = I_icv + Iq_inj
-    Ip_min, Ip_max, Iq_min, Iq_max =
+    # The limits of the reactive current do not depend on the reactive current. They limit the PI
+    # control, and then the sum with the injection.
+    _, _, Iq_min, Iq_max =
+        current_limit_logic(inner_control, Val(PQ_Flag), Vt_filt, Ip_oc, Iq_inj)
+    I_icv, dξicv_dt = pi_block_nonwindup(V_oc, ξ_icv, K_vp, K_vi, Iq_min, Iq_max)
+    Iq_cmd = _clamp(I_icv + Iq_inj, Iq_min, Iq_max)
+    Ip_min, Ip_max, _, _ =
         current_limit_logic(inner_control, Val(PQ_Flag), Vt_filt, Ip_oc, Iq_cmd)
-    Iq_cmd = _clamp(Iq_cmd, Iq_min, Iq_max)
     Ip_cmd = _clamp(Ip_oc, Ip_min, Ip_max)
 
     #ODE update

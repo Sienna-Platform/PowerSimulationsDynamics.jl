@@ -674,3 +674,50 @@ end
     log = read(joinpath(sim.simulation_folder, PSID.SIMULATION_LOG_FILENAME), String)
     @test contains(log, "active current of the converter") != iszero(Lvpl_sw)
 end
+
+# With V_Flag = Q_Flag = 1, a fault asks for more reactive current than the limit.
+@testset "The voltage integrator of RECurrentControlB stops at its limit, PQ_Flag = $PQ_Flag" for PQ_Flag in
+                                                                                                  (
+    false,
+    true,
+)
+    name = "generator-103-1"
+    sys = limited_renewable_case(r -> PSY.set_V_Flag!(r, true); Q_Flag = 1)
+    unit = get_component(DynamicInverter, sys, name)
+    inner = PSY.get_inner_control(unit)
+    PSY.set_PQ_Flag!(inner, PQ_Flag)
+    ybus = PNM.Ybus(sys; include_constant_impedance_loads = false)
+    faulted = copy(ybus.data)
+    ix = PNM.get_bus_lookup(ybus)[103]
+    faulted[ix, ix] += 1 / 0.3im
+    sim = Simulation(
+        MassMatrixModel,
+        sys,
+        mktempdir(),
+        (0.0, 1.0),
+        [NetworkSwitch(0.1, faulted), NetworkSwitch(0.6, ybus)],
+    )
+    @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8, saveat = 0.01) ==
+          PSID.SIMULATION_FINALIZED
+    results = read_results(sim)
+    times, V = get_voltage_magnitude_series(results, 103)
+    @test minimum(V) < 0.85
+    # The unit can keep the name of the state for Q_Flag = 0.
+    state = only(intersect((:I_icv, :ξ_icv), PSY.get_states(unit)))
+    integral = PSY.get_K_vi(inner) .* get_state_series(results, (name, state))[2]
+    @test maximum(integral) < PSY.get_I_max(inner)
+    # The control leaves its limit soon after the fault.
+    @test all(<(1.05), V[times .> 0.7])
+end
+
+@testset "Start of RECurrentControlB with an injection above its current limit" begin
+    sys = limited_renewable_case(r -> PSY.set_V_Flag!(r, true); Q_Flag = 1)
+    inner = PSY.get_inner_control(get_component(DynamicInverter, sys, "generator-103-1"))
+    PSY.set_V_ref0!(inner, 0.8)
+    PSY.set_K_qv!(inner, 10.0)
+    PSY.set_Iqinj_lim!(inner, (min = -2.0, max = 2.0))
+    sim = input_simulation(sys; console_level = Logging.Error + 1)
+    @test sim.status == PSID.BUILD_FAILED
+    log = read(joinpath(sim.simulation_folder, PSID.SIMULATION_LOG_FILENAME), String)
+    @test contains(log, "reactive current without the injection")
+end
