@@ -37,7 +37,7 @@ Both give the largest residual and the equation that has it.
 
 A system without an infinite source can settle at another frequency than the nominal one, for example after the trip of a unit.
 Its angles then turn for ever in the frame of [`ConstantFrequency`](@ref), so the end of the run is not at rest.
-Build the simulation with `frequency_reference = ReferenceBus()` or `CenterOfInertia()`, whose frame turns with the system.
+Build the simulation with `frequency_reference = CenterOfInertia()`, or with `ReferenceBus()` if the unit at the reference bus stays connected: their frames turn with the system.
 `CenterOfInertia()` needs a unit with inertia, because without one its frame has constant speed.
 After a split, each island can have its own frequency, and then no frame is at rest for all of them.
 See [Speed of the Network Frame](@ref).

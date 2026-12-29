@@ -86,7 +86,7 @@ A [`StateEvent`](@ref) starts a perturbation at a time that is not known before 
 
   - The solver finds the time when the output crosses the limit. After each perturbation and at the start of the simulation, the condition is also checked, because the output can jump over the limit.
   - The action goes through the same steps as a planned perturbation, so the run is the same as one with this perturbation planned at the time that was found.
-  - An event acts once in a run. It does not act again if the condition ends and comes back. For a trip with a reclose, use two events with the same condition, and give the time of the reclose in the second: `t -> BranchImpedanceChange(t + 0.5, Line, "line", 1.0)`.
+  - An event acts once in a run. It does not act again if the condition ends and comes back. For a trip with a reclose, return both from one action: `t -> [BranchTrip(t, Line, "line"), BranchImpedanceChange(t + 0.5, Line, "line", 1.0)]`.
   - At the same time, planned perturbations act first, and then the state events in the order of the vector. An action can make the condition of another event true, and this event then acts at the same time.
   - A change of the power can also turn the output of a `PSS2C` on or off at this time. It turns before the state events act, and after each perturbation the check repeats.
   - If the condition ends exactly when the timer ends, because a planned perturbation acts then, the action still runs.

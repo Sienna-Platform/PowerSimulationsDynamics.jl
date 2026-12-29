@@ -9,6 +9,7 @@ See [Perturbations](@ref) for the complete list, and [Events during a Simulation
 This system has two buses and a line with two circuits:
 
 ```julia
+using PowerSimulationsDynamics
 using PowerSystems
 using PowerSystems: @u_str
 
@@ -89,8 +90,8 @@ Perturbations at the same time act in the order of the vector.
 
 ## Apply a Fault
 
-The system of [Trip a Branch](@ref) has a three-phase fault at bus 2 at ``t = 1.0`` seconds.
-The protection trips Circuit 2 at ``t = 1.05`` seconds, which clears the fault:
+In the system of [Trip a Branch](@ref), a three-phase fault starts on Circuit 2, next to bus 2, at ``t = 1.0`` seconds.
+The protection trips the circuit at ``t = 1.05`` seconds, so the fault and the circuit leave the network at the same time:
 
 ```julia
 fault = BusFault(1.0, 1.05, 2; r = 1e-4)
@@ -108,6 +109,9 @@ A fault with only reactance adds a fast oscillation with little damping, and the
 If the return code is `MaxIters`, pass a larger `maxiters` to [`execute!`](@ref).
 
 ## Trip a Generator
+
+From here on, `sys` is a system with dynamic devices.
+Replace the names of the devices in the examples with those of your system.
 
 This disconnects the generator `"generator-102-1"` at ``t = 1.0`` seconds:
 
