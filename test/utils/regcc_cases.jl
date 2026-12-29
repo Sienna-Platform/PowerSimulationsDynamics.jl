@@ -172,6 +172,13 @@ function regc_series(res)
     return (; ts, P = P .* ratio, Q, V, I, δ = regc_state(res, :δ_pll))
 end
 
+# These outputs at each 0.01 s. The solver also saves the times of the events of the device.
+function regc_grid_series(res)
+    series = regc_series(res)
+    on_grid = findall(t -> isinteger(round(100 * t; digits = 6)), series.ts)
+    return map(values -> values[on_grid], series)
+end
+
 # From a command to its current at a stiff bus, with `rf = 0`: coefficients of the numerator and of
 # the denominator, the highest power first. The limit at the network has the lag `T_net`.
 regc_loop(p) = (
@@ -399,13 +406,7 @@ function test_regc_reference(name, sys, p, kind, s, u; limit = 1e-5)
     h = kind in (:P_ref, :Q_ref, :V_ref, :angle_jump) ? 2e-5 : 2.5e-6
     reference = regc_reference(s, p, u, events, 1.0; h)
     for (model, solver) in REGC_SOLVERS
-        series = regc_series(run_regc(sys, perturbations; model, solver))
-        # The solver also saves the times of the events of the device.
-        on_grid = filter(
-            k -> isinteger(round(100 * series.ts[k]; digits = 6)),
-            eachindex(series.ts),
-        )
-        series = map(values -> values[on_grid], series)
+        series = regc_grid_series(run_regc(sys, perturbations; model, solver))
         difference, signal = maximum(regc_differences(series, reference))
         @info "$name, $kind, $(nameof(typeof(solver))): $signal differs by $difference"
         @test difference < limit

@@ -348,14 +348,12 @@ function _limited_angle(control::PSY.GridFormingVoltageControllerB, X, states, �
     return _clamp(δ, lower, upper), d_output, dδ_dt
 end
 
-_is_frozen(pll::PSY.LimitedPLL, V) = _magnitude(V) < PSY.get_V_frz(pll)
-
 # Figure 4: frequency deviation and derivative of its integrator. At low voltage the angle stops,
 # but the output keeps the part of the integrator.
-function _pll_deviation(pll::PSY.LimitedPLL, ε_pll, θ_pll, V)
+function _pll_deviation(pll::PSY.LimitedPLL, ε_pll, θ_pll, V, is_frozen)
     Vq = imag(V * cis(-θ_pll))
     return _limited_pi(
-        _is_frozen(pll, V) ? zero(Vq) : Vq,
+        is_frozen ? zero(Vq) : Vq,
         ε_pll,
         PSY.get_kp_pll(pll),
         PSY.get_ki_pll(pll),
@@ -483,8 +481,9 @@ function mdl_freq_estimator_ode!(
     local_ix = get_local_state_ix(dynamic_device, PSY.LimitedPLL)
     ε_pll, θ_pll = device_states[local_ix[1]], device_states[local_ix[2]]
 
-    Δω, output_ode[local_ix[1]] = _pll_deviation(pll, ε_pll, θ_pll, V)
-    speed = _is_frozen(pll, V) ? zero(Δω) : Δω
+    is_frozen = _is_frozen(dynamic_device, pll)
+    Δω, output_ode[local_ix[1]] = _pll_deviation(pll, ε_pll, θ_pll, V, is_frozen)
+    speed = is_frozen ? zero(Δω) : Δω
     ω0 = 2 * π * get_system_base_frequency(dynamic_device)
     output_ode[local_ix[2]] = ω0 * (1.0 + speed - ω_sys)
 
@@ -517,8 +516,8 @@ function _swing_angle_derivative(
     dynamic_device,
 )
     ω_pll, θ_pll = inner_vars[ω_freq_estimator_var], inner_vars[θ_freq_estimator_var]
-    V = complex(inner_vars[Vr_filter_var], inner_vars[Vi_filter_var])
-    is_frozen = _is_frozen(PSY.get_reference_frame_rotation(dynamic_device), V)
+    is_frozen =
+        _is_frozen(dynamic_device, PSY.get_reference_frame_rotation(dynamic_device))
     states = _inner_states(device_states, dynamic_device)
     X = _reactance(dynamic_device)
     _, _, dδ_dt =

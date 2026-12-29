@@ -418,6 +418,32 @@ end
     @test angle_change(0.0) > 1e-3
 end
 
+@testset "The PLL of REGFM_B1 stops and turns where its voltage passes VPLLfrz, $model" for (
+    model,
+    solver,
+) in GFM_SOLVERS
+    # The dip takes the voltage to 0.987, and the control then brings it back to 1.
+    sys = b1_case(; VPLLfrz = 0.99)
+    source = only(get_components(Source, sys))
+    dip = SourceBusVoltageChange(0.1, source, :V_ref, 0.9)
+    sim = gfm_simulation(sys, dip; model)
+    @test execute!(sim, solver; GFM_TOLERANCES..., saveat = 0.001) ==
+          PSID.SIMULATION_FINALIZED
+    block = only(PSID._get_switched_blocks(sim.inputs))
+    @test isnothing(PSID._get_sides(block...))
+    changes = PSID._get_side_changes(block...)
+    @test last.(changes) == [(false,), (true,), (false,)]
+    stop, release = first.(changes[2:3])
+    @test stop == 0.1
+    ts, V = get_voltage_magnitude_series(read_results(sim), 102)
+    k = findfirst(>=(release), ts)
+    @test V[k] ≈ 0.99 atol = 1e-5
+    θ = gfm_state(read_results(sim), :θ_pll)
+    held = θ[stop .< ts .< release]
+    @test length(held) > 10
+    @test maximum(held) - minimum(held) < 1e-9
+end
+
 ######################################### Limits ###########################################
 
 # Step a reference by `step` at 0.1 s and back at 20 s. Give the results and the index of the

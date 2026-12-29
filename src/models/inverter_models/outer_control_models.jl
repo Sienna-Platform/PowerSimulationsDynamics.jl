@@ -17,35 +17,6 @@ _uses_plant(control::PlantActiveControl) =
 _uses_plant(control::PlantReactiveControl) =
     PSY.get_Plant_Flag(control) && !PSY.get_PF_Flag(control)
 
-# Below V_frz, the integrator of the reactive power or of the voltage stops. The voltage is that of
-# the bus, without a filter and without the line drop compensation.
-_has_sides(control::PlantReactiveControl) =
-    _uses_plant(control) && PSY.get_V_frz(control) > 0.0
-
-function _measure(wrapper::DynamicWrapper, ::PlantReactiveControl, inputs, x)
-    ix = get_bus_ix(wrapper)
-    return hypot(x[ix], x[ix + get_bus_count(inputs)])
-end
-
-_find_sides(control::PlantReactiveControl, V, _) = (V < PSY.get_V_frz(control),)
-
-_get_margins(control::PlantReactiveControl, V, _) = (V - PSY.get_V_frz(control),)
-
-# The voltage V_frz itself does not stop the integrator.
-_get_flags(::PlantReactiveControl, _) = (true,)
-
-# Only a run holds the side. Without it, the integrator does not stop.
-_get_sides(wrapper::DynamicWrapper, ::PlantReactiveControl) =
-    get(get_ext(wrapper), "plant_freeze", nothing)::Union{Nothing, Tuple{Bool}}
-_hold_sides!(wrapper::DynamicWrapper, ::PlantReactiveControl, sides) =
-    get_ext(wrapper)["plant_freeze"] = sides
-_release_sides!(wrapper::DynamicWrapper, control::PlantReactiveControl) =
-    _hold_sides!(wrapper, control, nothing)
-_get_idle_sides(::DynamicWrapper, ::PlantReactiveControl) = (false,)
-
-_is_frozen(wrapper::DynamicWrapper, control::PlantReactiveControl) =
-    _get_sides(wrapper, control) === (true,)
-
 # It gives the references of the electrical control, and its states are the first ones of the
 # active and of the reactive control.
 

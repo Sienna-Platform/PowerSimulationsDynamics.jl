@@ -269,7 +269,10 @@ function _frequency(
     ts, x_pll = _states_series(res, name, freq_estimator, dt, unique_timestamps)
     series(state) = last(post_proc_state_series(res, (name, state), dt, unique_timestamps))
     V = complex.(series(:vr_filter), series(:vi_filter))
-    ω = map((x, v) -> 1.0 + first(_pll_deviation(freq_estimator, x..., v)), x_pll, V)
+    ω = map(x_pll, V) do x, v
+        is_frozen = abs(v) < PSY.get_V_frz(freq_estimator)
+        return 1.0 + first(_pll_deviation(freq_estimator, x..., v, is_frozen))
+    end
     return ts, ω
 end
 

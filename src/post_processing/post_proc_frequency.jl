@@ -751,10 +751,11 @@ function compute_frequency(
         V_I,
     ) do (θ_oc, ω_oc), states, (ε_pll, θ_pll), V_r, V_i
         V = complex(V_r, V_i)
-        Δω_pll, _ = _pll_deviation(pll, ε_pll, θ_pll, V)
+        is_frozen = abs(V) < PSY.get_V_frz(pll)
+        Δω_pll, _ = _pll_deviation(pll, ε_pll, θ_pll, V, is_frozen)
         dδ_dt = ω0 * (ω_oc - 1.0 - Δω_pll)
         _, dδ_dt, _ = _limited_angle(inner, X, states, θ_oc - θ_pll, dδ_dt)
-        return 1.0 + (_is_frozen(pll, V) ? 0.0 : Δω_pll) + dδ_dt / ω0
+        return 1.0 + (is_frozen ? 0.0 : Δω_pll) + dδ_dt / ω0
     end
     return ts, ω
 end

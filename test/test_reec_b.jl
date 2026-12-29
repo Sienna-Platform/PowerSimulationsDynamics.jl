@@ -33,9 +33,10 @@ const DIP = (; Vdip_lim = (min = 0.9, max = 1.1), K_qv = 1.0)
     end
 end
 
-# The state `name` while the last switched block has the side `is_side`, one vector for each time
+# The state `name` while the control has the side `is_side`, one vector for each time. The converter
+# is the last switched block.
 function values_in_side(sim, name, is_side)
-    changes = PSID._get_side_changes(only(PSID._get_switched_blocks(sim.inputs))...)
+    changes = PSID._get_side_changes(first(PSID._get_switched_blocks(sim.inputs))...)
     t, x = get_state_series(read_results(sim), (REGC, name))
     ends = [first.(changes)[2:end]; Inf]
     return [
@@ -48,7 +49,7 @@ function test_held_states(sim, solver, names, is_side)
     @test execute!(sim, solver; REGC_TOLERANCES..., saveat = 0.001) ==
           PSID.SIMULATION_FINALIZED
     # Only a run holds the side.
-    @test isnothing(PSID._get_sides(only(PSID._get_switched_blocks(sim.inputs))...))
+    @test isnothing(PSID._get_sides(first(PSID._get_switched_blocks(sim.inputs))...))
     for name in names
         parts = values_in_side(sim, name, is_side)
         @test sum(length, parts) > 100

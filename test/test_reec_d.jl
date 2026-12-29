@@ -810,7 +810,7 @@ const THREE_SOLVERS = (
 
 voltage_logic_changes(sim) =
     PSID._get_side_changes(
-        only(PSID._get_switched_blocks(PSID.get_simulation_inputs(sim)))...,
+        first(PSID._get_switched_blocks(PSID.get_simulation_inputs(sim)))...,
     )
 
 @testset "REEC_D settles in a sag where the hold of Iq_frz lowers the voltage, $name" for (
@@ -927,7 +927,8 @@ end
     end
     # Each unit has its own timers.
     sim = run_fault(reec_pair(p, q))
-    for (wrapper, control) in PSID._get_switched_blocks(PSID.get_simulation_inputs(sim))
+    blocks = PSID._get_switched_blocks(PSID.get_simulation_inputs(sim))
+    for (wrapper, control) in filter(block -> last(block) isa RECurrentControlD, blocks)
         changes = PSID._get_side_changes(wrapper, control)
         ends = filter(
             isfinite,

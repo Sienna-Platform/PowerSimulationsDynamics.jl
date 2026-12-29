@@ -58,6 +58,8 @@ end
         PSY.get_active_power_control(battery),
         PSY.get_reactive_power_control(battery),
         PSY.get_inner_control(battery),
+        PSY.get_converter(battery),
+        PSY.get_reference_frame_rotation(battery),
         battery,
     )
     @test PSID._get_switched_components(battery) == ()

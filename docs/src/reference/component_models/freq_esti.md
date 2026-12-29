@@ -86,6 +86,7 @@ It has no filter of the voltage, and ``\Delta\omega_{\min}`` and ``\Delta\omega_
 
 Below the voltage `V_frz`, ``v_q`` is zero and the angle stops: ``\dot{\theta}_{\text{pll}} = \Omega_b (1 - \omega_{\text{sys}})``.
 The integrator keeps its value, and ``\Delta\omega_{\text{pll}}`` with it, as in the specification of the model.
+The solver stops at the time when the voltage passes `V_frz`.
 
 ## Measured Frequency of a Bus
 

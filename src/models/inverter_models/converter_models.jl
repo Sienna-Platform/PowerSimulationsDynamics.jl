@@ -451,7 +451,7 @@ function mdl_converter_ode!(
         PSY.get_K_ipll(converter),
         PSY.get_w_lim(converter)...,
     )
-    ode[6] = Vmeas < PSY.get_V_frz(converter) ? zero(dξ_pll_dt) : dξ_pll_dt
+    ode[6] = _is_frozen(dynamic_device, converter) ? zero(dξ_pll_dt) : dξ_pll_dt
     ode[7] += ω_pll
 
     # Limit of the current at the network

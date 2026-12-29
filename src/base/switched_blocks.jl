@@ -1,6 +1,6 @@
-# Blocks that change their equations when a quantity passes a limit: the timer of a delayed field
-# current limiter, and the output of a PSS2C. A side tells if a quantity is above its limit. During
-# a run, only the events change the sides, so a trial step of a solver cannot do it.
+# Blocks that change their equations when a quantity passes a limit, such as the timer of a field
+# current limiter or a loop that stops at a low voltage. A side tells if a quantity is above its
+# limit. During a run, only the events change the sides, so a trial step of a solver cannot do it.
 
 _has_sides(::Union{PSY.DynamicInjection, PSY.DynamicComponent}) = false
 _has_sides(::PSY.EX4VSA) = true
@@ -18,6 +18,8 @@ _get_parts(inverter::PSY.DynamicInverter) = (
     PSY.get_active_power_control(inverter),
     PSY.get_reactive_power_control(inverter),
     PSY.get_inner_control(inverter),
+    PSY.get_converter(inverter),
+    PSY.get_reference_frame_rotation(inverter),
     inverter,
 )
 
@@ -100,6 +102,58 @@ function _return_to_start_side!(wrapper::DynamicWrapper, pss::PSY.PSS2C)
 end
 
 _get_idle_sides(wrapper::DynamicWrapper, pss::PSY.PSS2C) = _get_sides(wrapper, pss)
+
+################################### Stop at a low voltage ##################################
+
+# Parts that stop below the voltage `V_frz`: an integrator of the plant control, the integrator of
+# the phase-locked loop of REGC_C, and the angle of a `LimitedPLL`
+const FreezingBlock = Union{
+    PlantReactiveControl,
+    PSY.RenewableEnergyConverterTypeC,
+    PSY.LimitedPLL,
+}
+
+_has_sides(block::FreezingBlock) = PSY.get_V_frz(block) > 0.0
+# Without its output, the plant control has no effect
+_has_sides(control::PlantReactiveControl) =
+    _uses_plant(control) && PSY.get_V_frz(control) > 0.0
+
+# The plant control measures its bus, without a filter and without the line drop compensation.
+function _measure(wrapper::DynamicWrapper, ::PlantReactiveControl, inputs, x)
+    ix = get_bus_ix(wrapper)
+    return hypot(x[ix], x[ix + get_bus_count(inputs)])
+end
+
+_measure(wrapper::DynamicWrapper, ::PSY.RenewableEnergyConverterTypeC, inputs, x) =
+    x[get_global_index(wrapper)[:Vmeas]]
+
+function _measure(wrapper::DynamicWrapper, ::PSY.LimitedPLL, inputs, x)
+    inner_vars = _evaluate_device(wrapper, inputs, x).inner_vars
+    return hypot(inner_vars[Vr_filter_var], inner_vars[Vi_filter_var])
+end
+
+_find_sides(block::FreezingBlock, V, _) = (V < PSY.get_V_frz(block),)
+
+_get_margins(block::FreezingBlock, V, _) = (V - PSY.get_V_frz(block),)
+
+# The voltage V_frz itself does not stop the block.
+_get_flags(::FreezingBlock, _) = (true,)
+
+# A device can have a plant control and a phase-locked loop that stop
+_get_freeze_key(::PlantReactiveControl) = "plant_freeze"
+_get_freeze_key(::Union{PSY.RenewableEnergyConverterTypeC, PSY.LimitedPLL}) = "pll_freeze"
+
+# Only a run holds the side. Without it, the block does not stop.
+_get_sides(wrapper::DynamicWrapper, block::FreezingBlock) =
+    get(get_ext(wrapper), _get_freeze_key(block), nothing)::Union{Nothing, Tuple{Bool}}
+_hold_sides!(wrapper::DynamicWrapper, block::FreezingBlock, sides) =
+    get_ext(wrapper)[_get_freeze_key(block)] = sides
+_release_sides!(wrapper::DynamicWrapper, block::FreezingBlock) =
+    _hold_sides!(wrapper, block, nothing)
+_get_idle_sides(::DynamicWrapper, ::FreezingBlock) = (false,)
+
+_is_frozen(wrapper::DynamicWrapper, block::FreezingBlock) =
+    _get_sides(wrapper, block) === (true,)
 
 ################################### Steps of an event #####################################
 

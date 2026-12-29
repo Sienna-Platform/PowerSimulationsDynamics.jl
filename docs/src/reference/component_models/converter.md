@@ -100,7 +100,7 @@ Choices where the memo is open or other documents differ:
     As an algebraic limit, the equation can have no continuous solution in a recovery.
     With `PQ_Flag = false` and a deep fault it can have three solutions for less than 1 ms after the clearing, and the time constant decides which one the run takes.
   - An `I_max` below the current limit of the electrical control gives a warning: the current loops can stay at their limit, and the active and reactive power can then swing slowly.
-  - Below `V_frz` only the integrator `ξ_pll` stops, as at PowerWorld.
+  - Below `V_frz` only the integrator `ξ_pll` stops, as at PowerWorld, and the solver stops at the time when the filtered voltage passes it.
     The memo and EPRI (3002027129, 2023) say "the PLL state".
   - The rate limits have a time constant of 1 ms.
     The memo has none, and PowerWorld uses four time steps.

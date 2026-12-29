@@ -98,7 +98,7 @@ end
         p = regc_parameters(; T_e = T, T_fltr = T)
         sys = regc_case(p)
         _, u = regc_start(sys, p)
-        return regc_series(run_regc(sys, first(regc_event(:fault, sys, u))))
+        return regc_grid_series(run_regc(sys, first(regc_event(:fault, sys, u))))
     end
     for key in (:P, :Q, :V, :I, :δ)
         @test maximum(abs, runs[1][key] .- runs[2][key]) < 1e-2
@@ -164,7 +164,7 @@ end
         perturbations, events = regc_event(kind, sys, u)
         fast = regc_parameters(; T_net = 3e-5)
         reference = getproperty.(regc_reference(s, fast, u, events, 1.0; h = 2.5e-6), :P)
-        differences = abs.(regc_series(run_regc(sys, perturbations)).P .- reference)
+        differences = abs.(regc_grid_series(run_regc(sys, perturbations)).P .- reference)
         # The fault clears at 0.25 s.
         late = maximum(differences[28:end])
         @info "$kind: from 20 ms after the clearing, the power differs by $late"
@@ -229,6 +229,30 @@ end
     frozen = [k for k in 13:24 if all(<(0.49), V[k:(k + 1)])]
     @test length(frozen) > 3
     @test all(k -> abs(x[k + 1] - x[k]) < 1e-9, frozen)
+end
+
+@testset "REGC_C stops and releases this integrator at V_frz, $model" for (model, solver) in
+                                                                          REGC_SOLVERS
+    p = regc_parameters(; V_frz = 0.5)
+    sys = regc_case(p)
+    _, u = regc_start(sys, p)
+    sim = regc_simulation(sys, first(regc_event(:deep_fault, sys, u)); model)
+    @test execute!(sim, solver; REGC_TOLERANCES..., saveat = 0.001) ==
+          PSID.SIMULATION_FINALIZED
+    block = only(PSID._get_switched_blocks(sim.inputs))
+    @test isnothing(PSID._get_sides(block...))
+    _, (stop, is_stopped), (release, is_stopped_after) = PSID._get_side_changes(block...)
+    @test is_stopped == (true,) && is_stopped_after == (false,)
+    # The filter of the voltage gives both times: V_frz is between two points of the solver.
+    solution = get_solution(read_results(sim))
+    V = PSID.get_global_index(first(block))[:Vmeas]
+    @test 0.1 < stop < 0.25 < release
+    @test solution(stop)[V] ≈ 0.5 atol = 1e-6
+    @test solution(release)[V] ≈ 0.5 atol = 1e-6
+    ts, x = get_state_series(read_results(sim), (REGC, :ξ_pll))
+    held = x[stop .<= ts .<= release]
+    @test length(held) > 100
+    @test maximum(held) - minimum(held) < 1e-9
 end
 
 @testset "REGC_C does not depend on the frame of the network" begin
