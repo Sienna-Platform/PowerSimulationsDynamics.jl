@@ -1,10 +1,3 @@
-struct NLsolveWrapper
-    zero::Vector{Float64}
-    converged::Bool
-end
-
-converged(sol::NLsolveWrapper) = sol.converged
-
 function _get_model_closure(
     model::SystemModel{MassMatrixModel, NoDelays},
     ::Vector{Float64},
@@ -29,70 +22,6 @@ function _get_model_closure(
 )
     dx0 = zeros(length(x0))
     return (residual, x) -> model(residual, dx0, x, nothing, t)
-end
-
-# Newton also stops when it diverges until its step is small.
-_has_converged(solution) =
-    NLsolve.converged(solution) &&
-    solution.residual_norm <= MINIMAL_ACCEPTABLE_NLSOLVE_F_TOLERANCE
-
-function _nlsolve_call(
-    initial_guess::Vector{Float64},
-    f_eval::Function,
-    jacobian::JacobianFunctionWrapper,
-    f_tolerance::Float64,
-    solver::Symbol,
-    show_trace::Bool,
-)
-    df = NLsolve.OnceDifferentiable(
-        f_eval,
-        jacobian,
-        initial_guess,
-        similar(initial_guess),
-        jacobian.Jv,
-    )
-    sys_solve = NLsolve.nlsolve(
-        df,
-        initial_guess;
-        xtol = NLSOLVE_X_TOLERANCE,
-        ftol = f_tolerance,
-        method = solver,
-        iterations = MAX_NLSOLVE_INTERATIONS,
-        show_trace = show_trace,
-    ) # Solve using initial guess x0
-    return NLsolveWrapper(sys_solve.zero, _has_converged(sys_solve))
-end
-
-function _nlsolve_call(
-    initial_guess::Vector{Float64},
-    f_eval::Function,
-    f_tolerance::Float64,
-    solver::Symbol,
-    show_trace::Bool,
-)
-    sys_solve = NLsolve.nlsolve(
-        f_eval,
-        initial_guess;
-        xtol = NLSOLVE_X_TOLERANCE,
-        ftol = f_tolerance,
-        iterations = MAX_NLSOLVE_INTERATIONS,
-        method = solver,
-        show_trace = show_trace,
-    ) # Solve using initial guess x0
-    return NLsolveWrapper(sys_solve.zero, _has_converged(sys_solve))
-end
-
-function _convergence_check(sys_solve::NLsolveWrapper, tol::Float64, solv::Symbol)
-    if converged(sys_solve)
-        @info(
-            "Initialization non-linear solve succeeded with a tolerance of $(tol) using solver $(solv). Saving solution."
-        )
-    else
-        @warn(
-            "Initialization non-linear solve convergence failed, initial conditions do not meet conditions for an stable equilibrium.\nAttempting again with reduced numeric tolerance and using another solver"
-        )
-    end
-    return converged(sys_solve)
 end
 
 function _sorted_residuals(residual::Vector{Float64})
@@ -223,7 +152,6 @@ function refine_initial_condition!(
         @info "Simulation already initialized. Refinement not executed"
         return
     end
-    converged = false
     initial_guess = get_initial_conditions(sim)
     inputs = get_simulation_inputs(sim)
     bus_range = get_bus_range(inputs)
@@ -232,30 +160,23 @@ function refine_initial_condition!(
     residual = similar(initial_guess)
     f!(residual, initial_guess)
     _check_residual(residual, inputs, MAX_INIT_RESIDUAL)
-    guess_error = maximum(abs, residual)
-    for tol in [STRICT_NLSOLVE_F_TOLERANCE, RELAXED_NLSOLVE_F_TOLERANCE]
-        if converged
-            break
+    solution = solve_trust_region(
+        f!,
+        jacobian,
+        initial_guess,
+        jacobian.Jv;
+        ftol = STRICT_NLSOLVE_F_TOLERANCE,
+        xtol = NLSOLVE_X_TOLERANCE,
+    )
+    initial_guess .= solution.zero
+    tolerance =
+        if solution.x_converged
+            MINIMAL_ACCEPTABLE_NLSOLVE_F_TOLERANCE
+        else
+            RELAXED_NLSOLVE_F_TOLERANCE
         end
-        for solv in [:trust_region, :newton]
-            @debug "Start NLSolve System Run with $(solv) and F_tol = $tol"
-            show_trace = sim.console_level <= Logging.Info
-            sys_solve = _nlsolve_call(initial_guess, f!, jacobian, tol, solv, show_trace)
-            converged = _convergence_check(sys_solve, tol, solv)
-            @debug "Write initial guess vector using $solv with tol = $tol convergence = $converged"
-            # With a constant frequency and no source the angles have no reference, so the
-            # Jacobian is singular and a solve can diverge. The next one starts from the best point.
-            f!(residual, sys_solve.zero)
-            solve_error = maximum(abs, residual)
-            if converged || solve_error < guess_error
-                initial_guess .= sys_solve.zero
-                guess_error = solve_error
-            end
-            if converged
-                break
-            end
-        end
-    end
+    converged = solution.residual_norm <= tolerance
+    @info "Refinement of the initial conditions: $(solution.iterations) iterations, largest residual $(solution.residual_norm)"
 
     sim.status = check_valid_values(initial_guess, inputs)
     if sim.status == BUILD_FAILED

@@ -29,7 +29,7 @@ year={2023}
 
 ## Structure
 
-The following figure shows the interactions between `PowerSimulationsDynamics.jl`, `PowerSystems.jl`, `ForwardDiff.jl`, `DiffEqBase.jl` and the integrators.
+The following figure shows the interactions between `PowerSimulationsDynamics.jl`, `PowerSystems.jl`, `ForwardDiff.jl`, `SciMLBase.jl` and the integrators.
 The architecture of `PowerSimulationsDynamics.jl`  is such that the power system models are
 all self-contained and return the model function evaluations. The Jacobian is calculated
 using automatic differentiation through `ForwardDiff.jl`, that is used for both numerical
@@ -37,9 +37,7 @@ integration and small signal analysis. Considering that the resulting models are
 equations (DAE), the implementation focuses on the use of implicit solvers, in particular
 BDF and Rosenbrock methods.
 
-```@raw html
-<img src="./assets/SoftwareLoop.jpg" width="65%"/>
-```
+![Structure of PowerSimulationsDynamics.jl](assets/software_loop.svg)
 
 ## About Sienna
 

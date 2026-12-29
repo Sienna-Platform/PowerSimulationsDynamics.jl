@@ -697,7 +697,7 @@ function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
                 TimerOutputs.@timeit BUILD_TIMER "Make Model Function" begin
                     model = T(simulation_inputs, get_initial_conditions(sim), SimCache)
                 end
-                TimerOutputs.@timeit BUILD_TIMER "Initial Condition NLsolve refinement" begin
+                TimerOutputs.@timeit BUILD_TIMER "Initial Condition refinement" begin
                     _with_idle_sides(simulation_inputs) do
                         refine_initial_condition!(sim, model, jacobian)
                     end

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="690" height="1050" viewBox="0 0 690 1050" font-family="Helvetica, Arial, sans-serif" font-size="15" text-anchor="middle" fill="#111">
+<title>Initialization of the system</title>
+<defs><marker id="arrow" viewBox="0 0 12 8" refX="12" refY="4" markerWidth="12" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L12 4L0 8Z"/></marker></defs>
+<rect width="690" height="1050" fill="#fff"/>
+<rect x="30.0" y="8.0" width="300" height="44" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="180" y="35.2">Solve the power flow</text>
+<path d="M20.0 125L180 80.0L340.0 125L180 170.0Z" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="180" y="130.2">For each dynamic device</text>
+<path d="M10.0 240L180 195.0L350.0 240L180 285.0Z" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="180" y="245.2">For each component</text>
+<rect x="30.0" y="317.0" width="300" height="56" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="180" y="340.5">Read the values of the</text>
+<text x="180" y="360.0">other components</text>
+<rect x="30.0" y="407.0" width="300" height="56" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="180" y="430.5">Compute the states from the</text>
+<text x="180" y="450.0">closed form of the equations at rest</text>
+<rect x="30.0" y="497.0" width="300" height="56" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="180" y="520.5">Store the states in the</text>
+<text x="180" y="540.0">system-wide initial guess</text>
+<rect x="30.0" y="627.0" width="300" height="56" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="180" y="650.5">Solve the system-wide equations</text>
+<text x="180" y="670.0">with a trust region, tolerance 1e-9</text>
+<path d="M20.0 765L180 720.0L340.0 765L180 810.0Z" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="180" y="770.2">Residual below 1e-6?</text>
+<path d="M20.0 895L180 850.0L340.0 895L180 940.0Z" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="180" y="900.2">Residual below 1e-4?</text>
+<rect x="30.0" y="988.0" width="300" height="44" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="180" y="1015.2">Stop with an error</text>
+<rect x="425.0" y="737.0" width="250" height="56" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="550" y="760.5">Store the result as the initial</text>
+<text x="550" y="780.0">condition of the simulation</text>
+<rect x="425.0" y="867.0" width="250" height="56" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="550" y="890.5">Warn that the simulation</text>
+<text x="550" y="910.0">can fail</text>
+<path d="M180 52V80" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M180 170V195" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M180 285V317" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M180 373V407" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M180 463V497" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M180 553V627" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M180 683V720" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M180 810V850" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M180 940V988" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M180 575H375V240H350" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M180 598H400V125H340" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M340 765H425" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M340 895H425" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M550 867V793" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="382" y="757.2">Yes</text>
+<text x="382" y="887.2">Yes</text>
+<text x="200" y="835.2">No</text>
+<text x="200" y="968.2">No</text>
+</svg>

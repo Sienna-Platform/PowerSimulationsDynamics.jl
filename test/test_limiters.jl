@@ -38,7 +38,7 @@ end
 @testset "Test the limited blocks with a time constant of zero" begin
     # The root of the equation is the limited value of the input
     for u in (-3.0, 0.2, 3.0), y0 in (-5.0, -1.0, 0.0, 1.0, 5.0)
-        root(f) = nlsolve((r, y) -> (r[1] = f(y[1]); nothing), [y0]; ftol = 1e-12).zero[1]
+        root(f) = find_root((r, y) -> (r[1] = f(y[1])), [y0]; ftol = 1e-12).zero[1]
         low_pass(y) = PSID.low_pass_nonwindup_mass_matrix(u, y, 2.0, 0.0, -1.0, 1.0)[2]
         @test root(low_pass) ≈ clamp(2.0 * u, -1.0, 1.0) atol = 1e-10
     end

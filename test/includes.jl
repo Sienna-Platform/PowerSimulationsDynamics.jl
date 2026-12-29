@@ -4,7 +4,6 @@ using PowerSimulationsDynamics
 using PowerSystems
 using PowerSystems: @u_str
 using Test
-using NLsolve
 using SciMLBase
 using Sundials
 using OrdinaryDiffEq
@@ -31,6 +30,7 @@ const TEST_FILES_DIR = @__DIR__
 
 include("utils/get_results.jl")
 include("utils/mock_structs.jl")
+include("utils/find_root.jl")
 include("utils/data_utils.jl")
 include("data_tests/dynamic_test_data.jl")
 include("results/results_initial_conditions.jl")

@@ -129,19 +129,20 @@ It gives a warning if the solution differs from the artifact.
 ## System-wide initialization routine
 
 The initialization routine starts from the solution of the power flow equations. For each
-dynamic injection device `PowerSimulationsDynamics.jl` finds the solution of the systems of
-non-linear equations for each dynamic component following the sequences described in the forthcoming
+dynamic injection device `PowerSimulationsDynamics.jl` finds the start of each dynamic component
+from the closed form of its equations at rest, in the sequences described in the forthcoming
 sections.
 
 Once each device is individually initialized, the system-wide initial guess is used to solve the
-system (1). In a first attempt at finding the solution, the tolerance is set to a stringent
-tolerance. If the non-linear solver is unable to get a solution, it might usually reflect
-small signal stability problems in the system. In a second attempt, the tolerances are relaxed.
-If the solver succeeds, the simulation continues, but the user is warned.
+system (1) with a trust region method. The method takes Newton steps, and shorter steps where the
+linear equations do not describe the residual well. The Jacobian of a system without an infinite bus
+is singular, because all the angles can turn together. The method then takes the shortest
+least-squares step, so the angles stay near the ones of the power flow. The tolerance is
+`1e-9`. If the solver stops with a residual above `1e-6`, it might usually reflect small signal
+stability problems in the system. The simulation then continues only with a residual below `1e-4`,
+and the user is warned.
 
-```@raw html
-<img src="../assets/sys_init.png" width="65%">
-```
+![Initialization of the system](assets/sys_init.svg)
 
 ## Initialization of the Synchronous Machines
 

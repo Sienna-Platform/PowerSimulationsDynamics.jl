@@ -82,7 +82,6 @@ import ForwardDiff
 import SparseArrays
 import LinearAlgebra
 import Base.to_index
-import NLsolve
 import PrettyTables
 import Base.ImmutableDict
 import PowerSystems
@@ -128,7 +127,8 @@ include("base/jacobian.jl")
 include("base/simulation_results.jl")
 include("base/simulation.jl")
 include("base/global_variables.jl")
-include("base/nlsolve_wrapper.jl")
+include("base/trust_region.jl")
+include("base/initial_condition_refinement.jl")
 include("base/events.jl")
 include("base/state_events.jl")
 include("base/event_solve.jl")

@@ -1,5 +1,4 @@
 using PowerSystems
-using NLsolve
 const PSY = PowerSystems
 
 include(joinpath(dirname(@__FILE__), "dynamic_test_data.jl"))

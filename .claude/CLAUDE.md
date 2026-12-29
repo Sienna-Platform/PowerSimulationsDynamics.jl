@@ -50,7 +50,8 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 - `device_evaluation.jl`, `output_functions.jl`: one device on its own with its inputs and outputs, and the outputs as functions of the state vector.
 - `branch_state.jl`: which static branches are in service during a run, for the events and for the results.
 - `synchronism.jl`: loss of synchronism and `critical_clearing_time`.
-- `simulation.jl`, `simulation_initialization.jl`, `nlsolve_wrapper.jl`: build, start values and `execute!`.
+- `simulation.jl`, `simulation_initialization.jl`, `initial_condition_refinement.jl`: build, start values and `execute!`.
+- `trust_region.jl`: the nonlinear solver of the refinement and of the events. The start of each device is a closed form.
 - `caches.jl`, `jacobian.jl`: buffers for `Float64` and dual numbers, and the Jacobian.
 - `small_signal.jl`: eigenvalues and participation factors.
 - `model_validation.jl`: `is_valid`, the checks of the data of one device.

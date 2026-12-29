@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="560" viewBox="0 0 720 560" font-family="Helvetica, Arial, sans-serif" font-size="17" text-anchor="middle" fill="#111">
+<title>Structure of PowerSimulationsDynamics.jl</title>
+<defs><marker id="arrow" viewBox="0 0 12 8" refX="12" refY="4" markerWidth="12" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L12 4L0 8Z"/></marker></defs>
+<rect width="720" height="560" fill="#fff"/>
+<rect x="10.0" y="15.0" width="270" height="80" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="145" y="49.9" font-family="Menlo, Consolas, monospace">PowerSystems.jl</text>
+<text x="145" y="72.0">Data structures</text>
+<rect x="360.0" y="15.0" width="340" height="80" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="530" y="49.9" font-family="Menlo, Consolas, monospace">PowerSimulationsDynamics.jl</text>
+<text x="530" y="72.0">Models</text>
+<rect x="10.0" y="195.0" width="270" height="80" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="145" y="240.9" font-family="Menlo, Consolas, monospace">ForwardDiff.jl</text>
+<rect x="395.0" y="195.0" width="270" height="80" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="530" y="229.9">Trust region solver</text>
+<text x="530" y="252.0">Initialization</text>
+<rect x="395.0" y="335.0" width="270" height="80" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="530" y="369.9" font-family="Menlo, Consolas, monospace">SciMLBase.jl</text>
+<text x="530" y="392.0">Common interface</text>
+<rect x="10.0" y="480.0" width="270" height="70" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="145" y="521.0">Small-signal analysis</text>
+<rect x="395.0" y="480.0" width="270" height="70" fill="none" stroke="#111" stroke-width="1.5"/>
+<text x="530" y="521.0">Solver</text>
+<path d="M280 55H360" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M530 95V195" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M530 150H145V195" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M280 235H395" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M530 275V335" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M530 415V480" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M145 275V480" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M145 375H395" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M530 305H335V367A8 8 0 0 0 335 383V515H280" fill="none" stroke="#111" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="622" y="122.9">System model</text>
+<text x="622" y="145.0"><tspan font-style="italic">f</tspan>(<tspan font-style="italic">x</tspan>)</text>
+<text x="195" y="309.9">Jacobian</text>
+<text x="195" y="332.0"><tspan font-style="italic">J</tspan>(<tspan font-style="italic">x</tspan>)</text>
+<text x="617" y="310.9">Initial condition <tspan font-style="italic">x</tspan>₀</text>
+</svg>

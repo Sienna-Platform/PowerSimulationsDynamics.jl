@@ -79,23 +79,14 @@ function _solve_algebraic_states!(
     high_voltage = nothing
     # The algebraic states and the sum of the voltages, or no states without a solution
     function find_solution(start)
-        for method in _get_event_methods(J_algebraic)
-            result = NLsolve.nlsolve(
-                NLsolve.OnceDifferentiable(
-                    residual!,
-                    jacobian!,
-                    start,
-                    residual,
-                    J_algebraic,
-                ),
-                start;
-                method = method,
-                linsolve = _solve_step!,
-                xtol = 0.0,
-                ftol = STRICT_NLSOLVE_F_TOLERANCE,
-            )
-            # Newton also stops when it diverges until its step rounds to zero.
-            result.f_converged || continue
+        result = solve_trust_region(
+            residual!,
+            jacobian!,
+            start,
+            J_algebraic;
+            ftol = STRICT_NLSOLVE_F_TOLERANCE,
+        )
+        if result.f_converged
             x[ix] .= result.zero
             high_voltage = _find_high_voltage(x, integrator.p)
             isnothing(high_voltage) &&
@@ -163,18 +154,6 @@ function _refine_solution!(solution, residual!, jacobian!, residual, J)
     return
 end
 
-# The type of the Jacobian selects dense or sparse factors for the step at an event. The trust region
-# method makes a dense matrix of a singular one, so with a sparse Jacobian it is the second choice.
-_get_event_methods(::Matrix) = (:trust_region, :newton)
-_get_event_methods(::SparseArrays.SparseMatrixCSC) = (:newton, :trust_region)
-
-_solve_step!(step, J::Matrix, residual) = copyto!(step, J \ residual)
-function _solve_step!(step, J::SparseArrays.SparseMatrixCSC, residual)
-    factors = LinearAlgebra.lu(J; check = false)
-    is_regular = LinearAlgebra.issuccess(factors)
-    return copyto!(step, (is_regular ? factors : LinearAlgebra.qr(J)) \ residual)
-end
-
 _factorize_singular(J::Matrix) = LinearAlgebra.qr(J, LinearAlgebra.ColumnNorm())
 _factorize_singular(J::SparseArrays.SparseMatrixCSC) = LinearAlgebra.qr(J)
 
@@ -238,15 +217,19 @@ function _solve_index_2_states!(
     jacobian!(J_step, x0)
     LinearAlgebra.issuccess(LinearAlgebra.lu(J_step; check = false)) ||
         _stop_without_index_2_solution(integrator, ix, J_algebraic)
-    solution = NLsolve.nlsolve(
-        NLsolve.OnceDifferentiable(residual!, jacobian!, x0, similar(x0), J_step),
-        x0;
-        method = :newton,
-        xtol = STRICT_NLSOLVE_F_TOLERANCE,
+    solution = solve_trust_region(
+        residual!,
+        jacobian!,
+        x0,
+        J_step;
         ftol = 0.0,
+        xtol = STRICT_NLSOLVE_F_TOLERANCE,
     )
-    # Newton also stops when it diverges until its step rounds to zero.
-    (NLsolve.converged(solution) && solution.residual_norm < STRICT_NLSOLVE_F_TOLERANCE) ||
+    # An almost singular matrix can give a small residual far from a solution.
+    (
+        (solution.f_converged || solution.x_converged) &&
+        solution.residual_norm < STRICT_NLSOLVE_F_TOLERANCE
+    ) ||
         _stop_without_index_2_solution(integrator, ix, J_algebraic)
     integrator.u[ix] .= solution.zero[ix]
     # The step moves the other algebraic states a little. A small change that solves their equations

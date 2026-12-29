@@ -389,9 +389,19 @@ end
     dense, sparse = PSID._get_null_vectors.((parallel, SparseArrays.sparse(parallel)))
     @test sparse' * sparse ≈ LinearAlgebra.I
     @test sparse * sparse' ≈ dense * dense'
-    residual = singular * [1.0, 2.0, 3.0]
-    step = PSID._solve_step!(zeros(3), SparseArrays.sparse(singular), residual)
-    @test singular * step ≈ residual
+    # The solver of an event accepts a singular matrix, dense or sparse.
+    b = singular * [1.0, 2.0, 3.0]
+    for J in (singular, SparseArrays.sparse(singular))
+        solution = PSID.solve_trust_region(
+            (r, x) -> r .= singular * x .- b,
+            (matrix, x) -> matrix .= J,
+            zeros(3),
+            J;
+            ftol = 1e-9,
+        )
+        @test solution.f_converged
+        @test singular * solution.zero ≈ b
+    end
 end
 
 # Model, solver and options of the three ways that a step at an event can take
@@ -584,15 +594,6 @@ end
     for distance in (1e-2, 1e-6, 1e-10, 1e-11, 1e-12, 1e-13)
         @test step_error(low * (1 - distance)) < 1e-8
     end
-end
-
-@testset "A small step of Newton is not a solution" begin
-    # The function jumps over zero, so its steps are small and it has no root.
-    f!(residual, x) = residual .= 1e10 .* x .+ ifelse.(x .>= 0.0, 1.0, -1.0)
-    @test NLsolve.nlsolve(f!, [0.0]; method = :newton, xtol = 1e-9).x_converged
-    @test !PSID.converged(PSID._nlsolve_call([0.0], f!, 1e-9, :newton, false))
-    root!(residual, x) = residual .= x .- 1.0
-    @test PSID.converged(PSID._nlsolve_call([0.0], root!, 1e-9, :newton, false))
 end
 
 delay_governor(Td) = PSY.DEGOV(;

@@ -1474,8 +1474,8 @@ end
         end
         x0 = sim.x0_init[PSID.get_ix_range(wrapper)]
         powers = map((0.9, 1.0, 1.1)) do V
-            solution = nlsolve((r, x) -> active_power!(r, x, V), x0; ftol = 1e-9)
-            @test NLsolve.converged(solution)
+            solution = find_root((r, x) -> active_power!(r, x, V), x0)
+            @test solution.f_converged
             return active_power!(similar(x0), solution.zero, V)
         end
         @test all(P -> isapprox(P, powers[2]; rtol = 2e-3), powers)
@@ -1563,4 +1563,38 @@ end
         return [PF.get_bus_magnitude(data); PF.get_bus_angles(data)]
     end
     @test allequal(voltages)
+end
+
+@testset "The slip of an induction motor at rest" begin
+    motor = PSY.SingleCageInductionMachine(;
+        name = "motor",
+        R_s = 0.013,
+        R_r = 0.009,
+        X_ls = 0.067,
+        X_lr = 0.17,
+        X_m = 3.8,
+        H = 1.5,
+        A = 1.0,
+        B = 0.0,
+        base_power = 1000.0,
+        torque_ref = 0.8,
+        B_shunt = 0.0,
+    )
+    V = 0.97 * cis(0.2)
+    # A motor, no load and a generator. The current of the equivalent circuit is the check.
+    for P in (0.8, 0.0, -0.8)
+        I = conj(complex(P, 0.1) / V)
+        ωr, B_shunt, ψ_s, ψ_r, torque = PSID._get_motor_start(motor, V, I)
+        slip = 1.0 - ωr
+        rotor = iszero(slip) ? 0.0 : inv(0.009 / slip + 0.17im)
+        I_s = V / (0.013 + 0.067im + inv(inv(3.8im) + rotor))
+        @test I_s + B_shunt * im * V ≈ I
+        @test abs(slip) < 0.05
+        @test ψ_s ≈ -im * (V - 0.013 * I_s)
+        @test torque * ωr^2 ≈ P - 0.013 * abs2(I_s)
+    end
+    @test_throws "motor can not take" PSID._get_motor_start(motor, V, conj(5.0 / V))
+    @test PSID._integrator_start(motor, "K", 0.6, 2.0) == 0.3
+    @test PSID._integrator_start(motor, "K", 1e-15, 0.0) == 0.0
+    @test_throws "gain K of motor is zero" PSID._integrator_start(motor, "K", 0.6, 0.0)
 end
