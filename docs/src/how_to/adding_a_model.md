@@ -8,7 +8,7 @@ diagram, the mass-matrix formulation, the ODE right-hand side, and a non-trivial
 initialization.
 
 The full, runnable code for this guide lives next to this page in
-[`sexs_ge_tutorial/`](https://github.com/Sienna-Platform/PowerSimulationsDynamics.jl/tree/main/docs/src/code_base_developer_guide/sexs_ge_tutorial):
+[`sexs_ge_tutorial/`](https://github.com/Sienna-Platform/PowerSimulationsDynamics.jl/tree/main/docs/src/how_to/sexs_ge_tutorial):
 
   - `SEXSGE.jl` — the component struct,
   - `sexs_ge_tutorial.jl` — the three dynamics methods plus a build/swap/run demo.
@@ -28,9 +28,7 @@ The full, runnable code for this guide lives next to this page in
 `SEXS_GE` extends the standard [`SEXS`](https://sienna-platform.github.io/PowerSystems.jl/stable/)
 model with a voltage transducer, a PI regulator block, and a separate field-voltage limit.
 
-```@raw html
-<img src="../assets/sexs_ge_diagram.svg" width="100%"/>
-```
+![Block diagram of SEXS_GE](../assets/sexs_ge_diagram.svg)
 
 The four numbered blocks are the four differential states of the model
 (``V_m``, ``V_r``, ``V_i``, ``V_f``); their numbers match the `Block N` comments in
@@ -390,11 +388,11 @@ To turn this prototype into a real contribution:
     `src/initialization/generator_components/init_avr.jl`.
  3. **Tests** — add a validation case (see `test/test_case26_SEXS.jl` for the pattern):
     initialization, small-signal eigenvalues, and a transient compared against a reference.
- 4. **Docs** — document the model in `docs/src/component_models/avr.md`.
+ 4. **Docs** — document the model in `docs/src/reference/component_models/avr.md`.
 
 !!! tip "Run the full example"
     
     The complete, runnable script is at
-    [`sexs_ge_tutorial/sexs_ge_tutorial.jl`](https://github.com/Sienna-Platform/PowerSimulationsDynamics.jl/tree/main/docs/src/code_base_developer_guide/sexs_ge_tutorial).
+    [`sexs_ge_tutorial/sexs_ge_tutorial.jl`](https://github.com/Sienna-Platform/PowerSimulationsDynamics.jl/tree/main/docs/src/how_to/sexs_ge_tutorial).
     Run it from the test environment so the solver of the script, `Sundials`, is available:
-    `julia --project=test docs/src/code_base_developer_guide/sexs_ge_tutorial/sexs_ge_tutorial.jl`.
+    `julia --project=test docs/src/how_to/sexs_ge_tutorial/sexs_ge_tutorial.jl`.

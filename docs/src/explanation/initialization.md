@@ -146,7 +146,7 @@ stability problems in the system. The simulation then continues only with a resi
 and the user is warned. There is no warning if a last Newton step near zero shows that the solver
 cannot come closer.
 
-![Initialization of the system](assets/sys_init.svg)
+![Initialization of the system](../assets/sys_init.svg)
 
 ## Initialization of the Synchronous Machines
 
@@ -155,7 +155,7 @@ shown in the figure. Other internal variables are calculated recursively from th
 solution for the node on which the dynamic device isconnected. (Adapted from
 [Power System Modelling and Scripting](https://www.springer.com/gp/book/9783642136689) Figure 9.2)
 
-![init_machine](assets/synch_init.png)
+![init_machine](../assets/synch_init.png)
 
 ## Initialization of the Inverters
 
@@ -164,7 +164,7 @@ to be compatible with the implementation of custom dynamic components. Given tha
 is less studied and standard than the one of the synchronous machine, this page contains more
 detailed documentation of the process.
 
-![init_machine](assets/inverter_init.png)
+![init_machine](../assets/inverter_init.png)
 
  1. The first component to be initialized is the filter. Given that the filter is an RLC
     circuit connected to the grid, its currents and voltages need to match the results of the

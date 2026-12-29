@@ -136,7 +136,7 @@ plot(
 )
 ```
 
-![Bode plot from the voltage reference to the bus voltage](assets/linear_model_bode.svg)
+![Bode plot from the voltage reference to the bus voltage](../assets/linear_model_bode.svg)
 
 The gain is 0.91 at 0.01 rad/s, 1.13 at 0.5 rad/s and 0.54 at 1 rad/s.
 The small peak near 8.6 rad/s is the swing mode.

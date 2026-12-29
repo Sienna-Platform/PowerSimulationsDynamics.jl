@@ -113,7 +113,7 @@ A zero on the diagonal of `M` makes an equation algebraic: the network without d
 
 ## Recipe: add a device model
 
-`docs/src/code_base_developer_guide/adding_a_model.md` has a complete example of an exciter.
+`docs/src/how_to/adding_a_model.md` has a complete example of an exciter.
 
 1. **PSY first.** Add the parameters and states to the JSON descriptor of PSY and regenerate the struct. Never write a generated struct by hand.
 2. **Mass matrix.** Add a method of `mass_matrix_<kind>_entries!` with the time constant of each state. A state without an entry has 1.
@@ -122,7 +122,7 @@ A zero on the diagonal of `M` makes an equation algebraic: the network without d
 5. **Validation.** Add a method of `is_valid` or of its checks for data that the model does not support.
 6. **A new type of injector** also needs `DynamicWrapper`, `get_inner_vars_count`, `device_mass_matrix_entries!`, `device!` and `initialize_dynamic_device!`. Add `_get_frequency_state`, `_is_infinite_source` or `_inertias` where the default is wrong. The sparse Jacobian needs no method.
 7. **Tests.** Add the model to `FRAME_CASES` in `test/test_equations.jl`, which compares the frames and tests the Jacobian. Test the start values, the eigenvalues and a transient against a transfer function, a closed formula or an independent solution of the equations.
-8. **Docs.** Describe the model in `docs/src/component_models/`, then run the formatter, the full suite and the docs build.
+8. **Docs.** Describe the model in `docs/src/reference/component_models/`, then run the formatter, the full suite and the docs build.
 
 ## Commands
 

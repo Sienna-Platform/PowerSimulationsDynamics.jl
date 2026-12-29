@@ -16,7 +16,7 @@ WHERE THIS REALLY GOES:
       PowerSimulationsDynamics.jl/src/initialization/generator_components/init_avr.jl
 
 Run it from the test environment so the solver (Sundials/IDA) is available:
-    julia --project=test docs/src/code_base_developer_guide/sexs_ge_tutorial/sexs_ge_tutorial.jl
+    julia --project=test docs/src/how_to/sexs_ge_tutorial/sexs_ge_tutorial.jl
 =#
 
 import PowerSimulationsDynamics as PSID
