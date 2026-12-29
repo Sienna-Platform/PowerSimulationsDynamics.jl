@@ -387,7 +387,7 @@ end
               PSID.SIMULATION_FINALIZED
         return simulation
     end
-    sim = run(events, t_rest)
+    sim = run(events, t_rest; dtmax = 0.05)
     operating_point = get_final_operating_point(sim)
     input = ControlInput(UNIT, :V_ref)
     bus = get_name(PSY.get_bus(sys, 102))
