@@ -772,4 +772,8 @@ end
         sys,
         PSID.Perturbation[],
     )
+    # The loads of a bus out of service need no unit, also with a branch in service there.
+    set_available!(PSY.get_bus(sys, 7), false)
+    set_available!(first(branches_between(sys, 6, 7)), true)
+    @test isnothing(PSID._check_sources(sys))
 end

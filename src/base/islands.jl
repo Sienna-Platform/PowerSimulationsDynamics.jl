@@ -445,19 +445,20 @@ _get_arcs(transformer::PSY.ThreeWindingTransformer) =
 
 """
 Throw an error for an island of `sys` with loads and without a unit. Its power flow has no solution.
+A bus out of service is in no island.
 """
 function _check_sources(sys::PSY.System)
-    numbers = PSY.get_number.(PSY.get_components(PSY.ACBus, sys))
+    numbers = PSY.get_number.(PSY.get_components(PSY.get_available, PSY.ACBus, sys))
     lookup = Dict(number => ix for (ix, number) in enumerate(numbers))
     arcs = [
         (lookup[PSY.get_number(PSY.get_from(a))], lookup[PSY.get_number(PSY.get_to(a))])
         for branch in PSY.get_components(PSY.get_available, PSY.ACTransmission, sys)
-        for
-        a in _get_arcs(branch)
+        for a in _get_arcs(branch) if
+        PSY.get_available(PSY.get_from(a)) && PSY.get_available(PSY.get_to(a))
     ]
     islands = _join_buses(length(numbers), arcs)
     get_island(device) = islands[lookup[PSY.get_number(PSY.get_bus(device))]]
-    loads = PSY.get_components(PSY.get_available, PSY.ElectricLoad, sys)
+    loads = PSY.get_components(_is_in_service, PSY.ElectricLoad, sys)
     roles = Dict(get_island(load) => NEEDS_SOURCE for load in loads)
     add!(unit, model) =
         roles[get_island(unit)] =

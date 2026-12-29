@@ -301,6 +301,7 @@ In 0.16 the order could change between sessions, so do not use a saved vector of
   - An island without a source gets zero voltage, and the run goes on with a warning. In 0.16 the equations of its loads were not defined at zero voltage. When it connects again, its loads come back.
   - An island with only grid-following inverters gives a warning, because nothing holds its frequency.
   - An island that has loads and no available unit at the start stops the build. The error names its buses.
+  - The simulation ignores a load or unit at a bus out of service, and a warning names it.
 
 See [Islands](@ref).
 

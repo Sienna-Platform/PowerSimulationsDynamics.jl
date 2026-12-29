@@ -535,6 +535,49 @@ end
     @test runs[1] == runs[2]
 end
 
+function add_extra_source!(sys)
+    source = Source(;
+        name = "extra-source",
+        available = true,
+        bus = PSY.get_bus(sys, 102),
+        active_power_setpoint = 0.0,
+        reactive_power_setpoint = 0.0,
+        R_th = 0.0,
+        X_th = 0.1,
+        input_basis = u"CU",
+    )
+    add_component!(sys, source)
+    return source
+end
+
+@testset "The simulation ignores a device at a bus out of service: $name" for (
+    name,
+    add!,
+) in (
+    "test-load" => sys -> add_test_load!(sys, StandardLoad),
+    "extra-source" => add_extra_source!,
+    "second-unit" =>
+        sys -> add_second_unit!(sys; active_power_setpoint = 0.1, base_power = 100.0),
+)
+    runs = map((false, true)) do has_device
+        sys = add_bus_out_of_service!(build_omib(), 100)
+        if has_device
+            add!(sys)
+            device = get_component(PSY.StaticInjection, sys, name)
+            PSY.set_bus!(device, PSY.get_bus(sys, 100))
+        end
+        sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
+        @test sim.status == PSID.BUILT
+        log =
+            read(joinpath(sim.simulation_folder, PSID.SIMULATION_LOG_FILENAME), String)
+        @test has_device == occursin("buses are out of service", log)
+        @test has_device == occursin(name, log)
+        @test execute!(sim, Rodas4()) == PSID.SIMULATION_FINALIZED
+        (sim.x0_init, last(get_voltage_magnitude_series(read_results(sim), 101)))
+    end
+    @test runs[1] == runs[2]
+end
+
 @testset "Test the input System does not change" begin
     sys = build_threebus()
     before = joinpath(mktempdir(), "system.json")

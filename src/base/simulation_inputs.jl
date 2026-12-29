@@ -488,7 +488,7 @@ function _wrap_loads(sys::PSY.System, op::OperatingPoint, lookup::Dict{Int, Int}
     )
     map_bus_load = Dict{PSY.Bus, Vector{PSY.ElectricLoad}}()
     for ld in static_loads
-        if !isnothing(PSY.get_dynamic_injector(ld)) || !(PSY.get_available(ld))
+        if !isnothing(PSY.get_dynamic_injector(ld)) || !_is_in_service(ld)
             continue
         end
         bus = PSY.get_bus(ld)

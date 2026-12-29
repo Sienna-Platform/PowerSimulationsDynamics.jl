@@ -361,6 +361,7 @@ function _warn_ignored_models(sys::PSY.System)
         _warn_unused_limiter(PSY.get_dynamic_injector(device))
     end
     _warn_offline_units(sys)
+    _warn_buses_out_of_service(sys)
     _warn_hvdc_lines(sys)
     return
 end

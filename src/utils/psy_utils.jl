@@ -7,8 +7,12 @@ _is_online(::PSY.StaticInjection) = true
 _is_online(unit::Union{PSY.ThermalGen, PSY.HydroGen, PSY.LogicalGenerationUnit}) =
     PSY.get_status(unit) == PSY.OperationalStates.ONLINE
 
+# The network has no place for a device at a bus out of service
+_is_in_service(x::PSY.StaticInjection) =
+    PSY.get_available(x) && PSY.get_available(PSY.get_bus(x))
+
 _filter_function(x::PSY.StaticInjection) =
-    !isnothing(PSY.get_dynamic_injector(x)) && PSY.get_available(x) && _is_online(x)
+    !isnothing(PSY.get_dynamic_injector(x)) && _is_in_service(x) && _is_online(x)
 
 _is_load(::PSY.StaticInjection) = false
 _is_load(::PSY.ElectricLoad) = true
@@ -20,8 +24,8 @@ unit is not online.
 function _warn_offline_units(sys::PSY.System)
     offline_units = PSY.get_components(PSY.StaticInjection, sys) do unit
         return !isnothing(PSY.get_dynamic_injector(unit)) &&
-               PSY.get_available(unit) &&
-               !_filter_function(unit)
+               _is_in_service(unit) &&
+               !_is_online(unit)
     end
     for unit in offline_units
         @warn "$(typeof(unit)) $(PSY.get_name(unit)) is available but its status is $(PSY.get_status(unit)), so the simulation ignores its dynamic model. The power flow still counts its power. Set its status to ONLINE, or make it unavailable."
@@ -32,6 +36,18 @@ end
 # A System stores its components in a Dict, so indices must not follow its iteration order.
 _sort_by_name(components) =
     sort!(collect(components); by = x -> (PSY.get_name(x), string(nameof(typeof(x)))))
+
+"""
+Warn about the available devices that the simulation ignores because their bus is out of service.
+"""
+function _warn_buses_out_of_service(sys::PSY.System)
+    devices = PSY.get_components(PSY.get_available, PSY.StaticInjection, sys)
+    ignored = _sort_by_name(filter(!_is_in_service, collect(devices)))
+    isempty(ignored) && return
+    names = join(["$(nameof(typeof(x))) $(PSY.get_name(x))" for x in ignored], ", ")
+    @warn "The simulation ignores these devices, because their buses are out of service: $names. Make the devices unavailable too."
+    return
+end
 
 function get_injectors_with_dynamics(sys::PSY.System)
     return _sort_by_name(
@@ -44,7 +60,7 @@ function get_injection_without_dynamics(sys::PSY.System)
         PSY.get_components(
             x ->
                 isnothing(PSY.get_dynamic_injector(x)) &&
-                    PSY.get_available(x) &&
+                    _is_in_service(x) &&
                     !_is_load(x),
             PSY.StaticInjection,
             sys,
