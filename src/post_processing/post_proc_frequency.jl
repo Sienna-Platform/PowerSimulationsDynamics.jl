@@ -505,7 +505,7 @@ function _get_bus_speed(res::SimulationResults, bus_ix::Int)
         if get_solution(res).dense
             ω[from_angle] = last(angle_speed(dt, unique_timestamps))[from_angle]
         else
-            number = findfirst(==(bus_ix), get_bus_lookup(res))
+            number = _get_first_numbers(get_bus_lookup(res))[bus_ix]
             @warn "The frequency of the bus $number is `NaN` at $(count(from_angle)) times, because no unit of its island has a speed. The angle of the voltage gives it with all the steps of the solver: run `execute!` without `saveat`, `dense` and `save_everystep`."
         end
         return ts, ω

@@ -247,7 +247,7 @@ function compute_output_current(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
-    n_buses = length(get_bus_lookup(res))
+    n_buses = get_bus_count(res)
     ts, _, _ = post_proc_voltage_series(res.solution, 1, n_buses, dt, unique_timestamps)
     P, Q = _get_shunt_power(device)
     return ts, P .* V_R .+ Q .* V_I, P .* V_I .- Q .* V_R

@@ -394,7 +394,7 @@ _get_state_layout(inputs::SimulationInputs) = StateLayout[
     ]
     [
         ("bus $number", PSY.ACBus, Base.ImmutableDict(:V => ix)) for
-        (number, ix) in get_lookup(inputs)
+        (ix, number) in enumerate(_get_first_numbers(get_lookup(inputs)))
     ]
     _get_center_layout(get_inertia_center(inputs))
 ]

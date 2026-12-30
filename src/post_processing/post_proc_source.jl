@@ -28,8 +28,7 @@ function post_proc_source_voltage_current_series(
     unique_timestamps = true,
 )
     system = get_system(res)
-    bus_lookup = get_bus_lookup(res)
-    n_buses = length(bus_lookup)
+    n_buses = get_bus_count(res)
     solution = res.solution
     device = PSY.get_component(PSY.StaticInjection, system, name)
     _check_source(device, name)

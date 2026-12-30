@@ -2,7 +2,7 @@
 
 function _stop_at_high_voltage(integrator, bus_ix, voltage)
     _stop_at_island(integrator, [bus_ix])
-    number = findfirst(==(bus_ix), get_lookup(integrator.p))
+    number = _get_first_numbers(get_lookup(integrator.p))[bus_ix]
     error(
         "The network has no solution after the perturbation at time $(integrator.t) with a voltage below the limit of $MAXIMAL_EVENT_VOLTAGE per unit, so the simulation stops. The voltage of the bus $number goes to $(round(voltage; sigdigits = 4)) per unit. Give the bus a capacitance, such as the charging of a line, or keep a larger constant impedance load at it.",
     )
@@ -221,7 +221,7 @@ function _explain_lost_solution(sim::Simulation, integrator)
     message = ". The network equations have no solution near $(round(solution.t[stop]; digits = 6)) s, for the states of the devices at that time."
     # A state far past the point does not show the bus.
     0.0 < part < Inf || return message
-    number = findfirst(==(bus_ix), get_lookup(inputs))
+    number = _get_first_numbers(get_lookup(inputs))[bus_ix]
     return "$message The bus $number has the largest part in this."
 end
 

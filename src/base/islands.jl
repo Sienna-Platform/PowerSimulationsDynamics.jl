@@ -394,8 +394,9 @@ function _warn_connected_islands(integrator, before::Vector{Int}, is_first_pass:
             connections[pair] = ends
         end
     end
+    numbers = _get_first_numbers(get_lookup(inputs))
     for (i, j) in values(connections)
-        a, b = only(_get_bus_numbers(inputs, i)), only(_get_bus_numbers(inputs, j))
+        a, b = numbers[i], numbers[j]
         V_a, V_b = round.(abs.((voltage(i), voltage(j))); digits = 3)
         angle_difference =
             round(rad2deg(angle(voltage(i) * conj(voltage(j)))); digits = 1)

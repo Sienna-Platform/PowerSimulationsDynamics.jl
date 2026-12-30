@@ -85,7 +85,7 @@ end
 function _describe_equation(inputs::SimulationInputs, ix::Int)
     if ix in get_bus_range(inputs)
         bus_ix = mod1(ix, get_bus_count(inputs))
-        return "bus $(findfirst(==(bus_ix), get_lookup(inputs)))"
+        return "bus $(_get_first_numbers(get_lookup(inputs))[bus_ix])"
     end
     for (name, states) in make_global_state_map(inputs)
         state = findfirst(==(ix), states)

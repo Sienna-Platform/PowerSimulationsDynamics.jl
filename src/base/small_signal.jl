@@ -317,7 +317,7 @@ function _check_voltage_equations(jacobian::Matrix{Float64}, inputs::SimulationI
     has_dyn_lines(inputs) || return
     algebraic = .!get_DAE_vector(inputs)
     n_buses = get_bus_count(inputs)
-    for (number, ix) in get_lookup(inputs)
+    for (ix, number) in enumerate(_get_first_numbers(get_lookup(inputs)))
         algebraic[ix] || continue
         # Admittances below this are the rounding of the single precision Ybus.
         if maximum(abs, view(jacobian, [ix, ix + n_buses], algebraic)) < 1e-5

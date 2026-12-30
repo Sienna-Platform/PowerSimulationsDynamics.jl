@@ -4,7 +4,7 @@ function _get_output_bus_ix(inputs::SimulationInputs, bus::PSY.ACBus)
     return get(get_lookup(inputs), PSY.get_number(bus)) do
         throw(
             IS.ConflictingInputsError(
-                "$(PSY.get_name(bus)) is not in the network of the simulation, because a network reduction merged it into another bus.",
+                "$(PSY.get_name(bus)) is not in the network of the simulation.",
             ),
         )
     end
@@ -16,6 +16,7 @@ A static branch follows the perturbations that changed it, and has no current wh
 """
 function _branch_current_function(sim::Simulation, branch::PSY.ACBranch)
     inputs = get_simulation_inputs(sim)
+    _check_merged(branch, get_lookup(inputs))
     name = PSY.get_name(branch)
     states = get(make_global_state_map(inputs), name, OrderedDict{Symbol, Int}())
     if haskey(states, :Il_R)

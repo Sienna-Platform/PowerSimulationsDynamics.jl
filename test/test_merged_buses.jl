@@ -68,7 +68,13 @@ function build_joined_case(make! = identity)
     PSY.set_bustype!(get_bus_of(sys, 102), PQ)
     unit = only(get_components(ThermalStandard, sys))
     PSY.set_reactive_power_setpoint!(unit, 0.1 * u"SU")
-    add_line!(sys, "second", (get_bus_of(sys, 101), get_bus_of(sys, 102)); r = 0.01, x = 0.1)
+    add_line!(
+        sys,
+        "second",
+        (get_bus_of(sys, 101), get_bus_of(sys, 102));
+        r = 0.01,
+        x = 0.1,
+    )
     make!(sys)
     return sys
 end
@@ -188,7 +194,12 @@ end
 
 add_shunt!(sys, number, y) = add_component!(
     sys,
-    FixedAdmittance(; name = "shunt", available = true, bus = get_bus_of(sys, number), Y = y),
+    FixedAdmittance(;
+        name = "shunt",
+        available = true,
+        bus = get_bus_of(sys, number),
+        Y = y,
+    ),
 )
 
 @testset "The charging of a merged branch stays after a trip" begin
@@ -236,10 +247,12 @@ end
 end
 
 @testset "A merged branch stays static" begin
-    for reactance in (1e-5, 0.0), options in (
-        (all_lines_dynamic = true,),
-        (dynamic_branches = ["joint 900", "second"],),
-    )
+    for reactance in (1e-5, 0.0),
+        options in (
+            (all_lines_dynamic = true,),
+            (dynamic_branches = ["joint 900", "second"],),
+        )
+
         sys = build_joined_case(sys -> add_joined_bus!(sys, 900; to = 102))
         PSY.set_x!(PSY.get_component(Line, sys, "joint 900"), reactance * u"CU")
         folder = mktempdir()
@@ -340,4 +353,106 @@ end
         add_load!(sys, 900)
     end
     test_same_case(a, b, (102, 900))
+end
+
+@testset "Results of merged buses" begin
+    options = (events = _ -> [BranchTrip(1.0, Line, "second")],)
+    a = run_case(sys -> add_load!(sys, 102); options...)
+    make!(sys) = (add_joined_bus!(sys, 900; to = 102); add_load!(sys, 900))
+    b = run_case(make!; options...)
+    res_a, res = read_results(a), read_results(b)
+    for getter in
+        (get_voltage_magnitude_series, get_voltage_angle_series, get_frequency_series)
+        expected = last(getter(res_a, 102; dt = 0.01))
+        @test last(getter(res, 900; dt = 0.01)) == last(getter(res, 102; dt = 0.01))
+        @test isapprox(last(getter(res, 900; dt = 0.01)), expected; atol = 1e-6)
+    end
+    start = read_initial_conditions(b)
+    @test start["Vm"][900] == start["Vm"][102]
+    @test sort(collect(keys(start["Vm"]))) == [101, 102, 900]
+    @test get_islands(res) == [(time = 0.0, islands = [[101, 102, 900]])]
+    for show_states in (show_states_initial_value, show_states_final_value)
+        text = mktemp() do path, io
+            redirect_stdout(() -> show_states(b), io)
+            close(io)
+            return read(path, String)
+        end
+        @test occursin("BUS 900", text)
+    end
+    for side in (:from, :to), name in ("second", "BUS 1-BUS 2-i_1")
+        flow(r) = last(get_activepower_branch_flow(r, name, side; dt = 0.01))
+        @test isapprox(flow(res), flow(res_a); atol = 1e-6)
+    end
+    error = @test_throws IS.ConflictingInputsError get_activepower_branch_flow(
+        res,
+        "joint 900",
+        :from,
+    )
+    @test occursin("joint 900", error.value.msg)
+    source = PSY.get_name(only(get_components(Source, b.sys)))
+    for current in (
+        r -> last(get_real_current_series(r, machine_name(b); dt = 0.01)),
+        r -> last(get_source_real_current_series(r, source, 0.01)),
+    )
+        @test isapprox(current(res), current(res_a); atol = 1e-6)
+    end
+end
+
+@testset "Small signal analysis with merged buses" begin
+    eigenvalues(make!) =
+        small_signal_analysis(
+            Simulation(MassMatrixModel, build_joined_case(make!), mktempdir(), (0.0, 1.0)),
+        ).eigenvalues
+    a = eigenvalues(sys -> add_load!(sys, 102))
+    b = eigenvalues(sys -> (add_joined_bus!(sys, 900; to = 102); add_load!(sys, 900)))
+    @test isapprox(a, b; rtol = 1e-6)
+end
+
+@testset "The states of a run with merged buses start another one" begin
+    sys = build_joined_case() do sys
+        add_joined_bus!(sys, 900; to = 102)
+        add_load!(sys, 900)
+    end
+    # This constructor leaves the set points in the system
+    x0 = Simulation!(MassMatrixModel, sys, mktempdir(), (0.0, 1.0)).x0_init
+    sim = Simulation(
+        MassMatrixModel,
+        sys,
+        mktempdir(),
+        (0.0, 1.0);
+        initialize_simulation = false,
+        initial_conditions = x0,
+    )
+    @test sim.status == PSID.BUILT
+    @test sim.x0_init == x0
+    @test execute!(sim, Rodas5P(); JOINED_TIGHT...) == PSID.SIMULATION_FINALIZED
+    @test isapprox(get_final_operating_point(sim), x0; atol = 1e-6)
+end
+
+@testset "An island of merged buses connects again" begin
+    lines = ("second", "BUS 1-BUS 2-i_1")
+    folder = mktempdir()
+    sys = build_joined_case() do sys
+        add_joined_bus!(sys, 900; to = 102)
+        add_joined_bus!(sys, 100; to = 101)
+        add_load!(sys, 900)
+    end
+    trips = [BranchTrip(0.5, Line, name) for name in lines]
+    connection = BranchImpedanceChange(0.55, Line, "second", 1.0)
+    sim = Simulation(MassMatrixModel, sys, folder, (0.0, 1.0), [trips; connection])
+    @test execute!(sim, Rodas5P(); JOINED_TIGHT...) == PSID.SIMULATION_FINALIZED
+    islands = [entry.islands for entry in get_islands(read_results(sim))]
+    @test islands ==
+          [[[100, 101, 102, 900]], [[100, 101], [102, 900]], [[100, 101, 102, 900]]]
+    log = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
+    @test occursin("a connection between the buses 100 and 102 joins two islands", log)
+end
+
+@testset "Linear model with merged buses" begin
+    sys = build_joined_case(sys -> add_joined_bus!(sys, 900; to = 102))
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
+    inputs = [ControlInput(machine_name(sim), :P_ref)]
+    get_C(output) = linearize(sim; inputs, outputs = [output]).C
+    @test get_C(ControlOutput("BUS 900", :Vm)) == get_C(ControlOutput("BUS 2", :Vm))
+    @test_throws IS.ConflictingInputsError get_C(ControlOutput("joint 900", :Im))
 end

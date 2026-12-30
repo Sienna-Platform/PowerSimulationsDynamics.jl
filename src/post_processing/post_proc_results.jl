@@ -7,7 +7,7 @@ function _show_states(
     devices,
     branches,
 )
-    bus_size = get_n_buses(system)
+    bus_size = _count_buses(bus_lookup)
     println("Voltage Variables")
     println("====================")
     buses_sorted =

@@ -58,7 +58,7 @@ struct SimulationResults
 end
 
 get_global_index(res::SimulationResults) = res.global_index
-get_bus_count(res::SimulationResults) = get_n_buses(res.system)
+get_bus_count(res::SimulationResults) = _count_buses(get_bus_lookup(res))
 get_bus_lookup(res::SimulationResults) = res.bus_lookup
 _get_wrapper(res::SimulationResults, name::String) =
     only(filter(w -> PSY.get_name(w) == name, res.dynamic_injectors))
@@ -288,8 +288,7 @@ function post_proc_voltage_current_series(
     unique_timestamps::Bool,
 )::NTuple{5, Vector{Float64}}
     #Note: Type annotation since get_dynamic_injector is type unstable and solution is Union{Nothing, DAESol}
-    bus_lookup = get_bus_lookup(res)
-    n_buses = length(bus_lookup)
+    n_buses = get_bus_count(res)
     solution = res.solution
     device = _get_injector(res, name)
     bus_ix = _get_bus_index(res, PSY.get_number(PSY.get_bus(device)))
@@ -400,8 +399,7 @@ function post_proc_field_current_series(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
-    bus_lookup = get_bus_lookup(res)
-    n_buses = length(bus_lookup)
+    n_buses = get_bus_count(res)
     solution = res.solution
     dyn_device = _get_dynamic_model(res, name)
     device = _get_injector(res, name)
@@ -470,6 +468,7 @@ function _get_ac_branch(res::SimulationResults, name::String)
         error("Branch $(name) not found in the system")
     end
     _check_two_port(branch)
+    _check_merged(branch, get_bus_lookup(res))
     return branch
 end
 
@@ -486,8 +485,7 @@ function post_proc_branch_series(
     dt::Union{Nothing, Float64, Vector{Float64}},
     unique_timestamps::Bool,
 )
-    bus_lookup = get_bus_lookup(res)
-    n_buses = length(bus_lookup)
+    n_buses = get_bus_count(res)
     solution = res.solution
     branch = _get_ac_branch(res, name)
     bus_from_number = PSY.get_number(PSY.get_from(PSY.get_arc(branch)))
