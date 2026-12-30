@@ -482,7 +482,8 @@ function initialize_tg!(
     set_P_ref(dynamic_device, P_ref)
     lead = iszero(Tb) ? 0.0 : PSY.get_Tc(tg) / Tb
     heat_lead = iszero(Tsb) ? 0.0 : PSY.get_Tsa(tg) / Tsb
-    tg_states = @view device_states[get_local_state_ix(dynamic_device, PSY.GeneralGovModel)]
+    tg_states =
+        LocalStates(device_states, get_local_state_ix(dynamic_device, PSY.GeneralGovModel))
     tg_states .= (
         Pe0,
         0.0,
@@ -607,7 +608,7 @@ function initialize_tg!(
     set_P_ref(dynamic_device, P_ref)
     PSY.set_P_mw_set!(tg, Pe0)
     lag_part(lead, lag) = iszero(lag) ? 1.0 : 1.0 - lead / lag
-    device_states[get_local_state_ix(dynamic_device, PSY.GGOV3)] .= (
+    LocalStates(device_states, get_local_state_ix(dynamic_device, PSY.GGOV3)) .= (
         Pe0,
         0.0,
         valve,

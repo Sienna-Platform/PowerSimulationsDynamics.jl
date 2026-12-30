@@ -49,6 +49,11 @@ function build_controls_case(;
     return sys
 end
 
+# Values of a component by the position of its states in the data. A disabled block reads as zero
+local_values(values, ix) = collect(PSID.LocalStates(values, ix))
+# Without a disabled block the mass is the one of the data. A unit mass keeps its state at zero
+local_mass(mass, ix) = [iszero(i) ? 1.0 : mass[i] for i in ix]
+
 pss_input(;
     input_code,
     A1 = 0.0,

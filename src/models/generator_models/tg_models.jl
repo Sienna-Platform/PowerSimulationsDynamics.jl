@@ -937,7 +937,7 @@ function mdl_tg_ode!(
     tg = PSY.get_turbine_governor_dynamics(device)
     local_ix = get_local_state_ix(device, PSY.GeneralGovModel)
     Pe, x_g1, x_g2, x_g3, x_g4, x_g5, x_g6, x_g7, x_g8, x_g9 =
-        @view device_states[local_ix]
+        LocalStates(device_states, local_ix)
     ω = device_states[first(get_input_port_ix(device, PSY.GeneralGovModel))]
     Δω = ω - 1.0
     V_min, V_max = PSY.get_valve_position_limits(tg)
@@ -1010,7 +1010,7 @@ function mdl_tg_ode!(
     # The supervisory control needs Ki_mw > 0, which the initialization refuses
     dx_g7 = zero(x_g7)
 
-    output_ode[local_ix] .=
+    LocalStates(output_ode, local_ix) .=
         (dPe, dx_g1, dx_g2, dx_g3, dx_g4, dx_g5, dx_g6, dx_g7, dx_g8, dx_g9)
 
     #Update mechanical torque
@@ -1127,7 +1127,7 @@ function mdl_tg_ode!(
     tg = PSY.get_turbine_governor_dynamics(device)
     local_ix = get_local_state_ix(device, PSY.GGOV3)
     Pe, x_g1, x_g2, x_g3, x_g4, x_g5, x_g6, x_g7, x_g8, x_g9, x_g10, x_g11 =
-        @view device_states[local_ix]
+        LocalStates(device_states, local_ix)
     ω = device_states[first(get_input_port_ix(device, PSY.GGOV3))]
     Δω = _filtered_speed(tg, ω - 1.0)
     V_min, V_max = PSY.get_valve_position_limits(tg)
@@ -1180,7 +1180,7 @@ function mdl_tg_ode!(
     dx_g5 = y_t - x_g5
 
     P_m, dx_g11, dx_g4 = _turbine_power(tg, x_g3, x_g4, x_g11, ω)
-    output_ode[local_ix] .= (
+    LocalStates(output_ode, local_ix) .= (
         dPe,
         dx_g1,
         dx_g2,

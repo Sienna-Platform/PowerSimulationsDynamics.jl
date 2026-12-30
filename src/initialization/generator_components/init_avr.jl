@@ -799,7 +799,7 @@ function initialize_avr!(
     PSY.set_V_ref!(avr, V_ref)
     set_V_ref(dynamic_device, V_ref)
     x_d0 = PSY.get_Td(avr) > 0.0 ? -PSY.get_Kd(avr) / PSY.get_Td(avr) * error0 : 0.0
-    avr_states = @view device_states[get_local_state_ix(dynamic_device, PSY.ESAC8B)]
+    avr_states = LocalStates(device_states, get_local_state_ix(dynamic_device, PSY.ESAC8B))
     avr_states .= (Vt0, x_i0, x_d0, Vr0, Efd0)
     return
 end
@@ -850,7 +850,7 @@ function initialize_avr!(
     V_ref = Vt0 + error0
     PSY.set_V_ref!(avr, V_ref)
     set_V_ref(dynamic_device, V_ref)
-    avr_states = @view device_states[get_local_state_ix(dynamic_device, PSY.ESST4B)]
+    avr_states = LocalStates(device_states, get_local_state_ix(dynamic_device, PSY.ESST4B))
     avr_states .= (Vt0, Vr10, Vr0, Vm0)
     return
 end
@@ -1087,7 +1087,7 @@ function initialize_avr!(
         _start_exciter(avr, V_th, device_states, inner_vars, dynamic_device)
     PSY.set_V_ref!(avr, V_th + V_error)
     set_V_ref(dynamic_device, V_th + V_error)
-    device_states[get_local_state_ix(dynamic_device, A)] .= (V_th, states...)
+    LocalStates(device_states, get_local_state_ix(dynamic_device, A)) .= (V_th, states...)
     return
 end
 

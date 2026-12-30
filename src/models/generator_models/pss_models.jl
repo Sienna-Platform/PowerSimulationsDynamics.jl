@@ -287,7 +287,7 @@ function mdl_pss_ode!(
 end
 
 # Lead-lag block of STAB1, PSS2A, PSS2B and PSS2C. With both time constants at zero, its gain is one
-# and its state does not move.
+# and it has no state.
 _optional_lead_lag(u, x, T_lead, T_lag) =
     iszero(T_lag) ? (u, zero(u)) : lead_lag(u, x, 1.0, T_lead, T_lag)
 
@@ -318,7 +318,7 @@ function mdl_pss_ode!(
     local_ix = get_local_state_ix(dynamic_device, PSY.STAB1)
 
     #Define inner states for component
-    internal_states = @view device_states[local_ix]
+    internal_states = LocalStates(device_states, local_ix)
     x_p1 = internal_states[1] # state for washout filter
     x_p2 = internal_states[2] # state for Lead Lag 1
     x_p3 = internal_states[3] # state for Lead Lag 2
@@ -342,10 +342,11 @@ function mdl_pss_ode!(
     y_LL1, dxp2_dt = _optional_lead_lag(y_hp, x_p2, T1, T3)
     y_LL2, dxp3_dt = _optional_lead_lag(y_LL1, x_p3, T2, T4)
 
+    rates = LocalStates(output_ode, local_ix)
     #Compute 3 states PSS ODE
-    output_ode[local_ix[1]] = dxp1_dt
-    output_ode[local_ix[2]] = dxp2_dt
-    output_ode[local_ix[3]] = dxp3_dt
+    rates[1] = dxp1_dt
+    rates[2] = dxp2_dt
+    rates[3] = dxp3_dt
 
     #Compute and update output signal
     V_ss = clamp(y_LL2, -H_lim, H_lim)
@@ -394,7 +395,7 @@ function mdl_pss_ode!(
     local_ix = get_local_state_ix(dynamic_device, PSY.PSS2A)
 
     #Define inner states for component
-    internal_states = @view device_states[local_ix]
+    internal_states = LocalStates(device_states, local_ix)
     x_p1 = internal_states[1]
     x_p2 = internal_states[2]
     x_p3 = internal_states[3]
@@ -490,23 +491,24 @@ function mdl_pss_ode!(
     yll_1, dxp15_dt = _optional_lead_lag(Ks1 * (y_rtf - yt_2), x_p15, T1, T2)
     yll_2, dxp16_dt = _optional_lead_lag(yll_1, x_p16, T3, T4)
 
+    rates = LocalStates(output_ode, local_ix)
     #Compute 16 states PSS ODE
-    output_ode[local_ix[1]] = dxp1_dt
-    output_ode[local_ix[2]] = dxp2_dt
-    output_ode[local_ix[3]] = dxp3_dt
-    output_ode[local_ix[4]] = dxp4_dt
-    output_ode[local_ix[5]] = dxp5_dt
-    output_ode[local_ix[6]] = dxp6_dt
-    output_ode[local_ix[7]] = dxp7_dt
-    output_ode[local_ix[8]] = dxp8_dt
-    output_ode[local_ix[9]] = dxp9_dt
-    output_ode[local_ix[10]] = dxp10_dt
-    output_ode[local_ix[11]] = dxp11_dt
-    output_ode[local_ix[12]] = dxp12_dt
-    output_ode[local_ix[13]] = dxp13_dt
-    output_ode[local_ix[14]] = dxp14_dt
-    output_ode[local_ix[15]] = dxp15_dt
-    output_ode[local_ix[16]] = dxp16_dt
+    rates[1] = dxp1_dt
+    rates[2] = dxp2_dt
+    rates[3] = dxp3_dt
+    rates[4] = dxp4_dt
+    rates[5] = dxp5_dt
+    rates[6] = dxp6_dt
+    rates[7] = dxp7_dt
+    rates[8] = dxp8_dt
+    rates[9] = dxp9_dt
+    rates[10] = dxp10_dt
+    rates[11] = dxp11_dt
+    rates[12] = dxp12_dt
+    rates[13] = dxp13_dt
+    rates[14] = dxp14_dt
+    rates[15] = dxp15_dt
+    rates[16] = dxp16_dt
 
     #Compute PSS output signal and update inner vars
     inner_vars[V_pss_var] = clamp(yll_2, Vst_min, Vst_max)
@@ -554,7 +556,7 @@ function mdl_pss_ode!(
     local_ix = get_local_state_ix(dynamic_device, PSY.PSS2B)
 
     #Define inner states for component
-    internal_states = @view device_states[local_ix]
+    internal_states = LocalStates(device_states, local_ix)
     x_p1 = internal_states[1]
     x_p2 = internal_states[2]
     x_p3 = internal_states[3]
@@ -660,24 +662,25 @@ function mdl_pss_ode!(
     yll_2, dxp16_dt = _optional_lead_lag(yll_1, x_p16, T3, T4)
     yll_3, dxp17_dt = _optional_lead_lag(yll_2, x_p17, T10, T11)
 
+    rates = LocalStates(output_ode, local_ix)
     #Compute 17 states PSS ODE
-    output_ode[local_ix[1]] = dxp1_dt
-    output_ode[local_ix[2]] = dxp2_dt
-    output_ode[local_ix[3]] = dxp3_dt
-    output_ode[local_ix[4]] = dxp4_dt
-    output_ode[local_ix[5]] = dxp5_dt
-    output_ode[local_ix[6]] = dxp6_dt
-    output_ode[local_ix[7]] = dxp7_dt
-    output_ode[local_ix[8]] = dxp8_dt
-    output_ode[local_ix[9]] = dxp9_dt
-    output_ode[local_ix[10]] = dxp10_dt
-    output_ode[local_ix[11]] = dxp11_dt
-    output_ode[local_ix[12]] = dxp12_dt
-    output_ode[local_ix[13]] = dxp13_dt
-    output_ode[local_ix[14]] = dxp14_dt
-    output_ode[local_ix[15]] = dxp15_dt
-    output_ode[local_ix[16]] = dxp16_dt
-    output_ode[local_ix[17]] = dxp17_dt
+    rates[1] = dxp1_dt
+    rates[2] = dxp2_dt
+    rates[3] = dxp3_dt
+    rates[4] = dxp4_dt
+    rates[5] = dxp5_dt
+    rates[6] = dxp6_dt
+    rates[7] = dxp7_dt
+    rates[8] = dxp8_dt
+    rates[9] = dxp9_dt
+    rates[10] = dxp10_dt
+    rates[11] = dxp11_dt
+    rates[12] = dxp12_dt
+    rates[13] = dxp13_dt
+    rates[14] = dxp14_dt
+    rates[15] = dxp15_dt
+    rates[16] = dxp16_dt
+    rates[17] = dxp17_dt
 
     #Compute PSS output signal and update inner vars
     inner_vars[V_pss_var] = clamp(yll_3, Vst_min, Vst_max)
@@ -725,7 +728,7 @@ function mdl_pss_ode!(
     local_ix = get_local_state_ix(dynamic_device, PSY.PSS2C)
 
     #Define inner states for component
-    internal_states = @view device_states[local_ix]
+    internal_states = LocalStates(device_states, local_ix)
     x_p1 = internal_states[1]
     x_p2 = internal_states[2]
     x_p3 = internal_states[3]
@@ -744,7 +747,6 @@ function mdl_pss_ode!(
     x_p16 = internal_states[16]
     x_p17 = internal_states[17]
     x_p18 = internal_states[18]
-    x_p19 = internal_states[19]
 
     # Get Parameters
     M_rtf = PSY.get_M_rtf(pss)
@@ -845,28 +847,26 @@ function mdl_pss_ode!(
     # The callbacks of the simulation turn the output on and off with the electric power
     is_on = !_has_sides(pss) || _is_output_on(pss)
 
-    #Compute 19 states PSS ODE
-    output_ode[local_ix[1]] = dxp1_dt
-    output_ode[local_ix[2]] = dxp2_dt
-    output_ode[local_ix[3]] = dxp3_dt
-    output_ode[local_ix[4]] = dxp4_dt
-    output_ode[local_ix[5]] = dxp5_dt
-    output_ode[local_ix[6]] = dxp6_dt
-    output_ode[local_ix[7]] = dxp7_dt
-    output_ode[local_ix[8]] = dxp8_dt
-    output_ode[local_ix[9]] = dxp9_dt
-    output_ode[local_ix[10]] = dxp10_dt
-    output_ode[local_ix[11]] = dxp11_dt
-    output_ode[local_ix[12]] = dxp12_dt
-    output_ode[local_ix[13]] = dxp13_dt
-    output_ode[local_ix[14]] = dxp14_dt
-    output_ode[local_ix[15]] = dxp15_dt
-    output_ode[local_ix[16]] = dxp16_dt
-    output_ode[local_ix[17]] = dxp17_dt
-    output_ode[local_ix[18]] = dxp18_dt
-
-    # TODO: Washout Block for compensated frequency is not implemented yet, so temporarily its state is kept as zero
-    output_ode[local_ix[19]] = 0.0
+    rates = LocalStates(output_ode, local_ix)
+    #Compute 18 states PSS ODE
+    rates[1] = dxp1_dt
+    rates[2] = dxp2_dt
+    rates[3] = dxp3_dt
+    rates[4] = dxp4_dt
+    rates[5] = dxp5_dt
+    rates[6] = dxp6_dt
+    rates[7] = dxp7_dt
+    rates[8] = dxp8_dt
+    rates[9] = dxp9_dt
+    rates[10] = dxp10_dt
+    rates[11] = dxp11_dt
+    rates[12] = dxp12_dt
+    rates[13] = dxp13_dt
+    rates[14] = dxp14_dt
+    rates[15] = dxp15_dt
+    rates[16] = dxp16_dt
+    rates[17] = dxp17_dt
+    rates[18] = dxp18_dt
 
     #Compute PSS output signal and update inner vars
     inner_vars[V_pss_var] = VPSS * is_on

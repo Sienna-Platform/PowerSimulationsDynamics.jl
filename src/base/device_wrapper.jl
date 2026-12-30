@@ -373,12 +373,11 @@ function DynamicWrapper(
 end
 
 function _index_local_states(component::PSY.DynamicComponent, device_states::Vector{Symbol})
-    component_state_index = Vector{Int}(undef, PSY.get_n_states(component))
-    component_states = PSY.get_states(component)
-    for (ix, s) in enumerate(component_states)
-        component_state_index[ix] = findfirst(x -> x == s, device_states)
-    end
-    return component_state_index
+    disabled = first.(_get_disabled_blocks(component))
+    return Int[
+        s in disabled ? 0 : findfirst(==(s), device_states) for
+        s in PSY.get_states(component)
+    ]
 end
 
 function _index_port_mapping!(

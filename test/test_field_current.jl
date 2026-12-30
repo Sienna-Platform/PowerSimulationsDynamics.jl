@@ -45,8 +45,10 @@ function field_signals(sim, x)
         Vf,
         Ifd = Vf - PSY.get_Td0_p(machine) * rate / flux_scale(machine),
         exciter_input = out.inner_vars[PSID.Xad_Ifd_var],
-        avr = NamedTuple{Tuple(states)}(x[PSID.get_ix_range(wrapper)][avr_ix]),
-        rates = NamedTuple{Tuple(states)}(out.ode[avr_ix]),
+        avr = NamedTuple{Tuple(states)}(
+            local_values(x[PSID.get_ix_range(wrapper)], avr_ix),
+        ),
+        rates = NamedTuple{Tuple(states)}(local_values(out.ode, avr_ix)),
     )
 end
 

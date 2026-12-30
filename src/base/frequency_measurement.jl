@@ -37,11 +37,12 @@ _get_measurement_time(dera::PSY.AggregateDistributedGenerationA) =
     PSY.get_Trf(dera) > 0.0 ? PSY.get_Trf(dera) : FREQUENCY_MEASUREMENT_TIME
 
 """
-States of the device in the simulation: those of its data, those of the lag of its voltage or
-fuel signal, and `θ_freq` if it measures a frequency.
+States of the device in the simulation: those of its data without the ones of its disabled blocks,
+those of the lag of its voltage or fuel signal, and `θ_freq` if it measures a frequency.
 """
 function _get_states(device::PSY.DynamicInjection)
-    states = copy(PSY.get_states(device))
+    disabled = first.(_get_disabled_blocks(device))
+    states = filter(!in(disabled), PSY.get_states(device))
     append!(states, _get_lag_states(device))
     _measures_frequency(device) && _add_frequency_state!(states, device)
     return states

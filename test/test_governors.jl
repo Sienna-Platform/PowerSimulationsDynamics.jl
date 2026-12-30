@@ -31,8 +31,8 @@ function tg_block(tg)
     return (
         wrapper = wrapper,
         ix = ix,
-        x0 = states[ix],
-        mass = mass[PSID.get_ix_range(wrapper)][ix],
+        x0 = local_values(states, ix),
+        mass = local_mass(mass[PSID.get_ix_range(wrapper)], ix),
         P_ref = PSID.get_P_ref(wrapper),
     )
 end
@@ -42,13 +42,13 @@ function tg_rates(block, u, inputs, t)
     PSID.set_P_ref(block.wrapper, inputs.P_ref(t))
     n = length(PSID.get_ix_range(block.wrapper))
     device_states, output = zeros(eltype(u), n), zeros(eltype(u), n)
-    device_states[block.ix] = u
-    index = findfirst(==(:ω), PSY.get_states(block.wrapper.device))
+    PSID.LocalStates(device_states, block.ix) .= u
+    index = findfirst(==(:ω), PSY.get_states(block.wrapper))
     device_states[index] = inputs.ω(t)
     inner_vars = zeros(eltype(u), PSID.GEN_INNER_VARS_SIZE)
     inner_vars[PSID.Pe_var] = inputs.P_e(t)
     PSID.mdl_tg_ode!(device_states, output, inner_vars, 1.0, block.wrapper, nothing, t)
-    return output[block.ix], inner_vars[PSID.τm_var] * inputs.ω(t)
+    return local_values(output, block.ix), inner_vars[PSID.τm_var] * inputs.ω(t)
 end
 
 block_inputs(block; dP_ref = Returns(0.0), dω = Returns(0.0), dP_e = Returns(0.0)) = (

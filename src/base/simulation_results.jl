@@ -225,8 +225,14 @@ function post_proc_state_series(
     state_dict = global_state_index[ref[1]]
     if !haskey(state_dict, ref[2])
         available_states = join(keys(state_dict), ", ")
+        devices = PSY.get_components(
+            d -> PSY.get_name(d) == ref[1],
+            PSY.DynamicInjection,
+            get_system(res),
+        )
+        reason = join(_explain_missing_state(d, ref[2]) for d in devices)
         error(
-            "State $(ref[2]) not found in device $(ref[1]). Available states: $available_states",
+            "State $(ref[2]) not found in device $(ref[1]).$reason Available states: $available_states",
         )
     end
 

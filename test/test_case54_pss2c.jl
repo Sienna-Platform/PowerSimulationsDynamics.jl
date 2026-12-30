@@ -155,10 +155,7 @@ pss2c_pss() = PSY.PSS2C(;
 
         # Obtain small signal results for initial conditions
         small_sig = small_signal_analysis(sim)
-        # @test is_stable(small_sig)
-
-        # In this test several blocks are bypassed resulting in problems for
-        # the small signal stability analysis at initial conditions.
+        @test small_sig.stable
 
         # Solve problem
         @test execute!(

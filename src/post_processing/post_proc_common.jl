@@ -45,8 +45,14 @@ get_state_index(sim::Simulation, name::String, state::Symbol) =
 function get_state_index(inputs::SimulationInputs, name::String, state::Symbol)
     states = get(make_global_state_map(inputs), name, OrderedDict{Symbol, Int}())
     return get(states, state) do
+        reason = [
+            _explain_missing_state(get_device(wrapper), state) for
+            wrapper in get_dynamic_injectors(inputs) if PSY.get_name(wrapper) == name
+        ]
         throw(
-            IS.ConflictingInputsError("The simulation has no state $state of $name."),
+            IS.ConflictingInputsError(
+                "The simulation has no state $state of $name.$(join(reason))",
+            ),
         )
     end
 end

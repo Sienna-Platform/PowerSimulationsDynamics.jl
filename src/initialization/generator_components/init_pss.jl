@@ -160,7 +160,7 @@ function initialize_pss!(
 
     #Obtain PSS States
     pss_ix = get_local_state_ix(dynamic_device, typeof(pss))
-    pss_states = @view device_states[pss_ix]
+    pss_states = LocalStates(device_states, pss_ix)
 
     #Compute steady-state values
     x_p1 = 0.0
@@ -215,7 +215,7 @@ function initialize_pss!(
 
     #Obtain PSS States
     pss_ix = get_local_state_ix(dynamic_device, typeof(pss))
-    pss_states = @view device_states[pss_ix]
+    pss_states = LocalStates(device_states, pss_ix)
 
     # Get Required Parameters
     M_rtf = PSY.get_M_rtf(pss)
@@ -329,7 +329,7 @@ function initialize_pss!(
 
     #Obtain PSS States
     pss_ix = get_local_state_ix(dynamic_device, typeof(pss))
-    pss_states = @view device_states[pss_ix]
+    pss_states = LocalStates(device_states, pss_ix)
 
     # Get Required Parameters
     M_rtf = PSY.get_M_rtf(pss)
@@ -456,7 +456,7 @@ function initialize_pss!(
 
     #Obtain PSS States
     pss_ix = get_local_state_ix(dynamic_device, typeof(pss))
-    pss_states = @view device_states[pss_ix]
+    pss_states = LocalStates(device_states, pss_ix)
 
     # Get Required Parameters
     M_rtf = PSY.get_M_rtf(pss)

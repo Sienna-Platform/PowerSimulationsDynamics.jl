@@ -169,8 +169,8 @@ function avr_block(avr; Vf0 = DC_EFD0)
     return (
         wrapper = wrapper,
         ix = ix,
-        x0 = states[ix],
-        mass = mass[PSID.get_ix_range(wrapper)][ix],
+        x0 = local_values(states, ix),
+        mass = local_mass(mass[PSID.get_ix_range(wrapper)], ix),
         V_ref = PSID.get_V_ref(wrapper),
     )
 end
@@ -180,12 +180,12 @@ function avr_rates(wrapper, ix, u, V_ref, Vt, Ifd)
     PSID.set_V_ref(wrapper, V_ref)
     n = length(PSID.get_ix_range(wrapper))
     device_states, output = zeros(eltype(u), n), zeros(eltype(u), n)
-    device_states[ix] = u
+    PSID.LocalStates(device_states, ix) .= u
     inner_vars = zeros(eltype(u), PSID.GEN_INNER_VARS_SIZE)
     inner_vars[PSID.VR_gen_var] = Vt
     inner_vars[PSID.Xad_Ifd_var] = Ifd
     PSID.mdl_avr_ode!(device_states, output, inner_vars, wrapper, nothing, 0.0)
-    return output[ix], inner_vars[PSID.Vf_var]
+    return local_values(output, ix), inner_vars[PSID.Vf_var]
 end
 
 """

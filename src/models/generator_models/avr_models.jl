@@ -1233,7 +1233,7 @@ function mdl_avr_ode!(
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
     local_ix = get_local_state_ix(dynamic_device, PSY.ESAC8B)
 
-    internal_states = @view device_states[local_ix]
+    internal_states = LocalStates(device_states, local_ix)
     Vm = internal_states[1]
     x_i = internal_states[2]
     x_d = internal_states[3]
@@ -1266,12 +1266,13 @@ function mdl_avr_ode!(
         Inf,
     )
 
-    output_ode[local_ix[1]] = dVm_dt
-    # Without integral gain, the unused state stays at zero
-    output_ode[local_ix[2]] = iszero(Ki) ? zero(dx_i) : dx_i
-    output_ode[local_ix[3]] = dx_d
-    output_ode[local_ix[4]] = dVr_dt
-    output_ode[local_ix[5]] = dEfd_dt
+    rates = LocalStates(output_ode, local_ix)
+    rates[1] = dVm_dt
+    # Without integral gain, the regulator has no state, so its rate must be zero
+    rates[2] = iszero(Ki) ? zero(dx_i) : dx_i
+    rates[3] = dx_d
+    rates[4] = dVr_dt
+    rates[5] = dEfd_dt
 
     inner_vars[Vf_var] = Efd
     return
@@ -1326,7 +1327,7 @@ function mdl_avr_ode!(
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
     local_ix = get_local_state_ix(dynamic_device, PSY.ESST4B)
 
-    internal_states = @view device_states[local_ix]
+    internal_states = LocalStates(device_states, local_ix)
     Vt = internal_states[1]
     Vr1 = internal_states[2]
     Vr2 = internal_states[3]
@@ -1360,11 +1361,12 @@ function mdl_avr_ode!(
         Vm_max,
     )
 
-    # Without integral gain, the unused state stays at zero
-    output_ode[local_ix[1]] = dVt_dt
-    output_ode[local_ix[2]] = iszero(K_ir) ? zero(dVr1_dt) : dVr1_dt
-    output_ode[local_ix[3]] = dVr2_dt
-    output_ode[local_ix[4]] = iszero(K_im) ? zero(dVm_dt) : dVm_dt
+    rates = LocalStates(output_ode, local_ix)
+    # Without integral gain, the regulator has no state, so its rate must be zero
+    rates[1] = dVt_dt
+    rates[2] = iszero(K_ir) ? zero(dVr1_dt) : dVr1_dt
+    rates[3] = dVr2_dt
+    rates[4] = iszero(K_im) ? zero(dVm_dt) : dVm_dt
 
     inner_vars[Vf_var] = Efd
     return
@@ -1611,13 +1613,14 @@ function mass_matrix_avr_entries!(
     global_index::Base.ImmutableDict{Symbol, Int64},
 )
     for (state, T) in zip(PSY.get_states(avr), _time_constants(avr))
+        haskey(global_index, state) || continue
         mass_matrix[global_index[state], global_index[state]] = T
     end
     return
 end
 
 # PI controller with non-windup limits, and `extra` in its limited output. The state is the
-# integral part. Without an integral gain it stays constant.
+# integral part. Without an integral gain there is no state, so its rate is zero.
 function _limited_regulator(u, x, extra, Kp, Ki, (y_min, y_max))
     y = Kp * u + x + extra
     rate = _nonwindup_rate(Ki * u, y, _clamp(y, -Inf, y_min), _clamp(y, y_max, Inf), 1.0)
@@ -1688,7 +1691,7 @@ function mdl_avr_ode!(
 }
     avr = PSY.get_excitation_system_dynamics(dynamic_device)
     local_ix = get_local_state_ix(dynamic_device, A)
-    states = @view device_states[local_ix]
+    states = LocalStates(device_states, local_ix)
     V_th = sqrt(inner_vars[VR_gen_var]^2 + inner_vars[VI_gen_var]^2)
     V_error =
         _get_compensated_V_ref(dynamic_device, inner_vars) + inner_vars[V_pss_var] -
@@ -1703,9 +1706,10 @@ function mdl_avr_ode!(
             inner_vars,
             dynamic_device,
         )
-    output_ode[local_ix[1]] = V_th - states[1]
+    output = LocalStates(output_ode, local_ix)
+    output[1] = V_th - states[1]
     for (ix, rate) in enumerate(rates)
-        output_ode[local_ix[1 + ix]] = rate
+        output[1 + ix] = rate
     end
     inner_vars[Vf_var] = Efd
     return

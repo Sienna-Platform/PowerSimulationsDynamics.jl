@@ -42,6 +42,9 @@ function _name_devices_without_lag(inputs::SimulationInputs)
 end
 
 _get_lag_index(wrapper::DynamicWrapper) = PSY.get_n_states(get_device(wrapper)) + 1
+# After the state of the lag, a generator has only the one of the frequency measurement
+_get_lag_index(wrapper::DynamicWrapper{<:PSY.DynamicGenerator}) =
+    PSY.get_n_states(wrapper) - _measures_frequency(wrapper)
 
 _get_lagged_angle(
     wrapper::DynamicWrapper{PSY.AggregateDistributedGenerationA},

@@ -78,11 +78,11 @@ function dual_input_rates(wrapper, x, u)
     T = promote_type(eltype(x), eltype(u))
     device_states, output = zeros(T, n), zeros(T, n)
     inner_vars = zeros(T, PSID.GEN_INNER_VARS_SIZE)
-    device_states[ix] = x
+    PSID.LocalStates(device_states, ix) .= x
     device_states[only(PSID.get_input_port_ix(wrapper, typeof(pss)))] = 1.0 + u[1]
     inner_vars[PSID.Pe_var] = u[2]
     PSID.mdl_pss_ode!(device_states, output, inner_vars, one(T), wrapper, nothing, 0.0)
-    return [output[ix]; inner_vars[PSID.V_pss_var]]
+    return [local_values(output, ix); inner_vars[PSID.V_pss_var]]
 end
 
 @testset "Test the transfer functions of $name with $changes" for (name, build) in
@@ -93,7 +93,8 @@ end
     sim = input_simulation(build_controls_case(; pss = pss))
     wrapper = only(PSID.get_dynamic_injectors(sim.inputs))
     ix = PSID.get_local_state_ix(wrapper, typeof(pss))
-    x0 = sim.x0_init[PSID.get_ix_range(wrapper)][ix]
+    x0 = local_values(sim.x0_init[PSID.get_ix_range(wrapper)], ix)
+    @test all(iszero, ix[unused])
     # The first state of each input is minus its value at the start
     u0 = [-x0[1], -x0[4]]
     @test u0[2] > 0.2
@@ -111,8 +112,7 @@ end
         # At low frequencies the washouts cancel large terms
         @test G ≈ dual_input_transfer(s, pss) rtol = 1e-9 atol = 1e-10
     end
-    # The state of a bypassed block does not move, and has no effect on the others
-    @test all(<(1e-9), abs.(x0[unused]))
+    # A bypassed block has no state
     @test iszero(J[unused, :])
     @test iszero(J[:, unused])
 end
@@ -148,10 +148,8 @@ end
     sim = input_simulation(build_controls_case(; pss = pss); tspan = (0.0, 1.0))
     @test sim.status == PSID.BUILT
     @test execute!(sim, IDA()) == PSID.SIMULATION_FINALIZED
-    # The states without effect of the diagram: the lead-lag blocks, T6 and Tw4
-    x = get_final_operating_point(sim)
-    ix = PSID.get_global_index(only(PSID.get_dynamic_injectors(sim.inputs)))
-    @test all(k -> abs(x[ix[Symbol("x_p", k)]]) < 1e-9, 15:(14 + length(LEAD_LAGS[name])))
+    states = PSY.get_states(only(PSID.get_dynamic_injectors(sim.inputs)))
+    @test !any(k -> Symbol("x_p", k) in states, 15:(14 + length(LEAD_LAGS[name])))
 end
 
 # Transfer function of the diagram of STAB1. A lag of zero makes its lead zero too.

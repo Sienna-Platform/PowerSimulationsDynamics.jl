@@ -920,7 +920,12 @@ function _field_voltage(
     unique_timestamps::Bool = true,
 )
     ts, Vr2 = post_proc_state_series(res, (name, :Vr2), dt, unique_timestamps)
-    _, Vm = post_proc_state_series(res, (name, :Vm), dt, unique_timestamps)
+    # Without its integral gain, the inner regulator has no state
+    Vm = if iszero(PSY.get_K_im(avr))
+        zero(Vr2)
+    else
+        last(post_proc_state_series(res, (name, :Vm), dt, unique_timestamps))
+    end
     _, Ifd = post_proc_field_current_series(res, name, dt, unique_timestamps)
     V, I = _terminal_phasor_series(res, name, dt, unique_timestamps)
     V_E = _compound_source_voltage.(Ref(avr), V, I)
