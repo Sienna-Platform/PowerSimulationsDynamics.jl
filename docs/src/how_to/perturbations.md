@@ -204,6 +204,7 @@ new_yb = [0.0-10.0im 0.0+10.0im
 
 A [`NetworkSwitch`](@ref) takes any complex matrix, dense or sparse, or a `Ybus` of `PowerNetworkMatrices.jl`.
 Its rows and columns follow the bus numbers in ascending order.
+[Merged Buses](@ref) have one row, with the number of the bus that stays in `PowerNetworkMatrices.Ybus(sys)`.
 This changes the matrix at ``t = 1.0`` seconds:
 
 ```julia

@@ -315,7 +315,7 @@ Build a `PowerNetworkMatrices.Ybus` with `include_constant_impedance_loads = fal
 # Arguments:
 
 - `time::Float64` : Defines when the Network Switch will happen. This time should be inside the time span considered in the Simulation
-- `ybus` : Complex admittance matrix, dense or sparse, with the buses in ascending order of their number, or a `PowerNetworkMatrices.Ybus`.
+- `ybus` : Complex admittance matrix, dense or sparse, with the buses in the order of `PowerNetworkMatrices.Ybus(sys)`, or a `PowerNetworkMatrices.Ybus`.
 """
 mutable struct NetworkSwitch <: Perturbation
     time::Float64
@@ -381,13 +381,14 @@ function _remove_dynamic_branches!(
     y_dynamic = zeros(get_bus_count(inputs))
     for wrapper in get_dynamic_branches(inputs)
         branch = get_branch(wrapper)
-        entries = _branch_entries(branch, get_network_reduction_data(inputs))
+        network_reduction_data = get_network_reduction_data(inputs)
+        entries = _branch_entries(branch, network_reduction_data)
         arc, other = get(
             network.branches,
             (typeof(branch), PSY.get_name(branch)),
             (nothing, entries),
         )
-        if arc != PNM.get_arc_tuple(branch) ||
+        if arc != PNM.get_arc_tuple(branch, network_reduction_data) ||
            !isapprox(collect(other), collect(entries); rtol = 1e-5)
             throw(
                 IS.ConflictingInputsError(

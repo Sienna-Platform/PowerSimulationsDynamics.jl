@@ -282,6 +282,13 @@ function _check_power_flow(data::PF.ACPowerFlowData)
             ),
         )
     end
+    if !isempty(PF.get_network_reductions(data))
+        throw(
+            IS.ConflictingInputsError(
+                "The power flow was solved with a network reduction, so it does not have the voltage of all buses. Solve it for the same System and without a network reduction.",
+            ),
+        )
+    end
     if PF.get_device_control(PF.get_pf(data)) !== PF.LockedControl()
         throw(
             IS.ConflictingInputsError(

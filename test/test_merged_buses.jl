@@ -160,6 +160,15 @@ end
     @test PowerFlows.solve_power_flow!(data)
     sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0); power_flow = data)
     @test sim.status == PSID.BUILT
+
+    add_joined_bus!(sys, 901; to = 102)
+    PSY.get_component(Line, sys, "joint 901").x = 0.1
+    solver = PowerFlows.ACPowerFlow(;
+        network_reductions = PNM.NetworkReduction[PNM.RadialReduction()],
+    )
+    data = PowerFlows.PowerFlowData(solver, sys)
+    @test PowerFlows.solve_power_flow!(data)
+    @test_throws "without a network reduction" PSID.OperatingPoint(data, sys)
 end
 
 @testset "Merged buses with a ResidualModel" begin
@@ -276,6 +285,14 @@ end
         add_third!(sys, 900)
     end
     test_same_case(a, b, (102, 900))
+
+    # The Ybus of a switch has the line between the buses that stay
+    ybus = PNM.Ybus(b.sys; include_constant_impedance_loads = false)
+    switch = NetworkSwitch(1.0, ybus)
+    sim = Simulation(MassMatrixModel, b.sys, mktempdir(), (0.0, 1.5), switch; options...)
+    @test sim.status == PSID.BUILT
+    @test execute!(sim, Rodas5P(); JOINED_TIGHT...) == PSID.SIMULATION_FINALIZED
+    @test isapprox(get_final_operating_point(sim), sim.x0_init; atol = 1e-5)
 end
 
 @testset "A joint at a bus with only dynamic lines" begin
