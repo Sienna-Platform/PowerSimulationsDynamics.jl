@@ -86,7 +86,9 @@ const COMPOUND_RANGES = Dict{String, Set{Int}}()
     load_range = searchsortedlast([0.0, 0.433, 0.75, 1.0], load)
     # Without its gain, ST8C has no second source
     isfinite(load) && push!(get!(Set{Int}, COMPOUND_RANGES, m.name), load_range)
-    @test [x0[index[s]] for s in PSY.get_states(avr)] ≈ m.states(x, avr, u)
+    # A state of a disabled block has no index, and reads as zero
+    states = [haskey(index, s) ? x0[index[s]] : 0.0 for s in PSY.get_states(avr)]
+    @test states ≈ m.states(x, avr, u)
 end
 
 @testset "The starts of $name reach the three ranges of the rectifier" for (name, ranges) in

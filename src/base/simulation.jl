@@ -367,7 +367,7 @@ function _initialize_state_space(sim::Simulation{T}) where {T <: SimulationModel
         if n_given != n_model
             throw(
                 IS.ConflictingInputsError(
-                    "The given initial_conditions have $n_given values, and the model has $n_model. Some device models have more states than in older versions of PowerSimulationsDynamics, so states saved with one of them can be too short. Run the first simulation again to get them.",
+                    "The given initial_conditions have $n_given values, and the model has $n_model. The number depends on the version of PowerSimulationsDynamics and on the data, because a disabled block has no states. Run the first simulation again with the present version and data to get them.",
                 ),
             )
         end

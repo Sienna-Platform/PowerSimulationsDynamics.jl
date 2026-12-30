@@ -2957,7 +2957,8 @@ end
         rng = PSID.Random.Xoshiro(1)
         # Some exciters use the current only at a limit, or only below zero.
         return any(1:50) do _
-            x = block.x0 .+ 10 .* randn(rng, length(block.x0))
+            # A state of a disabled block has the index zero, and stays at zero
+            x = block.x0 .+ 10 .* randn(rng, length(block.x0)) .* (block.ix .> 0)
             return !allequal(map(Ifd -> rates(x, Ifd), (-1.0, 1.0, 4.0)))
         end
     end

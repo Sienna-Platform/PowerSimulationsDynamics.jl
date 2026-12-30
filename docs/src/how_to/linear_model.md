@@ -86,7 +86,7 @@ eigvals(get_state_matrix(model))
 These are the eigenvalues of [`small_signal_analysis`](@ref), which also gives the participation factors.
 The pair at 8.58 rad/s is the swing of the generator against the infinite source.
 A system without an infinite source has one zero eigenvalue, because only the angle differences matter.
-Each state that never moves, such as that of a bypassed block, adds one more.
+Each state that never moves adds one more.
 
 ## Frequency response
 

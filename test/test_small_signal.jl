@@ -269,11 +269,10 @@ end
     @test !PSID._determine_stability(ComplexF64[1e-5, -1.0])
 end
 
-@testset "A bypassed block adds an eigenvalue of zero without a source" begin
+@testset "A state that never moves adds an eigenvalue of zero without a source" begin
     # The third state never moves
     J = [0.0 1.0 0.0; 0.0 -1.0 0.0; 0.0 0.0 0.0]
-    message =
-        r"each state that never moves, such as that of a bypassed block, adds one more"
+    message = r"each state that never moves adds one more"
     eigenvalues, _ = @test_logs (:warn, message) PSID._get_eigenvalues(J, true)
     @test count(iszero, eigenvalues) == 2
     @test PSID._determine_stability(eigenvalues)

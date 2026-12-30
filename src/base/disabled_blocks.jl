@@ -105,5 +105,5 @@ function Base.setindex!(states::LocalStates, value, i::Int)
 end
 
 @noinline _error_disabled_state(i, value) = error(
-    "State $i of the component belongs to a disabled block, so it cannot have the value $(ForwardDiff.value(value)).",
+    "State $i of a stabilizer, exciter or governor belongs to a disabled block, so it cannot have the value $(ForwardDiff.value(value)). If the data of the block changed after the build, make a new `Simulation`.",
 )

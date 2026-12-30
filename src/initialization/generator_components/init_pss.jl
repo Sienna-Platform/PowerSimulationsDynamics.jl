@@ -532,7 +532,7 @@ function initialize_pss!(
     x_p17 = 0.0
     x_p18 = 0.0
 
-    # TODO: Washout Block for compensated frequency is not implemented yet, so temporarily its state is kept as zero
+    # TODO: the washout of the compensated frequency, which has no state in the simulation
     x_p19 = 0.0
 
     # Between PSSOFF and PSSON the output starts on

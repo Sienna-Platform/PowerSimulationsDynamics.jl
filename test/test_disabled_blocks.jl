@@ -32,6 +32,9 @@ const BLOCK_VARIANTS = (
         ((; pss = PSS2C(; ALL_BLOCKS..., PSS2B_DATA..., PSS2C_DATA...)), [:x_p19]),
     "ESAC8B" => ((; avr = ac_esac8b(; Ki = 0.0)), [:x_i]),
     "ESAC8B, all blocks" => ((; avr = ac_esac8b()), Symbol[]),
+    "ESAC8B with HYG3" => ((; avr = ac_esac8b(; Ki = 0.0), tg = tg_hyg3()), [:x_i]),
+    "ESAC8B with HYGOVR" =>
+        ((; avr = ac_esac8b(; Ki = 0.0), tg = tg_hygovr()), [:x_i]),
     "ESST4B" => (
         (;
             avr = ESST4B(;
@@ -125,7 +128,8 @@ end
     @test collect(states) == [2.0, 0.0, 1.0]
     states[2] = 0.0
     @test values == [1.0, 2.0]
-    @test_throws "State 2 of the component belongs to a disabled block" states[2] = 0.1
+    @test_throws "State 2 of a stabilizer, exciter or governor belongs to a disabled block" states[2] =
+        0.1
 end
 
 @testset "States of a run do not start a system with another block" begin

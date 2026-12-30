@@ -65,7 +65,8 @@ A `RECurrentControlB` with `V_ref0 = 0` takes the voltage of the given states as
 A second `execute!` of the simulation starts from the same given states, also after a change of a parameter.
 It gives an error if a bus, a device, a dynamic branch or the state of [`CenterOfInertia`](@ref) is new or not there any more, or has another type or other states.
 Then make a new `Simulation` with the states of the new system.
-Do so also after a change of a control flag.
+Do so also after a change of a control flag, or of data that turns a block on or off (see [Disabled Blocks](@ref)).
+A new `Simulation` checks only the number of the given states, because a vector has no names.
 [`Simulation!`](@ref) writes the set points of the equilibrium in the components of `sys`, and [`Simulation`](@ref) works on a copy, so `sys` keeps its values.
 
 With set points from `Simulation!`, a system starts at rest without initialization.

@@ -79,7 +79,7 @@ The data gives the ratios ``T_1/T_3`` and ``T_2/T_4``. With ``T_3 = 0`` or ``T_4
 
 The input code 3 and the output switch of `PSS2C` use the electrical power at the terminals, in per unit of the base power of the generator.
 
-A time constant of zero bypasses a block:
+A time constant of zero bypasses a block, and most of these blocks then have no states (see [Disabled Blocks](@ref)):
 
   - `Tw2 = 0` and `Tw4 = 0` bypass the second washout of each input.
   - `T6 = 0` and `T7 = 0` remove the lag of each input. The second input keeps its gain `Ks2`.

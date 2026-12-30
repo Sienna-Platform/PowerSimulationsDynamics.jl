@@ -258,7 +258,7 @@ function _get_eigenvalues(reduced_jacobian::AbstractArray{Float64}, multimachine
     eigen_vals, R_eigen_vect = LinearAlgebra.eigen(Matrix(reduced_jacobian))
     if multimachine
         @warn(
-            "No Infinite Bus found. Confirm stability directly checking eigenvalues.\nOne eigenvalue is zero because only the angle differences matter, and each state that never moves, such as that of a bypassed block, adds one more. If all the others are on the left-half plane, the system is small signal stable."
+            "No Infinite Bus found. Confirm stability directly checking eigenvalues.\nOne eigenvalue is zero because only the angle differences matter, and each state that never moves adds one more. If all the others are on the left-half plane, the system is small signal stable."
         )
         @debug(eigen_vals)
     end
