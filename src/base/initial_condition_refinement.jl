@@ -11,8 +11,7 @@ function _get_model_closure(
     x0::Vector{Float64},
     t::Float64 = REST_TIME,
 )
-    h(p, t; idxs = nothing) = _get_past_states(x0, idxs)
-    return (residual, x) -> model(residual, x, h, nothing, t)
+    return (residual, x) -> model(residual, x, RestHistory(), nothing, t)
 end
 
 function _get_model_closure(

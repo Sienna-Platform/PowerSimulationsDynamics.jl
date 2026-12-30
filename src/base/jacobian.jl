@@ -33,9 +33,8 @@ function (J::JacobianFunctionWrapper{HasDelays})(
     JM::U,
     x::AbstractVector{Float64},
 ) where {U <: Union{Matrix{Float64}, SparseArrays.SparseMatrixCSC{Float64, Int64}}}
-    h(p, t; idxs = nothing) = _get_past_states(x, idxs)
     J.x .= x
-    J.Jf(JM, x, h, REST_TIME)
+    J.Jf(JM, x, RestHistory(), REST_TIME)
     return
 end
 

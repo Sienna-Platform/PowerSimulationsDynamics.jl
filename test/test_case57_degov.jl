@@ -185,3 +185,54 @@ end
         rm(path; force = true, recursive = true)
     end
 end
+
+@testset "Test 57 DEGOV start with a delay" begin
+    sys, _ = load_case(raw_file, dyr_file)
+    gen = get_component(ThermalStandard, sys, "generator-102-1")
+    old = get_component(DynamicGenerator, sys, "generator-102-1")
+    remove_component!(sys, old)
+    governor = PSY.DEGOV(;
+        T1 = 0.01,
+        T2 = 0.02,
+        T3 = 0.2,
+        K = 18.0,
+        T4 = 0.25,
+        T5 = 0.1,
+        T6 = 0.2,
+        Td = 0.5,
+        P_ref = 0.0,
+    )
+    new = DynamicGenerator(;
+        name = get_name(old),
+        frequency_ref = get_frequency_ref(old),
+        synchronous_machine_dynamics = get_synchronous_machine_dynamics(old),
+        shaft = get_shaft(old),
+        excitation_system_dynamics = get_excitation_system_dynamics(old),
+        turbine_governor_dynamics = governor,
+        power_system_stabilizer_dynamics = get_power_system_stabilizer_dynamics(old),
+        base_power = get_base_power(old),
+    )
+    add_component!(sys, new, gen)
+    sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
+    @test sim.status == PSID.BUILT
+    x0 = copy(sim.x0_init)
+    ix = PSID.make_global_state_map(sim.inputs)[get_name(gen)][:x_a3]
+
+    # At rest the signal behind the delay is the present state, so the solve can move it.
+    inputs = sim.inputs
+    model = MassMatrixModel(inputs, sim.x0_init, PSID.SimCache)
+    jacobian = PSID._get_jacobian(sim)
+    matrix = Matrix(jacobian.Jv)
+    jacobian(matrix, x0)
+    residual(x) = (r = similar(x); PSID._get_model_closure(model, x0)(r, x); r)
+    step = zeros(length(x0))
+    step[ix] = 1e-6
+    column = (residual(x0 + step) - residual(x0 - step)) ./ 2e-6
+    @test maximum(abs, column) > 1e-3
+    @test isapprox(column, matrix[:, ix]; atol = 1e-6)
+
+    sim.x0_init[ix] -= 1e-3
+    sim.status = PSID.BUILD_IN_PROGRESS
+    PSID.refine_initial_condition!(sim, model, jacobian)
+    @test isapprox(sim.x0_init, x0; atol = 1e-6)
+end

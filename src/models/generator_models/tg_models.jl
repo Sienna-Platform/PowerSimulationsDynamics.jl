@@ -454,6 +454,8 @@ function get_delayed_value(h, t, delay, state, index)
         return h(nothing, t - delay; idxs = index)
     end
 end
+get_delayed_value(::RestHistory, t, delay, state, index) = state
+
 function mdl_tg_ode!(
     device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     output_ode::AbstractArray{<:ACCEPTED_REAL_TYPES},
