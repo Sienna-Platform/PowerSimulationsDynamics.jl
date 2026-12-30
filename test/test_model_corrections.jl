@@ -900,3 +900,23 @@ end
         @test minimum(toward_limit) < direction * x0[2] - 0.1
     end
 end
+
+@testset "Two parts of a unit cannot have a state with the same name" begin
+    governor = PSY.DEGOV(;
+        T1 = 0.05,
+        T2 = 0.5,
+        T3 = 0.05,
+        K = 1.0,
+        T4 = 5.0,
+        T5 = 0.2,
+        T6 = 0.1,
+        Td = 0.0,
+    )
+    # Three states of the exciter ST8C
+    governor.states[3:5] .= (:x_a1, :x_a2, :x_a3)
+    exciter = psse_controls("ST8C/ThreeBus_ST8C.dyr").avr
+    sys = frame_generator(; avr = exciter, tg = governor)
+    build() = Simulation(ResidualModel, sys, mktempdir(), (0.0, 1.0))
+    @test_throws IS.ConflictingInputsError build()
+    @test_throws "ST8C and DEGOV have states with the same name: x_a1, x_a2, x_a3" build()
+end

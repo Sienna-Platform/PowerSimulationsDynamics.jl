@@ -305,9 +305,25 @@ function _check_base_powers(sys::PSY.System)
     )
 end
 
+# The simulation finds a state of a unit by its name
+function _check_state_names(device::PSY.DynamicInjection)
+    states = PSY.get_states(device)
+    allunique(states) && return
+    repeated = unique(filter(state -> count(==(state), states) > 1, states))
+    parts = filter(
+        part -> !isdisjoint(PSY.get_states(part), repeated),
+        collect(_get_modeled_components(device)),
+    )
+    throw(
+        IS.ConflictingInputsError(
+            "In the unit $(PSY.get_name(device)), $(join(nameof.(typeof.(parts)), " and ")) have states with the same name: $(join(repeated, ", ")). The simulation finds a state by its name, so use another model for one of them.",
+        ),
+    )
+end
+
 """
 Throw an error when a unit has no dynamic model or a model that it cannot use, and when two dynamic
-models have the same name.
+models, or two states of one model, have the same name.
 """
 function _check_dynamic_models(sys::PSY.System)
     _check_base_powers(sys)
@@ -323,6 +339,7 @@ function _check_dynamic_models(sys::PSY.System)
     end
     for device in get_injectors_with_dynamics(sys)
         _check_device_pair(device, PSY.get_dynamic_injector(device))
+        _check_state_names(PSY.get_dynamic_injector(device))
     end
     without_model =
         filter(_needs_dynamic_model, collect(get_injection_without_dynamics(sys)))
