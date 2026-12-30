@@ -70,7 +70,7 @@ function get_output_sensitivity(
     outputs = Vector{ControlOutput}(outputs)
     _check_steps(max_step, substeps)
     times = _get_sample_times(saveat, get_tspan(sim))
-    columns = SensitivityColumn[_make_column(sim, p) for p in parameters]
+    columns = [_make_column(sim, p) for p in parameters]
     run = _make_sensitivity_run(sim, solver, outputs, times, max_step, substeps; kwargs...)
     values = zeros(length(times), length(outputs), length(parameters))
 

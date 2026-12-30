@@ -53,7 +53,6 @@ function _make_column(sim::Simulation, p::EventTime)
 end
 
 const SensitivityParameter = Union{DeviceParameter, EventTime}
-const SensitivityColumn = Union{DeviceColumn, TimeColumn}
 
 _to_parameter(p::SensitivityParameter) = p
 _to_parameter(p::Tuple) = DeviceParameter(p)
@@ -91,7 +90,7 @@ end
 """
 Move of a planned event for a move of the parameter by one: 0 or 1.
 """
-function _get_planned_move(column::SensitivityColumn, (; causes, start)::Phase)
+function _get_planned_move(column, (; causes, start)::Phase)
     moves = [_moves(column, cause) for cause in causes]
     allequal(moves) || _throw_same_time(start)
     return Float64(first(moves))

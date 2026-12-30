@@ -48,7 +48,7 @@ function get_loss_gradient(
     outputs = Vector{ControlOutput}(outputs)
     _check_steps(max_step, substeps)
     times = _get_sample_times(saveat, get_tspan(sim))
-    columns = SensitivityColumn[_make_column(sim, _to_parameter(p)) for p in parameters]
+    columns = [_make_column(sim, _to_parameter(p)) for p in parameters]
     run = _make_sensitivity_run(sim, solver, outputs, times, max_step, substeps; kwargs...)
     y = zeros(length(times), length(outputs))
     for phase in run.phases, samples in values(phase.samples), sample in samples
@@ -142,7 +142,7 @@ function _take_step_back!(
     h = t_next - t
     fill!(momentum, 0.0)
     for j in length(STAGE_TIMES):-1:1
-        _set_stage!(equations, solution, t, t_next, j)
+        t_stage = _set_stage!(equations, solution, t, t_next, j)
         weight = zeros(length(momentum))
         for l in (j + 1):length(STAGE_TIMES)
             weight .+= h * STAGE_WEIGHTS[l][j] .* μ[l]

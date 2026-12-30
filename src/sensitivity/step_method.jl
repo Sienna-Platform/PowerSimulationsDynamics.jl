@@ -113,7 +113,7 @@ function _set_state!(equations::StageEquations, solution, t)
 end
 
 """
-Move the equations to the stage number `stage` of a step, and factor its matrix.
+Move the equations to the stage number `stage` of a step, factor its matrix and return its time.
 """
 function _set_stage!(equations::StageEquations, solution, t0, t1, stage::Int)
     (; phase, mass, x, J, W, diagonal, entries, factors) = equations
@@ -127,7 +127,7 @@ function _set_stage!(equations::StageEquations, solution, t0, t1, stage::Int)
     view(values, entries) .= -h * STAGE_DIAGONAL .* SparseArrays.nonzeros(J)
     view(values, diagonal) .+= mass
     PNM.factor!(factors, W)
-    return
+    return t
 end
 
 """
