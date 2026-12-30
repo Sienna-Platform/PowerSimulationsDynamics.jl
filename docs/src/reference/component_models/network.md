@@ -70,6 +70,17 @@ Y_{mn} &+\!= \frac{-1}{a} \frac{1}{r+jx}
 
 The shunt location of the transformer divides ``g + jb`` between the two ends.
 
+## Merged Buses
+
+A line with `r = 0` and a series admittance of 1e4 per unit or more joins its two buses into one bus of the network.
+A closed switch, `DiscreteControlledACBranch`, with these values does the same, and a transformer never does.
+The merge is exact: the bus keeps the shunts of the branch, and each device keeps its place in the `System`.
+All buses keep their number in the results, in a [`BusFault`](@ref) and in the frequency measurement, and the merged buses have the same voltage.
+
+Such a branch has no current of its own.
+So an event on the branch, or a request for its flow, gives an error, and `all_lines_dynamic` keeps it static.
+To keep the buses apart, give the branch a reactance larger than 1e-4 per unit.
+
 ## Dynamic Branches
 
 A dynamic branch models the current of a branch with differential equations.

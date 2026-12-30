@@ -376,6 +376,7 @@ These corrections change the results of the model, or its start:
 
   - [Dynamic Branches](@ref): two-winding transformers, and buses without capacitance.
   - [`BusFault`](@ref): a three-phase fault with a clearing time, without a new admittance matrix.
+  - [Merged Buses](@ref): a line or a closed switch without impedance joins its buses, and the devices at both start and run.
   - [State Events](@ref): a perturbation that starts when a voltage, a current, a power or a state crosses a limit.
   - [`get_state_index`](@ref): the index of a state in the vector of all the states.
   - [`InputSignal`](@ref): a function of time on a control input.

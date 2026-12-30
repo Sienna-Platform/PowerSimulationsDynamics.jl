@@ -40,7 +40,7 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 - `definitions.jl`, `ports.jl`, `global_variables.jl`: constants, inner variables, status enum, and the states that each component reads.
 - `operating_point.jl`: `OperatingPoint`, the solved power flow with voltages by bus and powers by unit, and the checks of the dynamic models before a build.
 - `device_wrapper.jl`, `branch_wrapper.jl`: wrappers of PSY components with their indexes in the state vector.
-- `simulation_inputs.jl`: `SimulationInputs`, with the wrappers, the Ybus, the mass matrix and the index ranges.
+- `simulation_inputs.jl`: `SimulationInputs`, with the wrappers, the Ybus, the mass matrix and the index ranges. The bus lookup has every bus number, and merged buses share an index: count with `_count_buses` and name an index with `_get_first_numbers`, never with `length` or `findfirst`.
 - `simulation_model.jl`, `system_model.jl`: the formulations, and `SystemModel`, the function that the solver calls, with its inputs and its cache.
 - `frequency_reference.jl`: `ReferenceBus`, `ConstantFrequency` and `CenterOfInertia`, which give the speed of the network frame.
 - `algebraic_bus.jl`: buses without capacitance that connect dynamic branches.
