@@ -19,6 +19,36 @@ struct Phase{F, J}
     references::Set{Tuple{String, Symbol}}
 end
 
+function _make_phase(
+    inputs::SimulationInputs,
+    x_start::Vector{Float64},
+    start::Float64,
+    stop::Float64;
+    x_stop = x_start,
+    causes = EventCauses(),
+    resets = Int[],
+    references = Set{Tuple{String, Symbol}}(),
+)
+    model = MassMatrixModel(inputs, x_start, SimCache)
+    jacobian = JacobianFunctionWrapper(
+        MassMatrixModel(inputs, x_start, JacobianCache),
+        x_start,
+    )
+    f!(f, x, t) = model(f, x, inputs, t)
+    return Phase(
+        start,
+        stop,
+        x_start,
+        x_stop,
+        inputs,
+        f!,
+        jacobian,
+        causes,
+        resets,
+        references,
+    )
+end
+
 _throw_no_sensitivity(problem::String) =
     throw(IS.ConflictingInputsError("The simulation has no sensitivities: $problem."))
 
@@ -66,6 +96,8 @@ function _record_run(sim::Simulation, solver; kwargs...)
 end
 
 function _make_phases(sim::Simulation, recorded::Vector{RecordedPhase}, solution)
+    isempty(first(recorded).perturbations) ||
+        _throw_no_sensitivity("a perturbation is at its start")
     stops = [[phase.start for phase in recorded[2:end]]; last(solution.t)]
     references = Set{Tuple{String, Symbol}}()
     phases = Phase[]
@@ -75,24 +107,17 @@ function _make_phases(sim::Simulation, recorded::Vector{RecordedPhase}, solution
         foreach(pert -> _add_reference!(references, pert), phase.perturbations)
         x_start = solution(phase.start; continuity = :right)
         resets = isempty(phases) ? Int[] : _find_resets(last(phases), phase, x_start)
-        model = MassMatrixModel(inputs, x_start, SimCache)
-        jacobian = JacobianFunctionWrapper(
-            MassMatrixModel(inputs, x_start, JacobianCache),
-            x_start,
-        )
         push!(
             phases,
-            Phase(
-                phase.start,
-                stop,
-                x_start,
-                solution(stop; continuity = :left),
+            _make_phase(
                 inputs,
-                (f, x, t) -> model(f, x, inputs, t),
-                jacobian,
-                phase.causes,
+                x_start,
+                phase.start,
+                stop;
+                x_stop = solution(stop; continuity = :left),
+                causes = phase.causes,
                 resets,
-                copy(references),
+                references = copy(references),
             ),
         )
     end

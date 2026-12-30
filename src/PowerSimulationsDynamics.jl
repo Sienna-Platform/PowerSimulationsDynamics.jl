@@ -93,6 +93,9 @@ export get_setpoints
 export get_solution
 export DeviceParameter
 export get_device_parameters
+export get_loss_gradient
+export get_output_sensitivity
+export OutputSensitivity
 export get_parameter_values
 export set_parameter_values!
 export is_valid
@@ -247,6 +250,9 @@ include("post_processing/post_proc_frequency.jl")
 #Sensitivities
 include("sensitivity/device_parameters.jl")
 include("sensitivity/recorded_run.jl")
+include("sensitivity/step_method.jl")
+include("sensitivity/output_sensitivity.jl")
+include("sensitivity/loss_gradient.jl")
 
 #Utils
 include("utils/psy_utils.jl")

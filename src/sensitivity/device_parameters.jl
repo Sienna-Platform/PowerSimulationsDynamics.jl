@@ -26,6 +26,7 @@ struct DeviceParameter
 end
 DeviceParameter(p::Tuple{AbstractString, Symbol, Symbol}) = DeviceParameter(p...)
 DeviceParameter(p::Tuple{AbstractString, Symbol}) = DeviceParameter(p[1], nothing, p[2])
+Base.convert(::Type{DeviceParameter}, p::Tuple) = DeviceParameter(p)
 
 _describe(p::DeviceParameter) =
     join((repr(p.device), repr.(filter(!isnothing, (p.component, p.parameter)))...), ", ")
@@ -52,7 +53,8 @@ function _get_data(component)
     data = Pair{Symbol, Any}[]
     for name in fieldnames(typeof(component))
         if name == :base_machine
-            append!(data, _get_data(getfield(component, name)))
+            base = _get_data(getfield(component, name))
+            append!(data, filter(!=(:ext) ∘ first, base))
         elseif !_is_derived(name)
             push!(data, name => getfield(component, name))
         end
@@ -94,10 +96,12 @@ function _find_parameter(device::PSY.DynamicInjection, p::DeviceParameter)
 end
 
 function _find_dynamic_device(sys::PSY.System, name::String)
-    device = PSY.get_component(PSY.DynamicInjection, sys, name)
-    isnothing(device) || return device
-    names = PSY.get_name.(PSY.get_components(PSY.DynamicInjection, sys))
-    return _throw_not_found("Dynamic device", name, names)
+    # A dynamic device is not always a component of the system, but its static one always is.
+    devices = PSY.get_dynamic_injector.(PSY.get_components(PSY.StaticInjection, sys))
+    filter!(!isnothing, devices)
+    ix = findfirst(device -> PSY.get_name(device) == name, devices)
+    isnothing(ix) && _throw_not_found("Dynamic device", name, PSY.get_name.(devices))
+    return devices[ix]
 end
 
 function _get_value(device::PSY.DynamicInjection, p::DeviceParameter)::Float64
@@ -105,13 +109,33 @@ function _get_value(device::PSY.DynamicInjection, p::DeviceParameter)::Float64
     return last(data[findfirst(==(p.parameter) ∘ first, data)])
 end
 
+_get_ext_owner(component) = component
+_get_ext_owner(
+    machine::Union{
+        PSY.RoundRotorExponential,
+        PSY.RoundRotorQuadratic,
+        PSY.SalientPoleExponential,
+        PSY.SalientPoleQuadratic,
+    },
+) = PSY.get_base_machine(machine)
+
+"""
+A device or component of the same type with other `data`.
+"""
+function _rebuild(old, data)
+    new = Base.typename(typeof(old)).wrapper(; data...)
+    # The constructor of a machine with saturation does not take it.
+    owner = _get_ext_owner(old)
+    owner === old || PSY.set_ext!(_get_ext_owner(new), PSY.get_ext(owner))
+    return new
+end
+
 """
 Set a parameter and the data that follow from it.
 """
 function _set_value!(device::PSY.DynamicInjection, p::DeviceParameter, value::Float64)
     old = _find_parameter(device, p)
-    constructor = Base.typename(typeof(old)).wrapper
-    new = constructor(; _get_data(old)..., p.parameter => value)
+    new = _rebuild(old, [_get_data(old); p.parameter => value])
     if isnothing(p.component)
         for name in fieldnames(typeof(device))
             name == :internal || setfield!(device, name, getfield(new, name))
@@ -217,10 +241,16 @@ struct DeviceColumn
     x0::Vector{Float64}
     mass::Vector{Float64}
     step::Float64
+    # Place of the device in the list of dynamic injectors
+    index::Int
+    # Equations that contain the parameter: those of the states, the current balance of the bus, and
+    # the one of the center of inertia if it is one of the inertias
+    rows::Vector{Int}
 end
 
 function _make_column(sim::Simulation, p::DeviceParameter)
-    value = _get_value(get_device(_find_wrapper(get_simulation_inputs(sim), p.device)), p)
+    inputs = get_simulation_inputs(sim)
+    value = _get_value(get_device(_find_wrapper(inputs, p.device)), p)
     (iszero(value) || !isfinite(value)) && throw(
         IS.ConflictingInputsError(
             "The parameter ($(_describe(p))) is $(iszero(value) ? "zero" : value). A sensitivity needs a value that is finite and not zero.",
@@ -239,6 +269,10 @@ function _make_column(sim::Simulation, p::DeviceParameter)
         end
     end
     difference(a, b) = (a .- b) ./ 2step
+    rows = get_element_ix(up, inputs)
+    center = get_inertia_center(inputs)
+    inertias(wrapper) = [speed.inertia for speed in _get_frame_speeds(wrapper)]
+    isnothing(center) || inertias(up) == inertias(down) || push!(rows, center.ix)
     return DeviceColumn(
         p,
         up,
@@ -246,6 +280,8 @@ function _make_column(sim::Simulation, p::DeviceParameter)
         difference(x_up, x_down),
         difference(m_up, m_down),
         step,
+        findfirst(w -> PSY.get_name(w) == p.device, get_dynamic_injectors(inputs)),
+        rows,
     )
 end
 

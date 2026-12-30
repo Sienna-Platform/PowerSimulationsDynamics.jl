@@ -52,6 +52,7 @@ struct ControlOutput
     signal::Symbol
 end
 ControlOutput(output::Tuple{AbstractString, Symbol}) = ControlOutput(output...)
+Base.convert(::Type{ControlOutput}, output::Tuple) = ControlOutput(output)
 
 function _with_input_offset(f, wrapper::DynamicWrapper, signal::Symbol, step::Float64)
     offsets = get_input_offsets(wrapper)
