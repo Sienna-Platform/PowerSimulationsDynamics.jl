@@ -79,7 +79,8 @@ function _read_operating_point(
     constant_power_loads::Bool,
 )
     _check_power_flow(data)
-    bus_lookup = PF.get_bus_lookup(data)
+    bus_lookup =
+        _complete_lookup(PF.get_bus_lookup(data), PF.get_network_reduction_data(data))
     magnitudes = PF.get_bus_magnitude(data)
     angles = PF.get_bus_angles(data)
     voltages = Dict{Int, Tuple{Float64, Float64}}()

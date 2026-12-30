@@ -139,8 +139,9 @@ Whether `data` of `sys` scales loads with the voltage. A switched shunt does not
 """
 function _scales_loads_with_voltage(data::PF.PowerFlowData, sys::PSY.System)
     isempty(_get_voltage_dependent_loads(sys)) && return false
-    bus_lookup = PF.get_bus_lookup(data)
-    shunts = zeros(length(bus_lookup), 2)
+    bus_lookup =
+        _complete_lookup(PF.get_bus_lookup(data), PF.get_network_reduction_data(data))
+    shunts = zeros(_count_buses(bus_lookup), 2)
     for shunt in PSY.get_available_components(PSY.SwitchedAdmittance, sys)
         # `data` has all the buses of the System, or the simulation does not accept it
         bus_ix = bus_lookup[PSY.get_number(PSY.get_bus(shunt))]

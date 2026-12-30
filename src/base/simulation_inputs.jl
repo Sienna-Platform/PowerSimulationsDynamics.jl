@@ -115,9 +115,9 @@ mutable struct SimulationInputs
         op::OperatingPoint,
         dynamic_branches::Vector{PSY.ACTransmission},
     ) where {T <: FrequencyReference}
-        n_buses = get_n_buses(sys)
         Ybus, lookup, network_reduction_data, static_elements =
             _get_ybus(sys, dynamic_branches)
+        n_buses = _count_buses(lookup)
         network_elements = Dict(
             ix => [NetworkElement(e, lookup, network_reduction_data) for e in elements]
             for (ix, elements) in static_elements
@@ -436,7 +436,7 @@ function _wrap_dynamic_branches(
     lookup::Dict{Int, Int},
     network_reduction_data::PNM.NetworkReductionData,
 )
-    branches_start = 2 * get_n_buses(sys) + 1
+    branches_start = 2 * _count_buses(lookup) + 1
     branches_count = 1
     sys_base_power = PSY.get_base_power(sys)
     sys_base_freq = PSY.get_frequency(sys)
@@ -545,7 +545,7 @@ function _clear_rounding!(
     lookup::Dict{Int, Int},
     static_elements::Dict{Int, Vector{Any}},
 )
-    n = length(lookup)
+    n = _count_buses(lookup)
     for branch in dynamic_branches
         arc = PSY.get_arc(branch)
         buses =
@@ -558,15 +558,28 @@ function _clear_rounding!(
     return
 end
 
+"""
+Add to `lookup` the buses that a branch without impedance joins to another bus. The network has
+one bus for them, so they have the index of that bus.
+"""
+function _complete_lookup(lookup::Dict{Int, Int}, nr::PNM.NetworkReductionData)
+    joined = Dict(
+        number => lookup[kept] for (number, kept) in PNM.get_reverse_bus_search_map(nr)
+    )
+    return merge(lookup, joined)
+end
+
+_count_buses(lookup::Dict{Int, Int}) = maximum(values(lookup))
+
 # Dynamic branches leave the static Ybus here, and nowhere else.
 function _get_ybus(sys::PSY.System, dynamic_branches::Vector{PSY.ACTransmission})
     Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
-    lookup = Ybus_.lookup[1]
     network_reduction_data = PNM.get_network_reduction_data(Ybus_)
+    lookup = _complete_lookup(Ybus_.lookup[1], network_reduction_data)
     static_elements =
         _get_static_elements(sys, dynamic_branches, lookup, network_reduction_data)
     if isempty(PSY.get_components(PSY.ACBranch, sys))
-        n_buses = get_n_buses(sys)
+        n_buses = _count_buses(lookup)
         ybus_rectangular =
             SparseArrays.SparseMatrixCSC{Float32, Int}(zeros(2 * n_buses, 2 * n_buses))
     else

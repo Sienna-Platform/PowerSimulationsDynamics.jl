@@ -155,7 +155,7 @@ function ybus_update!(
     arc = PSY.get_arc(branch)
     from = lookup[PSY.get_number(PSY.get_from(arc))]
     to = lookup[PSY.get_number(PSY.get_to(arc))]
-    n = length(lookup)
+    n = _count_buses(lookup)
     for (row, col, Y) in
         ((from, from, Y11), (to, from, Y12), (from, to, Y21), (to, to, Y22))
         ybus[row, col] += real(Y)
@@ -255,7 +255,7 @@ end
 
 function CompleteNetwork(ybus::PNM.Ybus)
     nr = PNM.get_network_reduction_data(ybus)
-    lookup = ybus.lookup[1]
+    lookup = _complete_lookup(ybus.lookup[1], nr)
     maps = (
         PNM.get_reverse_direct_branch_map(nr),
         PNM.get_reverse_parallel_branch_map(nr),
