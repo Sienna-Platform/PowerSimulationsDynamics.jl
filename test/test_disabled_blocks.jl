@@ -84,6 +84,15 @@ end
 
     @test execute!(sim, solver; abstol = 1e-9, reltol = 1e-8) == PSID.SIMULATION_FINALIZED
     results = read_results(sim)
+    for get_series in
+        (get_field_voltage_series, get_pss_output_series, get_mechanical_torque_series)
+        @test all(isfinite, last(get_series(results, BLOCK_UNIT)))
+    end
+    @test_throws IS.ConflictingInputsError get_state_index(sim, BLOCK_UNIT, :no_state)
+    @test_throws "State no_state not found" get_state_series(
+        results,
+        (BLOCK_UNIT, :no_state),
+    )
     for state in disabled
         reason = "The block of $state is disabled: "
         @test_throws reason get_state_series(results, (BLOCK_UNIT, state))

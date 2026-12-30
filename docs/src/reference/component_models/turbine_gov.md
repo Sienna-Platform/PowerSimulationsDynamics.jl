@@ -316,7 +316,7 @@ There is no dead band and no valve curve, as in the PSS/E model.
 
 ## GGOV1 [`PowerSystems.GeneralGovModel`](@extref)
 
-The General Electric general governor and turbine, with 10 states, and one more for its acceleration limiter.
+The General Electric general governor and turbine, with nine states, and one more for its acceleration limiter.
 A low value select takes the smallest of the speed control, the load limiter and the acceleration limiter.
 Equations checked against public block diagrams.
 
@@ -329,10 +329,9 @@ T_{d,gov} \dot{x}_{g1} &= -\left(\frac{K_{d,gov}}{T_{d,gov}} e + x_{g1}\right) \
 T_b \dot{x}_{g4} &= \left(1 - \frac{T_c}{T_b}\right) K_{turb} (W_f(t - T_{eng}) - W_{fnl}) - x_{g4} \tag{12e} \\
 T_{f,load} \dot{x}_{g5} &= x_{g9} + \frac{T_{sa}}{T_{sb}} W_h - x_{g5} \tag{12f} \\
 \dot{x}_{g6} &= \frac{K_{i,load}}{K_{p,load}} (f_{sr} - x_{g6}) \tag{12g} \\
-\dot{x}_{g7} &= 0 \tag{12h} \\
-T_a \dot{x}_{g8} &= \Delta\omega - x_{g8} \tag{12i} \\
-T_{sb} \dot{x}_{g9} &= \left(1 - \frac{T_{sa}}{T_{sb}}\right) W_h - x_{g9} \tag{12j} \\
-T_l \dot{x}_{g10} &= f_{sel} - x_{g10} \tag{12k}
+T_a \dot{x}_{g8} &= \Delta\omega - x_{g8} \tag{12h} \\
+T_{sb} \dot{x}_{g9} &= \left(1 - \frac{T_{sa}}{T_{sb}}\right) W_h - x_{g9} \tag{12i} \\
+T_l \dot{x}_{g10} &= f_{sel} - x_{g10} \tag{12j}
 \end{align}
 ```
 
@@ -342,7 +341,7 @@ with
 \begin{align*}
 \Delta\omega &= \omega - 1.0 \\
 c &= \frac{S_{machine}}{T_{rate}} \\
-e &= \text{clamp}\left(\text{deadband}(P_{ref} + x_{g7} - \Delta\omega - R \, s, -db, db), e_{min}, e_{max}\right) \\
+e &= \text{clamp}\left(\text{deadband}(P_{ref} - \Delta\omega - R \, s, -db, db), e_{min}, e_{max}\right) \\
 s &= \begin{cases} P_e & R_{select} = 1 \\ x_{g3} & R_{select} = -1 \\ 0 & R_{select} = 0 \end{cases} \\
 f_{srn} &= K_{p,gov} e + \frac{K_{d,gov}}{T_{d,gov}} e + x_{g1} + x_{g2} \\
 f_{srt} &= \min\left(1, K_{p,load} \left(\frac{L_{dref}}{K_{turb}} + W_{fnl} - x_{g5}\right) + x_{g6}\right) \\
@@ -380,9 +379,9 @@ f_{sra}(t) = f_{sel}(t - \Delta t) + K_a \Delta t (A_{set} - a(t))
 
 A solver with a variable step has no such ``\Delta t``.
 Here the lag ``x_{g10}`` takes the place of the signal one step ago, with the time constant ``T_l`` = 1 ms in the place of ``\Delta t``.
-While the limiter acts, ``f_{sel} = f_{sra}``, so equation (12k) gives ``\dot{x}_{g10} = K_a (A_{set} - a)`` for each ``T_l``, and the result does not depend on the steps of the solver.
+While the limiter acts, ``f_{sel} = f_{sra}``, so equation (12j) gives ``\dot{x}_{g10} = K_a (A_{set} - a)`` for each ``T_l``, and the result does not depend on the steps of the solver.
 
-  - The state `:x_g10` comes after the 10 states of the data. Without the limiter, for `Ka = 0` or `A_set = 0`, the simulation does not add it. Neither of them can be negative.
+  - The state `:x_g10` comes after the states of the data. Without the limiter, for `Ka = 0` or `A_set = 0`, the simulation does not add it. Neither of them can be negative.
   - The lag makes the limiter late by about 1 ms. Against the exact limiter this changes the power by up to 0.0001 pu after a step of the reference and 0.0025 pu after a fault next to the unit.
   - At rest the limiter has a margin of only ``K_a T_l A_{set}``, 0.0001 pu with the usual data. So it acts in each event that raises the fuel signal faster than ``K_a (A_{set} - a)``, also a small one. With the usual data, a step of 0.02 of ``P_{ref}`` with ``R_{open} = 1`` gives up to 0.16 pu less power than without the limiter.
   - The linear model leaves the limiter out, because it does not act at rest. The state adds one eigenvalue of ``-1 / T_l`` = -1000, which moves no other state.
@@ -390,7 +389,7 @@ While the limiter acts, ``f_{sel} = f_{sra}``, so equation (12k) gives ``\dot{x}
 ## GGOV3 `PowerSystems.GGOV3`
 
 GGOV1 with more blocks: a filter for the speed, a second lead-lag in the turbine, and the supervisory control.
-Equations (12a) to (12k) apply, with these changes:
+Equations (12a) to (12j) apply, with these changes:
 
 ```math
 \begin{align}
@@ -404,6 +403,7 @@ with
 
 ```math
 \begin{align*}
+e &= \text{clamp}\left(\text{deadband}(P_{ref} + x_{g7} - \Delta\omega - R \, s, -db, db), e_{min}, e_{max}\right) \\
 y_{11} &= x_{g11} + \frac{T_{cd}}{T_{bd}} (W_f - W_{fnl}) \\
 P_m &= x_{g4} + \frac{T_c}{T_b} K_{turb} y_{11} - \max(D_m, 0) \Delta\omega \\
 \Delta\omega &= \text{clamp}\left(\omega - 1 - (1 - k_{band}) \, \text{clamp}(\omega - 1, b_{min}, b_{max}), \omega_{min}, \omega_{max}\right)
@@ -411,7 +411,7 @@ P_m &= x_{g4} + \frac{T_c}{T_b} K_{turb} y_{11} - \max(D_m, 0) \Delta\omega \\
 ```
 
 ``k_{band}`` is `band_gain`, the limits ``b`` are `speed_band`, and the limits of ``\Delta\omega`` are `speed_lim`.
-``x_{g7}`` has the non-windup limits ``\pm 1.1 R``.
+``x_{g7}`` has the non-windup limits ``\pm 1.1 R``. With `Ki_mw = 0` the supervisory control is a [disabled block](@ref "Disabled Blocks"), so there is no state ``x_{g7}``.
 
   - With `speed_lim = (0, 0)`, the speed has no limits.
   - The initialization sets `P_mw_set` to the electric power at the start.
