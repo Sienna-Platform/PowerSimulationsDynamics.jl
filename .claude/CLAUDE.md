@@ -58,6 +58,7 @@ The include order in `src/PowerSimulationsDynamics.jl` is authoritative: a type 
 - `trust_region.jl`: the nonlinear solver of the refinement and of the events. The start of each device is a closed form.
 - `caches.jl`, `jacobian.jl`: buffers for `Float64` and dual numbers, and the Jacobian.
 - `small_signal.jl`, `sparse_modes.jl`, `linear_model.jl`: eigenvalues, participation factors, `linearize` and `frequency_response`.
+- `run_recorder.jl`: the model after each event of a run and the cause of the event. Only the sensitivities use it.
 - `model_validation.jl`: `is_valid`, the checks of the data of one device.
 - `simulation_results.jl`: `SimulationResults` and the public series getters.
 
@@ -66,6 +67,7 @@ The other folders:
 - `src/models/`: the equations. `system.jl` has the functions of the whole model, `device.jl` one `device!` for each type of injector, and `generator_models/` and `inverter_models/` one file for each kind of component. `common_controls.jl` has the control blocks.
 - `src/initialization/`: the start values, with the same division as `src/models/`.
 - `src/post_processing/`: currents, powers and frequencies from the saved states.
+- `src/sensitivity/`: derivatives of a finished run. `recorded_run.jl` has its phases between events, `device_parameters.jl` the parameters, `step_method.jl` the steps, `moving_events.jl` the events that move with a parameter, `output_sensitivity.jl` the forward direction and `loss_gradient.jl` its transpose. A change of a forward step also needs its transpose. A new event that holds a value of the state needs a method of `_holds_state`.
 - `src/utils/`: functions for PSY and PF data, printing and logging.
 
 ## Public API
@@ -78,6 +80,7 @@ All exports are in the main module file.
 - Perturbations of the network: `NetworkSwitch`, `BusFault`, `BranchTrip`, `BranchImpedanceChange`.
 - Perturbations of devices: `ControlReferenceChange`, `SourceBusVoltageChange`, `GeneratorTrip`, `LoadTrip`, `LoadChange`, `PerturbState`.
 - Signals and state events: `InputSignal` with a `ControlInput`, and `StateEvent`.
+- Sensitivities: `get_output_sensitivity`, `OutputSensitivity`, `get_loss_gradient`, `DeviceParameter`, `EventTime`, `get_device_parameters`, `get_parameter_values`, `set_parameter_values!`.
 - Analysis: `small_signal_analysis`, `summary_eigenvalues`, `summary_participation_factors`, `summary_mode_shape`, `linearize`, `LinearModel`, the accessors of both results (`get_eigenvalues`, `get_state_matrix`, ...), `ControlOutput`, `frequency_response`, `get_final_operating_point`, `get_jacobian`.
 - Results: the `get_*_series` functions, the `get_*_branch_flow` functions, `get_state_event_times`, `get_loss_of_synchronism`, `get_setpoints`, `get_solution`, `read_initial_conditions`, `show_states_initial_value`, `show_states_final_value`.
 - Loads: `transform_load_to_constant_impedance`, `transform_load_to_constant_current`, `transform_load_to_constant_power`.
