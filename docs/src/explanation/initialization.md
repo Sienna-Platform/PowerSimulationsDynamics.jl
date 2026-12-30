@@ -72,6 +72,16 @@ cannot come closer.
 
 ![Initialization of the system](../assets/sys_init.svg)
 
+## Disabled Blocks
+
+A block that the data of a stabilizer, an exciter or a governor turns off has no states and no equations in the simulation.
+For example, `T7 = 0` in a `PSS2B` turns off a lag, and `K_ir = 0` in an `ESST4B` turns off an integrator.
+The results do not show these states, and a request for one gives an error with the data that turned it off.
+So two units with the same model can have different states.
+After a change of this data, start again from the power flow and not from the states of an earlier run.
+
+A low pass filter with a time constant of zero keeps its state, because its equation still gives the output.
+
 ## Initialization of the Synchronous Machines
 
 The initialization of Synchronous Machines is standard in power systems and follows the scheme

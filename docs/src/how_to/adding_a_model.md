@@ -386,6 +386,8 @@ To turn this prototype into a real contribution:
  2. **PowerSimulationsDynamics** — move the three methods into
     `src/models/generator_models/avr_models.jl` and
     `src/initialization/generator_components/init_avr.jl`.
+    If the data can turn off a block, add a method of `_get_disabled_blocks` in
+    `src/base/disabled_blocks.jl`, and read and write the states through `LocalStates`.
  3. **Tests** — add a validation case (see `test/test_case26_SEXS.jl` for the pattern):
     initialization, small-signal eigenvalues, and a transient compared against a reference.
  4. **Docs** — document the model in `docs/src/reference/component_models/avr.md`.

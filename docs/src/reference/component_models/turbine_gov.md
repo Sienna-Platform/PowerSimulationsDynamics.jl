@@ -363,7 +363,7 @@ The governor is in per unit of the turbine rating `T_rate`, in MW. With `T_rate 
   - ``P_{ref}`` is the droop signal ``s`` times ``R``. The initialization sets it.
   - ``P_{\text{elec}}`` is the electrical power at the terminals, per unit of the machine.
   - The acceleration limiter does not act at rest. See [Acceleration Limiter](@ref).
-  - The model has no supervisory control, so `Ki_mw` must be zero and ``x_{g7}`` stays at zero. This gives an eigenvalue of zero.
+  - The model has no supervisory control, so `Ki_mw` must be zero. The control is a [disabled block](@ref "Disabled Blocks"), so there is no state ``x_{g7}``.
   - `Rselect = -2`, the droop from the governor output, is not available.
   - `R_lim` has no effect.
   - `T_act`, `K_turb` and `Ta` must be positive. `Tpelec` and `Tf_load` can be zero. `Td_gov`, `Tb` and `Tsb` can be zero if `Kd_gov`, `Tc` and `Tsa` are zero.

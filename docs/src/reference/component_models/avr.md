@@ -442,7 +442,7 @@ with ``V_{in} = V_{ref} + V_s - V_m``, ``V_f = E_{fd}`` and ``S`` as in IEEET1.
 ``x_i`` has no limit in this form, so it winds up while ``V_r`` is at a limit.
 
   - `Kd > 0` needs `Td > 0`, and `Ki = 0` needs `Kp > 0`.
-  - `Ki = 0` keeps ``x_i`` at zero, and gives an eigenvalue of zero.
+  - With `Ki = 0` the integrator is a [disabled block](@ref "Disabled Blocks"), so there is no state ``x_i``.
   - The GE and IEEE forms of this exciter use the same parameter names with another diagram. Their data does not fit this model.
 
 ## Excitation System ESST4B [`PowerSystems.ESST4B`](@extref)
@@ -477,7 +477,7 @@ The division in ``V_f`` solves the algebraic loop of the inner regulator with th
 
 ``V_{r1}`` and ``V_m`` hold while the output of their regulator is at a limit and their input pushes it out.
 
-  - `K_ir = 0` needs `K_pr > 0`, and `K_im = 0` needs `K_pm > 0`. The unused state stays at zero, and gives an eigenvalue of zero.
+  - `K_ir = 0` needs `K_pr > 0`, and `K_im = 0` needs `K_pm > 0`. An integrator without a gain is a [disabled block](@ref "Disabled Blocks"), so it has no state.
   - ``K_g V_f`` has no upper limit.
 
 ## Excitation System EXAC1A [`PowerSystems.EXAC1A`](@extref)
