@@ -114,9 +114,9 @@ end
 Move of the time of the event at the start of a phase, for each of the columns.
 """
 function _get_moves(phase::Phase, columns, moves)
+    planned = [_get_planned_move(column, phase) for column in columns]
     crossing = _find_crossing(phase)
-    isnothing(crossing) || return moves[crossing]
-    return [_get_planned_move(column, phase) for column in columns]
+    return isnothing(crossing) ? planned : planned .+ moves[crossing]
 end
 
 function _save_moves!(moves, S, phase::PhaseSteps, columns, t)

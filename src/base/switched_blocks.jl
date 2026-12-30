@@ -166,6 +166,8 @@ _find_sides(component, measured, sides, t) = _find_sides(component, measured, si
 # Times when these sides end without a crossing. The solver stops there, from the turn to these
 # sides, so the sides at the start of a run have none.
 _get_end_times(component, sides) = ()
+# Parameters with the delays to these times, in the same order
+_get_delays(component) = ()
 
 # Sides that have a margin. A block can keep a value after them, such as a held output.
 _get_flags(component, sides) = sides

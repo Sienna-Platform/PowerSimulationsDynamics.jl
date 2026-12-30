@@ -86,12 +86,10 @@ function _get_gradient(run::SensitivityRun, columns, loss_slope::Matrix{Float64}
         end
         if phase !== first(run.phases)
             pull = LinearAlgebra.dot(momentum, phase.jump)
+            gradient .+= pull .* [_get_planned_move(c, phase.phase) for c in columns]
             crossing = _find_crossing(phase.phase)
-            if isnothing(crossing)
-                gradient .+= pull .* [_get_planned_move(c, phase.phase) for c in columns]
-            else
-                pulls[crossing] = get(pulls, crossing, 0.0) + pull
-            end
+            isnothing(crossing) ||
+                (pulls[crossing] = get(pulls, crossing, 0.0) + pull)
         end
         state[phase.phase.resets] .= 0.0
     end

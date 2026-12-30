@@ -708,6 +708,7 @@ _get_flags(::PSY.RECurrentControlD, ::VoltageLogic) = (true, false, false, true)
 
 _get_end_times(::PSY.RECurrentControlD, logic::VoltageLogic) =
     (logic.block_end, logic.Iq_end, logic.Ip_end)
+_get_delays(::PSY.RECurrentControlD) = (:T_blk, :T_hld, :T_hld2)
 
 # Only a change of the logic needs the commands.
 _measure(wrapper::DynamicWrapper, ::PSY.RECurrentControlD, inputs, x) = (

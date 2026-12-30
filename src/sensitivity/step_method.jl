@@ -37,7 +37,9 @@ function _get_step_times(
         inner = filter(t -> a + MIN_STEP < t < b - MIN_STEP, solution.t)
         for t in [unique(inner); b]
             t0 = last(times)
-            n = max(substeps, ceil(Int, (t - t0) / max_step))
+            # The parts of a step as short as a rounding error can have no length.
+            is_short = t - t0 <= SAME_TIME
+            n = is_short ? 1 : max(substeps, ceil(Int, (t - t0) / max_step))
             append!(times, t0 .+ (t - t0) .* (1:(n - 1)) ./ n)
             push!(times, t)
         end
@@ -202,7 +204,8 @@ _get_local_derivative(column, (; phase, x, f, mass)::StageEquations) =
 ################################### Outputs at the samples ##################################
 
 """
-The functions of the outputs in one phase of a run. A device has zero outputs after its trip.
+The functions of the outputs in one phase of a run. A device has zero outputs after its trip, and so
+does a part of the network without a source.
 """
 function _make_outputs(sim::Simulation, (; inputs, x_start, start)::Phase, outputs)
     count_changes() = count(<=(start) ∘ first, sim.event_queue.made)
@@ -210,9 +213,12 @@ function _make_outputs(sim::Simulation, (; inputs, x_start, start)::Phase, outpu
         PSY.get_name(w) for
         w in get_dynamic_injectors(inputs) if get_connection_status(w) < 1.0
     )
+    held = first.(get_network_islands(inputs).held)
+    no_output = OutputFunction(x -> zero(eltype(x)), Int[])
     return map(outputs) do output
-        output.component in tripped && return OutputFunction(x -> zero(eltype(x)), Int[])
-        return _output_function(sim, x_start, output, inputs, count_changes)
+        output.component in tripped && return no_output
+        active = _output_function(sim, x_start, output, inputs, count_changes)
+        return isempty(setdiff(active.ix, held)) ? no_output : active
     end
 end
 

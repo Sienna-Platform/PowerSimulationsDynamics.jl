@@ -30,12 +30,27 @@ mutable struct Crossing
     const condition::Union{StateEvent, BlockLimit}
 end
 
-const EventCauses = Vector{Union{PlannedChange, Crossing}}
+"""
+The end of a timer of a block. It moves with the `cause` of its start and with the parameter `delay`
+of the device.
+"""
+struct DelayedCause
+    cause::Union{PlannedChange, Crossing, DelayedCause}
+    device::String
+    delay::Symbol
+end
+
+const EventCauses = Vector{Union{PlannedChange, Crossing, DelayedCause}}
+
+# Events this close are at the same time, in seconds. Only rounding errors separate them.
+const SAME_TIME = 1e-12
 
 """
-What a run does from one event to the next one. `inputs` is a copy.
+What a run does from one event to the next one. `inputs` is a copy. The event at its start can be
+several ones at the same time, from `first_event` to `start`.
 """
 struct RecordedPhase
+    first_event::Float64
     start::Float64
     inputs::SimulationInputs
     causes::EventCauses
@@ -93,22 +108,21 @@ end
 _record_start!(::Nothing, inputs, t) = nothing
 function _record_start!(recorder::RunRecorder, inputs::SimulationInputs, t)
     causes = EventCauses([PlannedChange(t, nothing)])
-    push!(recorder.phases, RecordedPhase(t, _copy_inputs(inputs), causes, []))
+    push!(recorder.phases, RecordedPhase(t, t, _copy_inputs(inputs), causes, []))
     return
 end
 
-# In an event, the cause of the event is the cause of all that follows from it. A crossing cannot
-# be at the start of the run.
-function _get_causes(find_condition, recorder::RunRecorder, t)
-    isempty(recorder.causes) || return copy(recorder.causes)
-    t == first(recorder.phases).start && return copy(first(recorder.phases).causes)
-    return EventCauses([Crossing(t, find_condition())])
-end
-
-# The condition of a state event became true.
+# The condition of a state event became true. In an event, the cause of the event is the cause of all
+# that follows from it. A crossing cannot be at the start of the run.
 _record_timer!(::Nothing, active, t) = nothing
 function _record_timer!(recorder::RunRecorder, active::ActiveStateEvent, t)
-    recorder.timers[active] = _get_causes(() -> active.event, recorder, t)
+    recorder.timers[active] = if !isempty(recorder.causes)
+        copy(recorder.causes)
+    elseif t == first(recorder.phases).start
+        copy(first(recorder.phases).causes)
+    else
+        EventCauses([Crossing(t, active.event)])
+    end
     return
 end
 
@@ -120,12 +134,17 @@ _record_action!(recorder::RunRecorder, active::ActiveStateEvent) =
 _is_number(::Float64) = true
 _is_number(::Any) = false
 
+_get_time_fields(::Perturbation) = (:time,)
+_get_time_fields(::BusFault) = (:time, :clearing_time)
+_get_time_fields(::Union{InputSignal, StateEvent}) = ()
+
 # Step in the time of an action, in seconds
 const ACTION_TIME_STEP = 1e-4
 
 """
 How the perturbation number `ix` of an action moves with the time `t` of the action: the slope of the
-time of its `change`. The other data must not change, because the sensitivities do not follow them.
+time of its `change`. The data that are not a time must stay, because the sensitivities do not follow
+them.
 """
 function _get_action_slope(event::StateEvent, ix::Int, (change_time, _, now), t)
     later = vcat(event.action(t + ACTION_TIME_STEP))[ix]
@@ -133,8 +152,8 @@ function _get_action_slope(event::StateEvent, ix::Int, (change_time, _, now), t)
     for name in fieldnames(typeof(now))
         a, b = getfield(now, name), getfield(later, name)
         _is_number(a) && a != b || continue
-        a ≈ change_time || return NaN
-        slope = round((b - a) / ACTION_TIME_STEP; digits = 6)
+        name in _get_time_fields(now) || return NaN
+        a ≈ change_time && (slope = round((b - a) / ACTION_TIME_STEP; digits = 6))
     end
     return slope
 end
@@ -180,25 +199,29 @@ _record_turn!(::Nothing, wrapper, component, sides, t) = nothing
 function _record_turn!(recorder::RunRecorder, wrapper::DynamicWrapper, component, sides, t)
     old = _get_sides(wrapper, component)
     ended = filter(end_time -> _has_ended(end_time, t), _get_end_times(component, old))
-    if isempty(ended)
-        causes = _get_causes(recorder, t) do
-            blocks = _get_switched_components(get_device(wrapper))
-            block = findfirst(==(component), blocks)
-            crossed = findfirst(==(component) ∘ first, recorder.crossed)
-            isnothing(crossed) && push!(
-                recorder.problems,
-                "a $(nameof(typeof(component))) of $(PSY.get_name(wrapper)) turned at $t s without a crossing",
-            )
-            limit = isnothing(crossed) ? 0 : last(recorder.crossed[crossed])
-            return BlockLimit(PSY.get_name(wrapper), block, limit, old)
-        end
-        union!(recorder.causes, causes)
-    else
+    crossed = findfirst(==(component) ∘ first, recorder.crossed)
+    if !isempty(ended)
         foreach(e -> union!(recorder.causes, recorder.timers[(component, e)]), ended)
+    elseif !isnothing(crossed)
+        # Its own crossing, also when another block turned before it in this event
+        (_, limit) = popat!(recorder.crossed, crossed)
+        block =
+            findfirst(==(component), _get_switched_components(get_device(wrapper)))
+        condition = BlockLimit(PSY.get_name(wrapper), block, limit, old)
+        push!(recorder.causes, Crossing(t, condition))
+    elseif isempty(recorder.causes)
+        t == first(recorder.phases).start || push!(
+            recorder.problems,
+            "a $(nameof(typeof(component))) of $(PSY.get_name(wrapper)) turned at $t s without a crossing",
+        )
+        union!(recorder.causes, first(recorder.phases).causes)
     end
-    for end_time in _get_end_times(component, sides)
+    for (end_time, delay) in zip(_get_end_times(component, sides), _get_delays(component))
         # A timer that already ran keeps its cause.
-        get!(recorder.timers, (component, end_time), copy(recorder.causes))
+        get!(recorder.timers, (component, end_time)) do
+            name = PSY.get_name(wrapper)
+            return EventCauses([DelayedCause(c, name, delay) for c in recorder.causes])
+        end
     end
     recorder.has_change[] = true
     return
@@ -210,14 +233,15 @@ function _record_phase!(recorder::RunRecorder, integrator)
     phases, t = recorder.phases, integrator.t
     if recorder.has_change[]
         causes, perturbations = copy(recorder.causes), copy(recorder.perturbations)
-        if last(phases).start == t
-            # Another event of the same time
+        first_event = t
+        if t - last(phases).start <= SAME_TIME
             same = pop!(phases)
+            first_event = same.first_event
             causes = union(same.causes, causes)
             perturbations = [same.perturbations; perturbations]
         end
         inputs = _copy_inputs(integrator.p)
-        push!(phases, RecordedPhase(t, inputs, causes, perturbations))
+        push!(phases, RecordedPhase(first_event, t, inputs, causes, perturbations))
     end
     empty!(recorder.causes)
     empty!(recorder.perturbations)

@@ -27,10 +27,6 @@ struct EventTime
     field::Symbol
 end
 
-_get_time_fields(::Perturbation) = (:time,)
-_get_time_fields(::BusFault) = (:time, :clearing_time)
-_get_time_fields(::Union{InputSignal, StateEvent}) = ()
-
 """
 What a run needs to follow an [`EventTime`](@ref). No device depends on it.
 """
@@ -64,13 +60,20 @@ _get_slope(::OutputFunction, ::TimeColumn, ::Phase, x, t) = 0.0
 _get_start(column::DeviceColumn) = (get_ix_range(column.up), column.x0)
 _get_start(column::TimeColumn) = (column.rows, Float64[])
 
-_moves(::DeviceColumn, ::PlannedChange) = false
-_moves((; parameter)::TimeColumn, cause::PlannedChange) =
+# Move of an event for a move of the parameter by one, 0 or 1, without the move of a crossing
+_get_move(column, ::Union{PlannedChange, Crossing}) = 0.0
+_get_move((; parameter)::TimeColumn, cause::PlannedChange) = Float64(
     parameter.perturbation === cause.perturbation &&
-    getfield(parameter.perturbation, parameter.field) ≈ cause.time
+    getfield(parameter.perturbation, parameter.field) ≈ cause.time,
+)
+_get_move(column, (; cause)::DelayedCause) = _get_move(column, cause)
+_get_move(column::DeviceColumn, (; cause, device, delay)::DelayedCause) =
+    _get_move(column, cause) +
+    ((column.parameter.device, column.parameter.parameter) == (device, delay))
 
 _get_crossing(::PlannedChange) = nothing
 _get_crossing(cause::Crossing) = cause
+_get_crossing((; cause)::DelayedCause) = _get_crossing(cause)
 
 _throw_same_time(t) = _throw_no_sensitivity(
     "two events are at the same time, $t s, and the parameters do not move them together",
@@ -88,12 +91,13 @@ function _find_crossing((; causes, start)::Phase)
 end
 
 """
-Move of a planned event for a move of the parameter by one: 0 or 1.
+Move of the event at the start of a phase for a move of the parameter by one, without the move of its
+crossing.
 """
 function _get_planned_move(column, (; causes, start)::Phase)
-    moves = [_moves(column, cause) for cause in causes]
+    moves = [_get_move(column, cause) for cause in causes]
     allequal(moves) || _throw_same_time(start)
-    return Float64(first(moves))
+    return first(moves)
 end
 
 """
@@ -141,7 +145,7 @@ end
 """
 Derivative in time of all the variables at the present state of the `equations`.
 """
-function _get_state_rate((; phase, mass, x, f, J)::StageEquations, t)
+function _get_state_rate((; phase, mass, x, f, J)::StageEquations, solution, t)
     phase.jacobian!(J, x, phase.inputs, t)
     slope = _get_signal_slope(phase.inputs, t) do time
         values = similar(x)
@@ -152,7 +156,13 @@ function _get_state_rate((; phase, mass, x, f, J)::StageEquations, t)
     rate = zeros(length(x))
     rate[differential] .= f[differential] ./ mass[differential]
     balance = J[algebraic, differential] * rate[differential] .+ slope[algebraic]
-    rate[algebraic] .= -(J[algebraic, algebraic] \ balance)
+    factors = LinearAlgebra.lu(J[algebraic, algebraic]; check = false)
+    rate[algebraic] .= if LinearAlgebra.issuccess(factors)
+        -(factors \ balance)
+    else
+        # In a filter without capacitance, these equations do not give all their variables.
+        solution(t, Val{1}; idxs = algebraic, continuity = :left)
+    end
     return rate
 end
 
@@ -163,7 +173,8 @@ function CrossingPoint(sim, equations::StageEquations, solution, crossing::Cross
     _set_state!(equations, solution, t)
     x = copy(equations.x)
     slope = _get_slope(margin, x)
-    rate = LinearAlgebra.dot(slope, view(_get_state_rate(equations, t), margin.ix))
+    rate =
+        LinearAlgebra.dot(slope, view(_get_state_rate(equations, solution, t), margin.ix))
     rate += _get_signal_slope(phase.inputs, t) do time
         update_input_signals!(phase.inputs, time)
         return margin(x)
@@ -211,17 +222,22 @@ struct SensitivityRun{S}
     solution::S
 end
 
+# A time that only a rounding error separates from the end of a phase is the end.
+_get_place(t, (; stop)::Phase) = t >= stop - SAME_TIME ? stop : t
+
 function _make_samples(sim, equations::StageEquations, solution, outputs, times, rows)
     functions = _make_outputs(sim, equations.phase, outputs)
     samples = Dict{Float64, Vector{Sample}}()
     for row in rows
+        t = _get_place(times[row], equations.phase)
         # A signal can have another value at each time.
-        _set_state!(equations, solution, times[row])
+        _set_state!(equations, solution, t)
         x = copy(equations.x)
-        samples[times[row]] = [
+        new = [
             Sample(row, column, output, x, output(x), _get_slope(output, x)) for
             (column, output) in enumerate(functions)
         ]
+        append!(get!(samples, t, Sample[]), new)
     end
     return samples
 end
@@ -241,15 +257,19 @@ function _make_sensitivity_run(
     all_steps = map(enumerate(all_equations)) do (k, equations)
         phase = equations.phase
         # A sample or a crossing at an event is before it.
-        is_inside(t) = phase.start < t <= phase.stop || (k == 1 && t == phase.start)
+        next_start = k < length(phases) ? phases[k + 1].start : phase.stop
+        is_inside(t) =
+            (k == 1 ? t >= phase.start : t > phase.start + SAME_TIME) &&
+            t <= next_start + SAME_TIME
         rows = findall(is_inside, times)
         samples = _make_samples(sim, equations, solution, outputs, times, rows)
         crossings = Dict{Float64, Vector{CrossingPoint}}()
         for crossing in filter(is_inside ∘ (c -> c.time), moving)
             point = CrossingPoint(sim, equations, solution, crossing)
-            push!(get!(crossings, crossing.time, CrossingPoint[]), point)
+            t = _get_place(crossing.time, phase)
+            push!(get!(crossings, t, CrossingPoint[]), point)
         end
-        points = [times; collect(keys(crossings))]
+        points = [_get_place.(times, Ref(phase)); collect(keys(crossings))]
         steps = _get_step_times(phase, solution, points, max_step, substeps)
         jump = k == 1 ? zero(equations.x) : _get_jump(all_equations[k - 1], equations)
         return PhaseSteps(phase, equations, steps, samples, crossings, jump)

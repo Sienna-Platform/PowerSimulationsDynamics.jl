@@ -58,7 +58,10 @@ _check_recordable(event::StateEvent) =
         "the action of a StateEvent uses the state. Use an action of the time only, `t -> ...`",
     )
 
-const UNRECORDED_KWARGS = (:callback, :saveat, :save_everystep, :dense, :save_idxs)
+const UNRECORDED_KWARGS = (
+    :callback, :saveat, :save_everystep, :dense, :save_idxs, :save_on, :save_start,
+    :save_end, :calck,
+)
 
 """
 Run the simulation and return its phases and its solution, which gives the state at each time.
@@ -98,7 +101,7 @@ end
 function _make_phases(sim::Simulation, recorded::Vector{RecordedPhase}, solution)
     isempty(first(recorded).perturbations) ||
         _throw_no_sensitivity("a perturbation is at its start")
-    stops = [[phase.start for phase in recorded[2:end]]; last(solution.t)]
+    stops = [[phase.first_event for phase in recorded[2:end]]; last(solution.t)]
     references = Set{Tuple{String, Symbol}}()
     phases = Phase[]
     for (phase, stop) in zip(recorded, stops)

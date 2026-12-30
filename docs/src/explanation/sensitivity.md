@@ -64,6 +64,7 @@ These runs give an error, because the result would be wrong:
   - a [`StateEvent`](@ref) with an action that uses the states, or that uses the time in another way than `t` or `t` plus a constant
   - a control or an island that holds a value of the states after an event
   - two events at the same time that move in different ways
+  - two quantities that cross their limits at the same time, for example in two equal units at one bus
   - a perturbation at the start of the run
   - a parameter that is zero, or one that changes the states of the device with a small step
 

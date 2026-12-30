@@ -42,7 +42,7 @@ _is_derived(name::Symbol) = name in DERIVED_DATA
 # Set points that the start computes, and the bases of the data
 const FIXED_DATA = (
     :base_power, :frequency_ref, :V_ref, :V_ref0, :V_ref1, :P_ref, :Q_ref, :ω_ref,
-    :Pfa_ref, :Vdc_ref, :Ifd_ref, :Ld_ref, :torque_ref, :B_shunt,
+    :Pfa_ref, :Vdc_ref, :Ifd_ref, :Ld_ref, :torque_ref, :B_shunt, :eq_p, :Vf, :P_mw_set,
 )
 
 """

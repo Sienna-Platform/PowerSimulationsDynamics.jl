@@ -7,7 +7,7 @@ include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/event_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/fault_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/island_cases.jl"))
-include(joinpath(TEST_FILES_DIR, "utils/regcc_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/reec_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/sensitivity_cases.jl"))
 
 @testset "Values of device parameters" begin
@@ -105,6 +105,12 @@ end
     @test DeviceParameter(EVENT_GENERATOR, :shaft, :H) in all_parameters
     @test issubset(all_parameters, get_device_parameters(sim))
     @test_throws r"generator-102-1" get_device_parameters(sim, "none")
+    # The start computes the voltage of a fixed exciter.
+    set_points = build_input_case("psid_test_omib")
+    simulation = event_simulation(MassMatrixModel, set_points, PSID.Perturbation[])
+    @test isempty(
+        intersect([p.parameter for p in get_device_parameters(simulation)], (:eq_p, :Vf)),
+    )
 end
 
 @testset "Phases of a run" begin
@@ -182,7 +188,13 @@ end
     @test_throws r"uses the state" record([sensitivity_fault(), by_state])
     by_time = StateEvent(output, t -> line_trip(1.2t); above = 1.0005)
     @test_throws r"uses the time" record([sensitivity_fault(), by_time])
-    @test_throws r"saveat" record([sensitivity_fault()]; saveat = 0.1)
+    # These options change the states between the steps.
+    for option in (:saveat, :save_on, :save_end, :save_start, :calck)
+        @test_throws Regex("option `$option`") record(
+            [sensitivity_fault()];
+            option => false,
+        )
+    end
 end
 
 build_with(; kwargs...) =
@@ -300,6 +312,9 @@ end
     )
     @test tripped.values[2, 1, 1] == 0.0
     @test all(isfinite, tripped.values)
+    # A time with a rounding error is the time of the event, and its value is the one before it.
+    @test get_values(; saveat = [0.5, nextfloat(1.1)]).values ==
+          get_values(; saveat = [0.5, 1.1]).values
 end
 
 @testset "Gradient of a loss" begin
@@ -445,6 +460,171 @@ const MOVING_RUNS = [
     slope = PSID.ForwardDiff.gradient(loss, y)
     forward = [sum(slope .* dy) for dy in eachslice(sensitivity.values; dims = 3)]
     @test gradient ≈ forward rtol = 1e-5
+end
+
+"""
+Compare the derivatives with complete runs, and the gradient of a loss with the derivatives. `make`
+gives the simulation of a system.
+"""
+function test_both_directions(make, build, parameters, outputs, times; options...)
+    options = (; saveat = times, enable_progress_bar = false, options...)
+    sensitivity =
+        get_output_sensitivity(make(build()), Rodas5P(), parameters, outputs; options...)
+    run(p) = only(get_parameter_values(build(), [p]))
+    run(p, value) = run_series(make(with_parameter(build(), p, value)), outputs, times)
+    test_series(run, sensitivity)
+    weights = reshape(sin.(1:(length(times) * length(outputs))), length(times), :)
+    _, gradient = get_loss_gradient(
+        make(build()), Rodas5P(), parameters, outputs, y -> sum(weights .* y);
+        options...,
+    )
+    forward = [sum(weights .* dy) for dy in eachslice(sensitivity.values; dims = 3)]
+    @test gradient ≈ forward rtol = 1e-6
+    return sensitivity
+end
+
+@testset "Series with a block that turns after a delay" begin
+    case = reec_parameters(; V_blk_lim = (min = 0.5, max = 1.5), T_blk = 0.1)
+    build() = reec_case(case)
+    _, u = regc_start(build(), case)
+    make(sys) = regc_simulation(sys, first(regc_event(:fault, sys, u)))
+    parameters = [DeviceParameter(REGC, :inner_control, name) for name in (:T_blk, :T_rv)]
+    outputs = ControlOutput.([(REGC, :P), (REGC, :Vt_filt)])
+    times = [0.05, 0.2, 0.3, 0.36, 0.4, 0.5, 0.7]
+    sensitivity = test_both_directions(
+        make, build, parameters, outputs, times; REGC_TOLERANCES...,
+    )
+    @test largest(sensitivity.values[:, 1, 1]) > 1.0
+end
+
+@testset "Two blocks that turn at the same time" begin
+    case = regc_parameters(; V_frz = 0.5)
+    function build()
+        sys = regc_case(case; P = 0.35)
+        first_unit = only(get_components(ThermalStandard, sys))
+        second = ThermalStandard(;
+            name = "second",
+            available = true,
+            status = PSY.OperationalStates.ONLINE,
+            bus = get_bus(first_unit),
+            active_power_setpoint = 0.35,
+            reactive_power_setpoint = 0.0,
+            rating = 1.0,
+            active_power_limits = (min = 0.0, max = 1.0),
+            reactive_power_limits = (min = -1.0, max = 1.0),
+            ramp_limits = nothing,
+            operation_cost = ThermalGenerationCost(nothing),
+            base_power = REGC_BASE,
+            input_basis = u"CU",
+        )
+        add_component!(sys, second)
+        add_component!(sys, regc_unit(second, case), second)
+        return sys
+    end
+    # With the first voltage the two turns are one event, and with the second one they can be two
+    # events that a rounding error separates.
+    @testset "Voltage $V" for V in (0.12, 0.02)
+        sys = build()
+        source = get_component(Source, sys, "InfBus")
+        dip = [
+            SourceBusVoltageChange(0.1, source, :V_ref, V),
+            SourceBusVoltageChange(0.25, source, :V_ref, 1.0),
+        ]
+        @test_throws r"at the same time" get_output_sensitivity(
+            event_simulation(MassMatrixModel, sys, dip; tspan = (0.0, 0.8)),
+            Rodas5P(), [(REGC, :converter, :V_frz)], [("second", :ξ_pll)];
+            saveat = 0.1, REGC_TOLERANCES..., enable_progress_bar = false,
+        )
+    end
+end
+
+@testset "Series with a relay and a filter without capacitance" begin
+    function build()
+        sys = build_sensitivity_case()
+        PSY.set_cf!(PSY.get_filter(event_device(sys, SENSITIVITY_INVERTER)), 0.0)
+        return sys
+    end
+    relays = (
+        speed_relay(),
+        StateEvent(
+            ControlOutput("BUS 3", :Vm),
+            t -> BranchTrip(t, Line, SENSITIVITY_LINE);
+            above = 1.0061,
+            delay = 0.05,
+        ),
+    )
+    @testset "$(relay.output.signal)" for relay in relays
+        make(sys) = event_simulation(MassMatrixModel, sys, [sensitivity_fault(), relay])
+        # The quantity crosses its limit between two events, and not in a jump.
+        phases, _ = PSID._record_run(make(build()), Rodas5P(); TIGHT...)
+        @test !isnothing(PSID._find_crossing(last(phases)))
+        test_both_directions(
+            make, build, DeviceParameter.([(EVENT_GENERATOR, :shaft, :H)]),
+            ControlOutput.([(EVENT_GENERATOR, :ω), ("BUS 3", :Vm)]),
+            [0.5, 1.05, 1.3, 1.6, 2.0]; TIGHT...,
+        )
+    end
+end
+
+# Networks and events that change the equations in another way. `events` makes them for a system.
+const NETWORK_CASES = (
+    ("dynamic lines", _ -> [sensitivity_fault()], (; all_lines_dynamic = true)),
+    (
+        "the center of inertia",
+        _ -> [sensitivity_fault()],
+        (; frequency_reference = CenterOfInertia()),
+    ),
+    (
+        "a trip of a unit",
+        sys -> [GeneratorTrip(1.0, event_device(sys, SENSITIVITY_INVERTER))],
+        (;),
+    ),
+)
+@testset "Series with $name" for (name, events, options) in NETWORK_CASES
+    make(sys) = event_simulation(MassMatrixModel, sys, events(sys); options...)
+    parameters = [(EVENT_GENERATOR, :shaft, :H), (EVENT_GENERATOR, MACHINE, :Xd_p)]
+    test_both_directions(
+        make, build_sensitivity_case, DeviceParameter.(parameters),
+        ControlOutput.([(EVENT_GENERATOR, :ω), ("BUS 3", :Vm)]),
+        [0.5, 1.05, 1.1, 1.3, 1.6, 2.0]; TIGHT...,
+    )
+end
+
+@testset "Series with a relay that starts a fault" begin
+    relay = StateEvent(
+        ControlOutput(EVENT_GENERATOR, :ω),
+        t -> BusFault(t, t + 0.05, 103; r = 0.05, x = 0.1);
+        above = 1.0005,
+        delay = 0.1,
+    )
+    make(sys) = event_simulation(MassMatrixModel, sys, [sensitivity_fault(), relay])
+    test_both_directions(
+        make, build_sensitivity_case, DeviceParameter.([(EVENT_GENERATOR, :shaft, :H)]),
+        ControlOutput.([(EVENT_GENERATOR, :ω), (EVENT_GENERATOR, :δ)]),
+        [0.5, 1.05, 1.3, 1.6, 2.0]; TIGHT...,
+    )
+end
+
+@testset "Voltage of a bus without a source" begin
+    sys = build_radial_buses()
+    trip = BranchTrip(0.5, Line, "radial-12")
+    unit = get_name(unit_at(sys, 2))
+    make() = event_simulation(
+        MassMatrixModel, build_radial_buses(), [trip];
+        tspan = (0.0, 1.0), frequency_reference = ConstantFrequency(),
+    )
+    outputs = [("BUS 12", :Vm), (get_name(PSY.get_bus(sys, 8)), :Vm)]
+    options = (saveat = [0.25, 0.75, 1.0], TIGHT...)
+    parameters = [(unit, :shaft, :H)]
+    sensitivity = get_output_sensitivity(make(), Rodas5P(), parameters, outputs; options...)
+    @test all(iszero, sensitivity.values[2:end, 1, 1])
+    loss(y) = sum(abs2, y .- 1.0)
+    _, gradient =
+        get_loss_gradient(make(), Rodas5P(), parameters, outputs, loss; options...)
+    @test all(isfinite, gradient)
+    # Without parameters, only the value of the loss is left.
+    value, gradient = get_loss_gradient(make(), Rodas5P(), [], outputs, loss; options...)
+    @test value > 0.0 && isempty(gradient)
 end
 
 @testset "Series with a block that stops at a limit" begin
