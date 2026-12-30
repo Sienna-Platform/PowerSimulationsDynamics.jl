@@ -154,6 +154,7 @@ include("base/perturbations.jl")
 include("base/network_perturbations.jl")
 include("base/load_perturbations.jl")
 include("base/event_queue.jl")
+include("base/run_recorder.jl")
 include("base/branch_state.jl")
 include("base/caches.jl")
 include("base/system_model.jl")
@@ -245,6 +246,7 @@ include("post_processing/post_proc_frequency.jl")
 
 #Sensitivities
 include("sensitivity/device_parameters.jl")
+include("sensitivity/recorded_run.jl")
 
 #Utils
 include("utils/psy_utils.jl")

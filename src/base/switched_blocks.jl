@@ -232,6 +232,7 @@ function _keep_values!(integrator)
 end
 
 function _turn!(integrator, sim::Simulation, wrapper::DynamicWrapper, component, sides)
+    _record_turn!(sim.recorder, wrapper, component, sides, integrator.t)
     _hold_sides!(wrapper, component, sides)
     foreach(time -> _add_stop!(integrator, time, sim), _get_end_times(component, sides))
     changes = _get_side_changes(wrapper, component)
@@ -371,6 +372,7 @@ function _get_side_callback(
     end
     function affect!(integrator, crossings)
         _correct_saved_derivative!(integrator, model)
+        _record_crossings!(sim.recorder, blocks, ranges, crossings)
         _apply_event!(integrator, [], sim, model, jacobian)
         return
     end

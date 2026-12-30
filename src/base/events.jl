@@ -129,9 +129,11 @@ function _make_changes!(integrator, sim::Simulation)
     end
     due = filter(change -> _is_due(first(change), integrator.t), queue.changes)
     filter!(change -> !_is_due(first(change), integrator.t), queue.changes)
-    for (_, affect, pert) in due
+    for change in due
+        _, affect, pert = change
         affect(integrator)
         push!(queue.made, (integrator.t, pert))
+        _record_change!(sim.recorder, change, integrator.t)
     end
     return last.(due)
 end
@@ -187,6 +189,7 @@ function _apply_event!(integrator, affects::Vector, sim::Simulation, model, jaco
             _correct_sides!(integrator, sim) || _is_due(sim.event_queue, integrator.t)
     end
     _correct_last_sides!(integrator, sim)
+    _record_phase!(sim.recorder, integrator)
     _merge_stops!(integrator)
     _restart_solver!(integrator, model)
     return

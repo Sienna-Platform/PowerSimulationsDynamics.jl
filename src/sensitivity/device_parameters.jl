@@ -60,8 +60,6 @@ function _get_data(component)
     return data
 end
 
-_is_number(::Float64) = true
-_is_number(::Any) = false
 _is_component(::PSY.DynamicComponent) = true
 _is_component(::Any) = false
 

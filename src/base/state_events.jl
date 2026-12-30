@@ -115,7 +115,10 @@ function _set_condition!(
         return
     end
     active.time = is_true ? integrator.t + active.event.delay : Inf
-    is_true && _add_stop!(integrator, active.time, sim)
+    if is_true
+        _record_timer!(sim.recorder, active, integrator.t)
+        _add_stop!(integrator, active.time, sim)
+    end
     return
 end
 
@@ -142,16 +145,26 @@ end
 Add the events of the perturbations that an action returned at `time` to the queue. The result is
 true if one of them acts before the end.
 """
-function _add_changes!(integrator, perts, time::Float64, sim::Simulation)
+function _add_changes!(
+    integrator,
+    active::ActiveStateEvent,
+    perts,
+    time::Float64,
+    sim::Simulation,
+)
     t_end = last(get_tspan(sim))
     has_changes = false
-    for pert in perts, (event_time, affect) in _get_action_events(sim, pert, time)
+    for (ix, pert) in enumerate(perts),
+        (event_time, affect) in _get_action_events(sim, pert, time)
+
         if event_time > t_end && !_is_due(event_time, integrator.t)
             _warn_after_end(event_time, t_end)
             continue
         end
         change_time = max(event_time, integrator.t)
-        push!(sim.event_queue.changes, (change_time, affect, pert))
+        change = (change_time, affect, pert)
+        push!(sim.event_queue.changes, change)
+        _record_plan!(sim.recorder, change, active, ix, time)
         _add_stop!(integrator, change_time, sim)
         has_changes = true
     end
@@ -161,8 +174,9 @@ end
 function _run_action!(integrator, active::ActiveStateEvent, sim::Simulation)
     active.has_acted = true
     active.time = Inf
+    _record_action!(sim.recorder, active)
     perts = _call_action(active.event, integrator.t, integrator.u)
-    if _add_changes!(integrator, perts, integrator.t, sim)
+    if _add_changes!(integrator, active, perts, integrator.t, sim)
         push!(sim.event_queue.acted, active.event => integrator.t)
     end
     return

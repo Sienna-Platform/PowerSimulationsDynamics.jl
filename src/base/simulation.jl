@@ -38,6 +38,7 @@ mutable struct Simulation{T <: SimulationModel}
     event_queue::EventQueue
     # At the end of the last finished run
     final_states::Vector{Float64}
+    recorder::Union{Nothing, RunRecorder}
 end
 
 get_system(sim::Simulation) = sim.sys
@@ -93,6 +94,7 @@ function Simulation(
         sparse_jacobian,
         EventQueue(),
         Float64[],
+        nothing,
     )
 end
 
@@ -819,6 +821,7 @@ function _execute!(sim::Simulation, solver; kwargs...)
 
     _hold_start_sides!(get_simulation_inputs(sim), sim.x0_init, first(get_tspan(sim)))
     _warn_start_islands(get_simulation_inputs(sim), first(get_tspan(sim)))
+    _record_start!(sim.recorder, get_simulation_inputs(sim), first(get_tspan(sim)))
     start = @timed SciMLBase.init(
         sim.problem,
         solver;
