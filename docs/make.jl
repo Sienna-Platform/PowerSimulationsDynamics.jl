@@ -33,6 +33,7 @@ makedocs(;
             "240 WECC solver comparison" => "tutorials/generated_tutorial_240bus.md",
             "Small-Signal Stability with Load Growth" => "tutorials/generated_tutorial_load_growth.md",
             "Stabilizer Tuning" => "tutorials/generated_tutorial_pss_tuning.md",
+            "Parameter Tuning" => "tutorials/generated_tutorial_parameter_tuning.md",
             "Active Load Model" => "tutorials/generated_tutorial_activeload.md",
         ],
         "How-to Guides" => Any[

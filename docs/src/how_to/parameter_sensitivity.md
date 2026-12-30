@@ -9,6 +9,7 @@ Two functions give it:
 | The gradient of one number, such as a fitting error, for many parameters | [`get_loss_gradient`](@ref)      | Grows only with the evaluations of the devices of the parameters |
 
 [Parameter Sensitivities](@ref) explains the method.
+[Tuning Parameters with Sensitivities](@ref) is a complete example.
 
 ## Name the parameters
 
