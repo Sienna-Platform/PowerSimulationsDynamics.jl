@@ -337,7 +337,7 @@ _get_target_bus(
 _get_target_bus(pert::Union{LoadTrip, LoadChange}, inputs::SimulationInputs) =
     get_bus_ix(get_static_loads(inputs)[_find_zip_load_ix(inputs, pert.device)])
 _get_target_bus(pert::BusFault, inputs::SimulationInputs) =
-    _get_fault_bus_ix(pert, get_lookup(inputs), get_network_reduction_data(inputs))
+    _get_fault_bus_ix(pert, get_lookup(inputs))
 _get_target_bus(pert::PerturbState, inputs::SimulationInputs) =
     _get_equation_bus(inputs, _get_state_index(inputs, pert.state))
 

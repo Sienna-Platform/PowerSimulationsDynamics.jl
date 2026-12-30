@@ -121,8 +121,13 @@ function get_dynamic_branches(
     return convert(Vector{PSY.ACTransmission}, branches)
 end
 
+# A line without impedance merges its buses, so it stays static.
+_joins_buses(line::PSY.Line) =
+    iszero(PSY.get_r(line, u"SU")) && iszero(PSY.get_x(line, u"SU"))
+_joins_buses(::PSY.TwoWindingTransformer) = false
+
 function _check_dynamic_branch(branch::Union{PSY.Line, PSY.TwoWindingTransformer})
-    if PSY.get_x(branch, u"SU") <= 0.0
+    if PSY.get_x(branch, u"SU") <= 0.0 && !_joins_buses(branch)
         throw(
             IS.ConflictingInputsError(
                 "$(typeof(branch)) $(PSY.get_name(branch)) needs a positive reactance to be a dynamic branch.",

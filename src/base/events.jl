@@ -8,7 +8,7 @@ get_events(sim::Simulation, pert::Perturbation) =
 function get_events(sim::Simulation, pert::BusFault)
     inputs = get_simulation_inputs(sim)
     bus_ix =
-        _get_fault_bus_ix(pert, get_lookup(inputs), get_network_reduction_data(inputs))
+        _get_fault_bus_ix(pert, get_lookup(inputs))
     _check_differentiated_bus(inputs, bus_ix, pert)
     y = 1.0 / complex(pert.r, pert.x)
     queue = sim.event_queue

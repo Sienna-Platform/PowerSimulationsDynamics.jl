@@ -113,10 +113,10 @@ mutable struct SimulationInputs
         sys::PSY.System,
         frequency_reference::T,
         op::OperatingPoint,
-        dynamic_branches::Vector{PSY.ACTransmission},
+        requested_branches::Vector{PSY.ACTransmission},
     ) where {T <: FrequencyReference}
-        Ybus, lookup, network_reduction_data, static_elements =
-            _get_ybus(sys, dynamic_branches)
+        Ybus, lookup, network_reduction_data, dynamic_branches, static_elements =
+            _get_ybus(sys, requested_branches)
         n_buses = _count_buses(lookup)
         network_elements = Dict(
             ix => [NetworkElement(e, lookup, network_reduction_data) for e in elements]
@@ -528,6 +528,12 @@ function _get_static_elements(
     for (branch, arc) in Iterators.flatten(arcs)
         branch in dynamic || foreach(number -> add!(branch, number), arc)
     end
+    # The network has only the shunts of a merged branch, as the sum of its entries.
+    for branch in PSY.get_components(_is_connected, PSY.ACTransmission, sys)
+        _is_merged(branch, lookup) || continue
+        iszero(sum(_branch_entries(branch, nr))) ||
+            add!(branch, first(PNM.get_arc_tuple(branch, nr)))
+    end
     for shunt in PSY.get_components(PSY.get_available, PSY.FixedAdmittance, sys)
         number = PSY.get_number(PSY.get_bus(shunt))
         haskey(lookup, number) && !iszero(PSY.get_Y(shunt)) && add!(shunt, number)
@@ -571,11 +577,43 @@ end
 
 _count_buses(lookup::Dict{Int, Int}) = maximum(values(lookup))
 
+"""
+The smallest number of the buses at each index
+"""
+function _get_first_numbers(lookup::Dict{Int, Int})
+    numbers = fill(typemax(Int), _count_buses(lookup))
+    for (number, ix) in lookup
+        numbers[ix] = min(numbers[ix], number)
+    end
+    return numbers
+end
+
+"""
+Whether both ends of `branch` are at one bus of the network
+"""
+function _is_merged(branch::PSY.ACTransmission, lookup::Dict{Int, Int})
+    from, to = PNM.get_arc_tuple(branch)
+    return haskey(lookup, from) && haskey(lookup, to) && lookup[from] == lookup[to]
+end
+_is_merged(::PSY.ThreeWindingTransformer, ::Dict{Int, Int}) = false
+_is_merged(::PSY.ACBranch, ::Dict{Int, Int}) = false
+
+# The current of a merged branch has no equation.
+function _keep_merged_static(branches::Vector{PSY.ACTransmission}, lookup::Dict{Int, Int})
+    merged = filter(branch -> _is_merged(branch, lookup), branches)
+    isempty(merged) && return branches
+    @warn "The branches $(join(PSY.get_name.(merged), ", ")) stay static, because both ends of each are at one bus of the network. $MERGED_BUSES_ADVICE"
+    return filter(branch -> !_is_merged(branch, lookup), branches)
+end
+
+const MERGED_BUSES_ADVICE = "A line or a closed switch without impedance joins its buses into one. To keep the buses apart, give it a reactance larger than 1e-4 per unit."
+
 # Dynamic branches leave the static Ybus here, and nowhere else.
-function _get_ybus(sys::PSY.System, dynamic_branches::Vector{PSY.ACTransmission})
+function _get_ybus(sys::PSY.System, requested_branches::Vector{PSY.ACTransmission})
     Ybus_ = PNM.Ybus(sys; include_constant_impedance_loads = false)
     network_reduction_data = PNM.get_network_reduction_data(Ybus_)
     lookup = _complete_lookup(Ybus_.lookup[1], network_reduction_data)
+    dynamic_branches = _keep_merged_static(requested_branches, lookup)
     static_elements =
         _get_static_elements(sys, dynamic_branches, lookup, network_reduction_data)
     if isempty(PSY.get_components(PSY.ACBranch, sys))
@@ -590,7 +628,11 @@ function _get_ybus(sys::PSY.System, dynamic_branches::Vector{PSY.ACTransmission}
         end
         _clear_rounding!(ybus_rectangular, dynamic_branches, lookup, static_elements)
     end
-    return ybus_rectangular, lookup, network_reduction_data, static_elements
+    return ybus_rectangular,
+    lookup,
+    network_reduction_data,
+    dynamic_branches,
+    static_elements
 end
 
 function _make_mass_matrix(wrapped_injectors, var_count::Int, n_buses::Int)

@@ -68,13 +68,7 @@ function build_joined_case(make! = identity)
     PSY.set_bustype!(get_bus_of(sys, 102), PQ)
     unit = only(get_components(ThermalStandard, sys))
     PSY.set_reactive_power_setpoint!(unit, 0.1 * u"SU")
-    add_line!(
-        sys,
-        "second",
-        (get_bus_of(sys, 101), get_bus_of(sys, 102));
-        r = 0.01,
-        x = 0.1,
-    )
+    add_line!(sys, "second", (get_bus_of(sys, 101), get_bus_of(sys, 102)); r = 0.01, x = 0.1)
     make!(sys)
     return sys
 end
@@ -99,14 +93,15 @@ get_angles(sim) = last(get_state_series(read_results(sim), (machine_name(sim), :
 
 """
 Test that the two simulations have the same equations. The buses in `joined` have one index.
+The Ybus is in single precision, so the shunts of a merged branch need a larger `atol`.
 """
-function test_same_case(a, b, joined)
+function test_same_case(a, b, joined; atol = 1e-8)
     lookup = PSID.get_lookup(b.inputs)
     @test allequal(lookup[number] for number in joined)
     @test PSID.get_variable_count(a.inputs) == PSID.get_variable_count(b.inputs)
     δ = get_angles(a)
     # The buses can have another order, which changes the rounding.
-    @test isapprox(δ, get_angles(b); atol = 1e-8, norm = v -> maximum(abs, v))
+    @test isapprox(δ, get_angles(b); atol, norm = v -> maximum(abs, v))
     @test maximum(δ) - minimum(δ) > 1e-3
     return
 end
@@ -188,5 +183,161 @@ end
         sys -> (add_joined_bus!(sys, 900; to = 102); add_load!(sys, 900));
         events = switch,
     )
+    test_same_case(a, b, (102, 900))
+end
+
+add_shunt!(sys, number, y) = add_component!(
+    sys,
+    FixedAdmittance(; name = "shunt", available = true, bus = get_bus_of(sys, number), Y = y),
+)
+
+@testset "The charging of a merged branch stays after a trip" begin
+    a = run_case(sys -> add_shunt!(sys, 102, 0.1im))
+    b = run_case(sys -> add_joined_bus!(sys, 900; to = 102, charging = 0.05))
+    test_same_case(a, b, (102, 900); atol = 1e-6)
+    @test isapprox(
+        PSID.get_ybus(a.inputs),
+        PSID.get_ybus(b.inputs);
+        atol = 1e-5,
+    )
+end
+
+"""
+Test that the build fails, and that the log has all the `parts` of the message.
+"""
+function test_build_error(sys, parts...; events = PSID.Perturbation[], kwargs...)
+    folder = mktempdir()
+    sim = Simulation(
+        MassMatrixModel,
+        sys,
+        folder,
+        (0.0, 2.0),
+        events;
+        console_level = Logging.AboveMaxLevel,
+        kwargs...,
+    )
+    @test sim.status == PSID.BUILD_FAILED
+    log = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
+    for part in parts
+        @test occursin(part, log)
+    end
+    return
+end
+
+@testset "Events on a merged branch are an error" begin
+    sys = build_joined_case(sys -> add_joined_bus!(sys, 900; to = 102))
+    message = ("joint 900", "one bus of the network")
+    test_build_error(sys, message...; events = [BranchTrip(1.0, Line, "joint 900")])
+    test_build_error(
+        sys,
+        message...;
+        events = [BranchImpedanceChange(1.0, Line, "joint 900", 2.0)],
+    )
+end
+
+@testset "A merged branch stays static" begin
+    for reactance in (1e-5, 0.0), options in (
+        (all_lines_dynamic = true,),
+        (dynamic_branches = ["joint 900", "second"],),
+    )
+        sys = build_joined_case(sys -> add_joined_bus!(sys, 900; to = 102))
+        PSY.set_x!(PSY.get_component(Line, sys, "joint 900"), reactance * u"CU")
+        folder = mktempdir()
+        sim = Simulation(MassMatrixModel, sys, folder, (0.0, 1.0); options...)
+        @test sim.status == PSID.BUILT
+        names = PSY.get_name.(PSID.get_dynamic_branches(sim.inputs))
+        @test "second" in names
+        @test !("joint 900" in names)
+        log = read(joinpath(folder, PSID.SIMULATION_LOG_FILENAME), String)
+        @test occursin(r"joint 900.*static", log)
+    end
+end
+
+@testset "A dynamic line at a merged bus" begin
+    add_third!(sys, number) =
+        add_line!(sys, "third", (get_bus_of(sys, 101), get_bus_of(sys, number)); x = 0.2)
+    options = (dynamic_branches = ["third"],)
+    a = run_case(sys -> add_third!(sys, 102); options...)
+    b = run_case(; options...) do sys
+        add_joined_bus!(sys, 900; to = 102)
+        add_third!(sys, 900)
+    end
+    test_same_case(a, b, (102, 900))
+end
+
+@testset "A joint at a bus with only dynamic lines" begin
+    # The voltage of the bus 103 comes from the derivative of its current balance.
+    function add_middle_bus!(sys, number)
+        add_joined_bus!(sys, 103; to = 102)
+        joint = PSY.get_component(Line, sys, "joint 103")
+        PSY.set_x!(joint, 0.05 * u"CU")
+        number == 103 || add_joined_bus!(sys, number; to = 103)
+        ends = (get_bus_of(sys, number), get_bus_of(sys, 101))
+        return add_line!(sys, "third", ends; r = 0.01, x = 0.2)
+    end
+    options = (dynamic_branches = ["third", "joint 103"],)
+    a = run_case(sys -> add_middle_bus!(sys, 103); options...)
+    b = run_case(sys -> add_middle_bus!(sys, 900); options...)
+    test_same_case(a, b, (103, 900))
+    @test length(PSID.get_differentiated_buses(a.inputs)) == 1
+    @test length(PSID.get_differentiated_buses(b.inputs)) == 1
+end
+
+@testset "A fault at a merged bus" begin
+    make!(sys) = add_joined_bus!(sys, 900; to = 102)
+    fault(number) = _ -> [BusFault(1.0, 1.1, number; x = 0.1)]
+    a = run_case(make!; events = fault(102))
+    b = run_case(make!; events = fault(900))
+    test_same_case(a, b, (102, 900))
+    test_build_error(
+        build_joined_case(make!),
+        "The bus 555 of a BusFault is not in the network";
+        events = [BusFault(1.0, 1.1, 555; x = 0.1)],
+    )
+end
+
+@testset "Parallel lines from two merged buses" begin
+    add_third!(sys, number) =
+        add_line!(sys, "third", (get_bus_of(sys, number), get_bus_of(sys, 101)); x = 0.2)
+    trip(_) = [BranchTrip(1.0, Line, "third")]
+    a = run_case(sys -> add_third!(sys, 102); events = trip)
+    b = run_case(; events = trip) do sys
+        add_joined_bus!(sys, 900; to = 102)
+        add_third!(sys, 900)
+    end
+    test_same_case(a, b, (102, 900))
+end
+
+@testset "A line beside a branch without impedance" begin
+    a = run_case(sys -> add_shunt!(sys, 102, 0.04im))
+    b = run_case() do sys
+        bus = add_joined_bus!(sys, 900; to = 102)
+        add_line!(sys, "beside", (get_bus_of(sys, 102), bus); x = 0.1, charging = 0.02)
+    end
+    test_same_case(a, b, (102, 900); atol = 1e-6)
+end
+
+@testset "A closed switch joins two buses" begin
+    a = run_case(sys -> add_load!(sys, 102))
+    b = run_case() do sys
+        bus = add_joined_bus!(sys, 900; to = 102)
+        joint = PSY.get_component(Line, sys, "joint 900")
+        arc = PSY.get_arc(joint)
+        remove_component!(sys, joint)
+        add_component!(
+            sys,
+            DiscreteControlledACBranch(;
+                name = "switch",
+                available = true,
+                arc,
+                r = 0.0,
+                x = 0.0,
+                rating = 1.0,
+                branch_status = PSY.DiscreteControlledBranchStatus.CLOSED,
+                input_basis = u"CU",
+            ),
+        )
+        add_load!(sys, 900)
+    end
     test_same_case(a, b, (102, 900))
 end

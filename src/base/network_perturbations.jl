@@ -54,6 +54,7 @@ function _get_branch_for_perturbation(
     perturbation::T,
 ) where {T <: Perturbation}
     branch = _get_connected_branch(sys, perturbation)
+    _check_merged(branch, get_lookup(inputs))
     ix = findfirst(wrapper -> get_branch(wrapper) === branch, get_dynamic_branches(inputs))
     if !isnothing(ix)
         wrapper = get_dynamic_branches(inputs)[ix]
@@ -66,6 +67,15 @@ function _get_branch_for_perturbation(
         )
     end
     return branch
+end
+
+function _check_merged(branch::PSY.ACBranch, lookup::Dict{Int, Int})
+    _is_merged(branch, lookup) || return
+    throw(
+        IS.ConflictingInputsError(
+            "The simulation cannot change $(typeof(branch)) $(PSY.get_name(branch)) or give its flow, because both ends are at one bus of the network. $MERGED_BUSES_ADVICE",
+        ),
+    )
 end
 
 function _get_connected_branch(sys::PSY.System, perturbation::Perturbation)

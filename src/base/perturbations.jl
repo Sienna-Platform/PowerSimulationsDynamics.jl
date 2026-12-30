@@ -71,19 +71,12 @@ end
 function _get_fault_bus_ix(
     fault::BusFault,
     lookup::Dict{Int, Int},
-    network_reduction_data::PNM.NetworkReductionData,
 )
     haskey(lookup, fault.bus) && return lookup[fault.bus]
     buses = sort!(collect(keys(lookup)))
-    kept = PNM.get_mapped_bus_number(network_reduction_data, fault.bus)
-    advice = if kept == fault.bus
-        ""
-    else
-        " A network reduction merged it into the bus $kept, so put the fault there."
-    end
     throw(
         IS.ConflictingInputsError(
-            "The bus $(fault.bus) of a BusFault is not in the network of the simulation, which has $(length(buses)) buses, such as $(join(first(buses, 3), ", ")).$advice",
+            "The bus $(fault.bus) of a BusFault is not in the network of the simulation, which has $(length(buses)) buses, such as $(join(first(buses, 3), ", ")).",
         ),
     )
 end

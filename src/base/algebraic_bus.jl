@@ -178,12 +178,13 @@ function _make_algebraic_buses(
         DAE_vector[ix] || push!(get!(() -> BranchWrapper[], branches, ix), branch)
     end
     buses = AlgebraicBus[]
-    for (number, ix) in sort!(collect(lookup))
+    numbers = _get_first_numbers(lookup)
+    for ix in sortperm(numbers)
         haskey(branches, ix) || continue
         elements = get(static_elements, ix, [])
         push!(
             buses,
-            AlgebraicBus(number, ix, DynamicWrapper[], branches[ix], Any[], elements),
+            AlgebraicBus(numbers[ix], ix, DynamicWrapper[], branches[ix], Any[], elements),
         )
     end
     by_index = Dict(bus.bus_ix => bus for bus in buses)
