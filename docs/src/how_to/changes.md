@@ -273,6 +273,7 @@ A result file or an index into the state vector can change, because some models 
 | Controls that use the frequency   | `:θ_freq`            | [Measured Frequency of a Bus](@ref)                          |
 
 In an `AggregateDistributedGenerationA` with `Freq_Flag = 1`, `:θ_freq` replaces `:Fmeas`.
+The states `:x_a1`, `:x_a2` and `:x_a3` of a `DEGOV` are now `:x_act1`, `:x_act2` and `:x_act3`, because `ST8C` has the old names.
 Use [`get_state_series`](@ref) or [`get_state_index`](@ref) with the name of the state, not a number.
 
 The states follow the names of the units, and then the names of the dynamic branches.

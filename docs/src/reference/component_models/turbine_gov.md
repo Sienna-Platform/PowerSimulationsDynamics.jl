@@ -458,9 +458,9 @@ With `PID_Flag = true`, a PID control acts on the error of the speed and the dro
 \begin{align}
 T_t \dot{x}_{pe} &= c \, \tau_e - x_{pe} \tag{15a} \\
 T_d \dot{x}_{in} &= P_{ref} - \Delta\omega - R_{gate} y - R_{elec} x_{pe} - x_{in} \tag{15b} \\
-\dot{x}_i &= K_i x_{in} \tag{15c} \\
-T_f \dot{x}_d &= x_{in} - x_d \tag{15d} \\
-y &= K_2 x_{in} + x_i + \frac{K_1}{T_f} (x_{in} - x_d), \quad u_g = y - x_{gate} \tag{15e}
+\dot{x}_{int} &= K_i x_{in} \tag{15c} \\
+T_f \dot{x}_{der} &= x_{in} - x_{der} \tag{15d} \\
+y &= K_2 x_{in} + x_{int} + \frac{K_1}{T_f} (x_{in} - x_{der}), \quad u_g = y - x_{gate} \tag{15e}
 \end{align}
 ```
 
@@ -469,13 +469,13 @@ With `PID_Flag = false`, the control has the first and the second derivative of 
 ```math
 \begin{align}
 T_d \dot{x}_{in} &= \Delta\omega - x_{in} \tag{16a} \\
-\dot{x}_i &= K_i \left(P_{ref} - x_{in} - \frac{K_1}{T_f} (x_{in} - x_d) - \frac{K_2}{T_f^2} (x_{in} - x_{dd1} - x_{dd2}) - R_{gate} x_i - R_{elec} x_{pe}\right) \tag{16b} \\
+\dot{x}_{int} &= K_i \left(P_{ref} - x_{in} - \frac{K_1}{T_f} (x_{in} - x_{der}) - \frac{K_2}{T_f^2} (x_{in} - x_{dd1} - x_{dd2}) - R_{gate} x_{int} - R_{elec} x_{pe}\right) \tag{16b} \\
 T_f \dot{x}_{dd1} &= x_{in} - x_{dd1} \tag{16c} \\
 T_f \dot{x}_{dd2} &= x_{in} - x_{dd1} - x_{dd2} \tag{16d}
 \end{align}
 ```
 
-Equations (15a) and (15d) stay, and ``u_g = x_i - x_{gate}``.
+Equations (15a) and (15d) stay, and ``u_g = x_{int} - x_{gate}``.
 
 ### HYGOV4 `PowerSystems.HYGOV4`
 
@@ -496,11 +496,11 @@ A control with four lead-lags in series and an integrator:
 \begin{align}
 T_t \dot{x}_{pe} &= c \, \tau_e - x_{pe} \tag{18a} \\
 T_d \dot{x}_{in} &= \Delta\omega - x_{in} \tag{18b} \\
-\dot{x}_i &= K_i (P_{ref} - y_4 - R \, s) \tag{18c} \\
+\dot{x}_{int} &= K_i (P_{ref} - y_4 - R \, s) \tag{18c} \\
 T_{2k} \dot{x}_{ll,k} &= \left(1 - \frac{T_{2k-1}}{T_{2k}}\right) y_{k-1} - x_{ll,k} \tag{18d} \\
 y_k &= x_{ll,k} + \frac{T_{2k-1}}{T_{2k}} y_{k-1}, \quad y_0 = x_{in}, \quad k = 1, \dots, 4 \tag{18e}
 \end{align}
 ```
 
-``x_i`` has the non-windup limits `P_lim`, and ``u_g = x_i - x_{gate}``.
-The droop signal ``s`` is ``x_{pe}`` for `Tt > 0`, and ``x_i`` for `Tt = 0`.
+``x_{int}`` has the non-windup limits `P_lim`, and ``u_g = x_{int} - x_{gate}``.
+The droop signal ``s`` is ``x_{pe}`` for `Tt > 0`, and ``x_{int}`` for `Tt = 0`.
