@@ -51,39 +51,65 @@ const SENSITIVITY_PARAMETERS =
     ])
 
 """
-Values of `SENSITIVITY_OUTPUTS` at the `times` of a complete run with another value of a parameter.
-The run is tight, so the difference of two of them is a reference.
+Values of the `outputs` at the `times` of a complete run of `sim`. The run is tight, so the difference
+of two of them is a reference.
 """
-function run_with_parameter(p::DeviceParameter, value, events, times; tspan = (0.0, 2.0))
-    sys = build_sensitivity_case()
-    set_parameter_values!(sys, [p], [value])
-    sim = event_simulation(MassMatrixModel, sys, events(sys); tspan)
-    status =
-        execute!(
-            sim,
-            Rodas5P();
-            abstol = 1e-11,
-            reltol = 1e-11,
-            enable_progress_bar = false,
-        )
+function run_series(sim, outputs, times)
+    status = execute!(
+        sim,
+        Rodas5P();
+        abstol = 1e-11,
+        reltol = 1e-11,
+        enable_progress_bar = false,
+    )
     @test status == PSID.SIMULATION_FINALIZED
     res = read_results(sim)
-    state(name) = last(get_state_series(res, (name...,); dt = times))
-    return hcat(
-        state((EVENT_GENERATOR, :ω)),
-        state((EVENT_GENERATOR, :δ)),
-        last(get_activepower_series(res, EVENT_GENERATOR; dt = times)),
-        last(get_voltage_magnitude_series(res, 103; dt = times)),
-        state((SENSITIVITY_INVERTER, :q_oc)),
-    )
+    series = map(outputs) do (; component, signal)
+        signal == :P && return get_activepower_series(res, component; dt = times)
+        signal == :Vm || return get_state_series(res, (component, signal); dt = times)
+        bus = get_component(ACBus, sim.sys, component)
+        return get_voltage_magnitude_series(res, get_number(bus); dt = times)
+    end
+    return reduce(hcat, last.(series))
 end
 
-function difference_of_runs(p::DeviceParameter, events, times; step = 1e-3, kwargs...)
-    value = only(get_parameter_values(build_sensitivity_case(), [p]))
-    up, down = map((step, -step)) do h
-        run_with_parameter(p, value * (1 + h), events, times; kwargs...)
-    end
+"""
+Derivative of the series that `run` gives for the value of a parameter.
+"""
+function difference_of_runs(run, value; step)
+    up, down = map(h -> run(value * (1 + h)), (step, -step))
     return (up .- down) ./ (2 * step * value)
+end
+
+"""
+A system for complete runs, with another value of a parameter.
+"""
+function with_parameter(sys, p::DeviceParameter, value)
+    set_parameter_values!(sys, [p], [value])
+    return sys
+end
+
+# Relative steps of the complete runs. A time needs a small one, because of the fast transients.
+reference_step(::DeviceParameter) = 1e-3
+reference_step(::EventTime) = 2e-5
+
+"""
+Compare the derivatives of each output with the difference of complete runs. `run(p, value)` gives the
+series with a parameter, or `run(p)` its present value.
+"""
+function test_series(run, sensitivity; limit = 2e-3)
+    (; parameters, outputs, values) = sensitivity
+    for (k, p) in enumerate(parameters)
+        step = reference_step(p)
+        reference = difference_of_runs(value -> run(p, value), run(p); step)
+        for (j, output) in enumerate(outputs)
+            difference = largest(values[:, j, k] .- reference[:, j])
+            scale = largest(reference[:, j])
+            difference <= limit * scale || @info "dy/dp" p output scale difference
+            @test difference <= limit * scale
+        end
+    end
+    return
 end
 
 largest(values) = maximum(abs, values)

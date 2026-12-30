@@ -15,23 +15,23 @@ const STAGE_WEIGHTS = (
     ),
 )
 
-# A step of the run that ends this close to a sample or an event is not a step of the sensitivities.
+# A step of the run that ends this close to a point or an event is not a step of the sensitivities.
 const MIN_STEP = 1e-6
 
 """
-Times of the steps in a phase: the samples, and each step of the run in `substeps` equal parts, or in
-more of them so that none is longer than `max_step`.
+Times of the steps in a phase: the `points` in it, and each step of the run in `substeps` equal
+parts, or in more of them so that none is longer than `max_step`.
 """
 function _get_step_times(
     phase::Phase,
     solution,
-    samples::Vector{Float64},
+    points::Vector{Float64},
     max_step,
     substeps,
 )
     (; start, stop) = phase
-    # A sample keeps its place, also close to an event
-    fixed = sort!(unique([start; filter(t -> start < t < stop, samples); stop]))
+    # A point keeps its place, also close to an event
+    fixed = sort!(unique([start; filter(t -> start < t < stop, points); stop]))
     times = [first(fixed)]
     for (a, b) in zip(fixed, fixed[2:end])
         inner = filter(t -> a + MIN_STEP < t < b - MIN_STEP, solution.t)
@@ -254,57 +254,4 @@ struct Sample
     x::Vector{Float64}
     value::Float64
     slope::Vector{Float64}
-end
-
-"""
-A phase with the steps and the samples in it.
-"""
-struct PhaseSteps
-    phase::Phase
-    equations::StageEquations
-    steps::Vector{Float64}
-    samples::Dict{Float64, Vector{Sample}}
-end
-
-"""
-What both directions of the sensitivities need: a run with its phases, steps and samples.
-"""
-struct SensitivityRun{S}
-    phases::Vector{PhaseSteps}
-    solution::S
-end
-
-function _make_sensitivity_run(
-    sim::Simulation,
-    solver,
-    outputs::Vector{ControlOutput},
-    times::Vector{Float64},
-    max_step,
-    substeps;
-    kwargs...,
-)
-    phases, solution = _record_run(sim, solver; kwargs...)
-    all_steps = map(phases) do phase
-        equations = StageEquations(phase)
-        steps = _get_step_times(phase, solution, times, max_step, substeps)
-        # A sample at an event is the value before it.
-        is_first = phase === first(phases)
-        rows = findall(times) do t
-            return phase.start < t <= phase.stop || (is_first && t == phase.start)
-        end
-        functions = _make_outputs(sim, phase, outputs)
-        samples = Dict{Float64, Vector{Sample}}()
-        for row in rows
-            # A signal can have another value at each time.
-            _set_state!(equations, solution, times[row])
-            x = copy(equations.x)
-            samples[times[row]] = [
-                Sample(row, column, output, x, output(x), _get_slope(output, x))
-                for
-                (column, output) in enumerate(functions)
-            ]
-        end
-        return PhaseSteps(phase, equations, steps, samples)
-    end
-    return SensitivityRun(all_steps, solution)
 end

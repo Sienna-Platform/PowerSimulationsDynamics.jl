@@ -7,6 +7,7 @@ include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/event_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/fault_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/island_cases.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/regcc_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/sensitivity_cases.jl"))
 
 @testset "Values of device parameters" begin
@@ -249,16 +250,13 @@ end
     @test size(sensitivity.values) == (10, 5, length(parameters))
     @test sensitivity.parameters == parameters
     # A sample at an event is the value before it, and a series of a run too.
-    for (k, p) in enumerate(parameters)
-        reference = difference_of_runs(p, events, times)
-        for j in eachindex(SENSITIVITY_OUTPUTS)
-            difference = largest(sensitivity.values[:, j, k] .- reference[:, j])
-            scale = largest(reference[:, j])
-            difference < 2e-3 * scale ||
-                @info "dy/dp" p SENSITIVITY_OUTPUTS[j] scale difference
-            @test difference < 2e-3 * scale
-        end
+    run(p) = only(get_parameter_values(sys, [p]))
+    function run(p, value)
+        sys = with_parameter(build_sensitivity_case(), p, value)
+        new = event_simulation(MassMatrixModel, sys, events(sys))
+        return run_series(new, SENSITIVITY_OUTPUTS, times)
     end
+    test_series(run, sensitivity)
 end
 
 @testset "Options of the sensitivities" begin
@@ -379,4 +377,142 @@ end
         values .+= slope \ (measured .- y)
     end
     @test values ≈ exact rtol = 1e-5
+end
+
+# Each event of these cases moves with the parameters, except the fault and an event that it causes.
+line_trip(t) = BranchTrip(t, Line, SENSITIVITY_LINE)
+voltage_relay(action = line_trip; kwargs...) =
+    StateEvent(ControlOutput("BUS 3", :Vm), action; kwargs...)
+const MOVING_EVENTS = (
+    "a relay without delay" => speed_relay(; delay = 0.0),
+    "a relay with a delay" => speed_relay(),
+    "a relay of an algebraic output" => voltage_relay(; below = 1.003, delay = 0.11),
+    "a relay that the fault starts" => voltage_relay(; below = 0.8, delay = 0.05),
+    "a trip with the end of the fault" => voltage_relay(; above = 1.02),
+    "an action with a later time" => StateEvent(
+        ControlOutput(EVENT_GENERATOR, :ω), t -> line_trip(t + 0.1); above = 1.0005,
+    ),
+)
+const MOVING_PARAMETERS = [
+    DeviceParameter(EVENT_GENERATOR, :shaft, :H),
+    DeviceParameter(EVENT_GENERATOR, MACHINE, :Xd_p),
+    DeviceParameter(SENSITIVITY_INVERTER, :active_power_control, :Ta),
+    EventTime(sensitivity_fault(), :time),
+    EventTime(sensitivity_fault(), :clearing_time),
+]
+
+const MOVING_RUNS = [
+    [(event, MassMatrixModel, Rodas5P()) for event in MOVING_EVENTS]
+    (MOVING_EVENTS[3], ResidualModel, IDA())
+]
+
+@testset "Series with $name, $(nameof(typeof(solver)))" for (
+    (name, relay),
+    model,
+    solver,
+) in
+                                                            MOVING_RUNS
+    times = [0.5, 1.04, 1.08, 1.15, 1.25, 1.33, 1.45, 1.6, 1.8, 2.0]
+    options = (saveat = times, abstol = 1e-8, reltol = 1e-8, enable_progress_bar = false)
+    make(
+        sys = build_sensitivity_case();
+        fault = sensitivity_fault(),
+        model = MassMatrixModel,
+    ) =
+        event_simulation(model, sys, [fault, relay])
+    sim = make(; model)
+    sensitivity = get_output_sensitivity(
+        sim, solver, MOVING_PARAMETERS, SENSITIVITY_OUTPUTS; options...,
+    )
+    @test length(get_state_event_times(sim.results)) == 1
+    run(p::DeviceParameter) = only(get_parameter_values(build_sensitivity_case(), [p]))
+    run(p::EventTime) = getfield(p.perturbation, p.field)
+    run(p::DeviceParameter, value) = run_series(
+        make(with_parameter(build_sensitivity_case(), p, value)), SENSITIVITY_OUTPUTS,
+        times,
+    )
+    function run(p::EventTime, value)
+        time, clearing = p.field == :time ? (value, 1.1) : (1.0, value)
+        fault = BusFault(time, clearing, 103; r = 0.05, x = 0.1)
+        return run_series(make(; fault), SENSITIVITY_OUTPUTS, times)
+    end
+    test_series(run, sensitivity)
+    loss(y) = sum(abs2, y[:, 1] .- 1.0) * 1e4 + sum(abs2, y[:, 4]) + y[end, 2]
+    _, gradient = get_loss_gradient(
+        make(; model), solver, MOVING_PARAMETERS, SENSITIVITY_OUTPUTS, loss; options...,
+    )
+    y = run_series(make(), SENSITIVITY_OUTPUTS, times)
+    slope = PSID.ForwardDiff.gradient(loss, y)
+    forward = [sum(slope .* dy) for dy in eachslice(sensitivity.values; dims = 3)]
+    @test gradient ≈ forward rtol = 1e-5
+end
+
+@testset "Series with a block that stops at a limit" begin
+    case = regc_parameters(; V_frz = 0.5)
+    build() = regc_case(case)
+    _, u = regc_start(build(), case)
+    make(sys) = regc_simulation(sys, first(regc_event(:deep_fault, sys, u)))
+    parameters =
+        [DeviceParameter(REGC, :converter, name) for name in (:V_frz, :T_fltr, :K_ipll)]
+    outputs = ControlOutput.([(REGC, :ξ_pll), (REGC, :Vmeas), (REGC, :P)])
+    times = [0.05, 0.12, 0.2, 0.26, 0.28, 0.3, 0.4, 0.6]
+    sys = build()
+    sensitivity = get_output_sensitivity(
+        make(sys), Rodas5P(), parameters, outputs;
+        saveat = times, REGC_TOLERANCES..., enable_progress_bar = false,
+    )
+    run(p) = only(get_parameter_values(sys, [p]))
+    run(p, value) = run_series(make(with_parameter(build(), p, value)), outputs, times)
+    test_series(run, sensitivity)
+    # The limit changes only the times when the block stops and starts again.
+    @test largest(sensitivity.values[:, 1, 1]) > 1e-3
+end
+
+@testset "Errors of an event time" begin
+    fault = sensitivity_fault()
+    outputs = [(EVENT_GENERATOR, :ω)]
+    get_values(p, events = [fault]) = get_output_sensitivity(
+        event_simulation(MassMatrixModel, build_sensitivity_case(), events),
+        Rodas5P(),
+        [p],
+        outputs;
+        saveat = 0.5,
+        TIGHT...,
+    )
+    @test_throws r"valid names are: :time, :clearing_time" get_values(EventTime(fault, :r))
+    @test_throws r"not a perturbation of the simulation" get_values(
+        EventTime(line_trip(1.5), :time),
+    )
+    together = [fault, line_trip(1.1)]
+    @test_throws r"at the same time" get_values(EventTime(fault, :clearing_time), together)
+    # The start of the fault moves alone.
+    @test !iszero(get_values(EventTime(fault, :time), together).values)
+    # An event after the end of the run
+    late = line_trip(3.0)
+    @test iszero(get_values(EventTime(late, :time), [fault, late]).values)
+end
+
+# The signal is a part of the torque that the relay measures, so the torque also has its own slope in time.
+@testset "Series with a relay of a signal of the user" begin
+    torque = (EVENT_GENERATOR, :τm)
+    signal = InputSignal(ControlInput(torque), t -> 0.1 * t^2)
+    relay = StateEvent(ControlOutput(torque), line_trip; above = 1.05)
+    make(sys) = event_simulation(MassMatrixModel, sys, [signal, relay])
+    parameters = [
+        DeviceParameter(EVENT_GENERATOR, :shaft, :H),
+        DeviceParameter(EVENT_GENERATOR, :turbine_governor_dynamics, :R),
+    ]
+    times = [0.5, 1.0, 1.5, 2.0]
+    sys = build_sensitivity_case()
+    sim = make(sys)
+    sensitivity = get_output_sensitivity(
+        sim, Rodas5P(), parameters, SENSITIVITY_OUTPUTS; saveat = times, TIGHT...,
+    )
+    @test 0.5 < last(only(get_state_event_times(sim.results))) < 1.5
+    run(p) = only(get_parameter_values(sys, [p]))
+    run(p, value) = run_series(
+        make(with_parameter(build_sensitivity_case(), p, value)), SENSITIVITY_OUTPUTS,
+        times,
+    )
+    test_series(run, sensitivity)
 end

@@ -92,6 +92,7 @@ export get_islands
 export get_setpoints
 export get_solution
 export DeviceParameter
+export EventTime
 export get_device_parameters
 export get_loss_gradient
 export get_output_sensitivity
@@ -251,6 +252,7 @@ include("post_processing/post_proc_frequency.jl")
 include("sensitivity/device_parameters.jl")
 include("sensitivity/recorded_run.jl")
 include("sensitivity/step_method.jl")
+include("sensitivity/moving_events.jl")
 include("sensitivity/output_sensitivity.jl")
 include("sensitivity/loss_gradient.jl")
 
