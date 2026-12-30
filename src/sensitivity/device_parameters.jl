@@ -1,0 +1,285 @@
+# Parameters of the devices, and one device with another value of a parameter
+
+"""
+    struct DeviceParameter
+        device::String
+        component::Union{Nothing, Symbol}
+        parameter::Symbol
+    end
+
+A parameter of a dynamic device, for [`get_output_sensitivity`](@ref) and [`get_loss_gradient`](@ref).
+For a vector `v` of tuples `(device, component, parameter)`, `DeviceParameter.(v)` gives the vector
+of parameters. A device without components, such as a motor, takes a tuple `(device, parameter)`.
+
+# Arguments:
+
+- `device::String` : Name of the dynamic device
+- `component::Union{Nothing, Symbol}` : Name of the field with the component, such as `:shaft` or
+  `:inner_control`. It is `nothing` for a parameter of the device itself.
+- `parameter::Symbol` : Name of the parameter in PowerSystems, such as `:H`. It must be one number, so a
+  pair of limits is not a parameter. A set point is not one either, because the start computes it.
+"""
+struct DeviceParameter
+    device::String
+    component::Union{Nothing, Symbol}
+    parameter::Symbol
+end
+DeviceParameter(p::Tuple{AbstractString, Symbol, Symbol}) = DeviceParameter(p...)
+DeviceParameter(p::Tuple{AbstractString, Symbol}) = DeviceParameter(p[1], nothing, p[2])
+
+_describe(p::DeviceParameter) =
+    join((repr(p.device), repr.(filter(!isnothing, (p.component, p.parameter)))...), ", ")
+
+# Data that the constructors of PowerSystems compute from the other data
+const DERIVED_DATA = (
+    :states, :states_types, :n_states, :internal, :saturation_coeffs,
+    :γ_d1, :γ_q1, :γ_d2, :γ_q2, :γ_qd, :γd, :γq, :inv_d_fluxlink, :inv_q_fluxlink,
+    :C, :X_ad, :X_aq, :X_ss, :X_rr, :X_p, :thetap_rad,
+)
+_is_derived(name::Symbol) = name in DERIVED_DATA
+
+# Set points that the start computes, and the bases of the data
+const FIXED_DATA = (
+    :base_power, :frequency_ref, :V_ref, :V_ref0, :V_ref1, :P_ref, :Q_ref, :ω_ref,
+    :Pfa_ref, :Vdc_ref, :Ifd_ref, :Ld_ref, :torque_ref, :B_shunt,
+)
+
+"""
+Data of a device or component by the names that its keyword constructor accepts. A machine with
+saturation keeps most of its data in a `base_machine`.
+"""
+function _get_data(component)
+    data = Pair{Symbol, Any}[]
+    for name in fieldnames(typeof(component))
+        if name == :base_machine
+            append!(data, _get_data(getfield(component, name)))
+        elseif !_is_derived(name)
+            push!(data, name => getfield(component, name))
+        end
+    end
+    return data
+end
+
+_is_number(::Float64) = true
+_is_number(::Any) = false
+_is_component(::PSY.DynamicComponent) = true
+_is_component(::Any) = false
+
+_get_component_names(device::PSY.DynamicInjection) = Symbol[
+    name for name in fieldnames(typeof(device)) if _is_component(getfield(device, name))
+]
+_get_parameter_names(component) = Symbol[
+    name for (name, value) in _get_data(component) if
+    _is_number(value) && name ∉ FIXED_DATA
+]
+
+_throw_not_found(what, name, valid) = throw(
+    IS.ConflictingInputsError(
+        "$what $name not found. The valid names are: $(join(valid, ", "))",
+    ),
+)
+
+function _find_parameter(device::PSY.DynamicInjection, p::DeviceParameter)
+    component = if isnothing(p.component)
+        device
+    else
+        names = _get_component_names(device)
+        p.component in names || _throw_not_found(
+            "Component of $(p.device)", repr(p.component), repr.(names),
+        )
+        getfield(device, p.component)
+    end
+    names = _get_parameter_names(component)
+    p.parameter in names ||
+        _throw_not_found("Parameter", "($(_describe(p)))", repr.(names))
+    return component
+end
+
+function _find_dynamic_device(sys::PSY.System, name::String)
+    device = PSY.get_component(PSY.DynamicInjection, sys, name)
+    isnothing(device) || return device
+    names = PSY.get_name.(PSY.get_components(PSY.DynamicInjection, sys))
+    return _throw_not_found("Dynamic device", name, names)
+end
+
+function _get_value(device::PSY.DynamicInjection, p::DeviceParameter)::Float64
+    data = _get_data(_find_parameter(device, p))
+    return last(data[findfirst(==(p.parameter) ∘ first, data)])
+end
+
+"""
+Set a parameter and the data that follow from it.
+"""
+function _set_value!(device::PSY.DynamicInjection, p::DeviceParameter, value::Float64)
+    old = _find_parameter(device, p)
+    constructor = Base.typename(typeof(old)).wrapper
+    new = constructor(; _get_data(old)..., p.parameter => value)
+    if isnothing(p.component)
+        for name in fieldnames(typeof(device))
+            name == :internal || setfield!(device, name, getfield(new, name))
+        end
+    else
+        setfield!(device, p.component, new)
+    end
+    return
+end
+
+"""
+    get_parameter_values(sys::PSY.System, parameters::Vector{DeviceParameter})
+
+Values of the `parameters` in the `System`, in their order.
+"""
+get_parameter_values(sys::PSY.System, parameters::Vector{DeviceParameter}) =
+    Float64[_get_value(_find_dynamic_device(sys, p.device), p) for p in parameters]
+
+"""
+    set_parameter_values!(sys::PSY.System, parameters::Vector{DeviceParameter}, values)
+
+Set the `parameters` of the `System`, and the data of their devices that follow from them. Build a new
+[`Simulation`](@ref) after it.
+"""
+function set_parameter_values!(sys::PSY.System, parameters::Vector{DeviceParameter}, values)
+    length(parameters) == length(values) || throw(
+        IS.ConflictingInputsError(
+            "There are $(length(parameters)) parameters and $(length(values)) values.",
+        ),
+    )
+    # All the names first, so that a wrong one changes nothing
+    devices = [_find_dynamic_device(sys, p.device) for p in parameters]
+    foreach(_find_parameter, devices, parameters)
+    foreach((d, p, v) -> _set_value!(d, p, Float64(v)), devices, parameters, values)
+    return
+end
+
+"""
+Copy of a device and its components. Its `internal` leads to the whole system, so the copy shares it.
+"""
+function _copy_device(device::PSY.DynamicInjection)
+    internal = PSY.get_internal(device)
+    return Base.deepcopy_internal(device, IdDict{Any, Any}(internal => internal))
+end
+
+"""
+One device of the simulation with another value of a parameter: its wrapper, with the set points of
+its own start, its states at the start and the diagonal of its mass matrix.
+"""
+function _with_parameter(sim::Simulation, p::DeviceParameter, value::Float64)
+    inputs = get_simulation_inputs(sim)
+    old = _find_wrapper(inputs, p.device)
+    device = _copy_device(get_device(old))
+    _set_value!(device, p, value)
+    states = _get_states(device)
+    states == _get_states(get_device(old)) || throw(
+        IS.ConflictingInputsError(
+            "The parameter ($(_describe(p))) has no derivative at its value: a small step changes the states of the device.",
+        ),
+    )
+    static = PSY.get_component(old.static_type, get_system(sim), p.device)
+    op = get_operating_point(inputs)
+    # The build of the simulation gave the warnings of this device
+    return Logging.with_logger(Logging.NullLogger()) do
+        wrapper = DynamicWrapper(
+            static,
+            device,
+            op,
+            get_bus_ix(old),
+            get_ix_range(old),
+            get_ode_ouput_range(old),
+            get_inner_vars_index(old),
+            get_system_base_power(old),
+            get_system_base_frequency(old),
+        )
+        inner_vars = zeros(length(get_inner_vars_index(old)))
+        x0 = initialize_dynamic_device!(wrapper, static, op, inner_vars)
+        mass = LinearAlgebra.Diagonal(ones(get_variable_count(inputs)))
+        device_mass_matrix_entries!(mass, wrapper)
+        return wrapper, x0, mass.diag[get_ix_range(old)]
+    end
+end
+
+function _find_wrapper(inputs::SimulationInputs, name::String)
+    wrappers = get_dynamic_injectors(inputs)
+    ix = findfirst(w -> PSY.get_name(w) == name, wrappers)
+    isnothing(ix) && _throw_not_found("Dynamic device", name, PSY.get_name.(wrappers))
+    return wrappers[ix]
+end
+
+# Relative step of the central differences of one device
+const PARAMETER_DIFFERENCE_STEP = 1e-4
+
+"""
+A device with a parameter a small step up and down, each with its own start. The central difference
+of the two gives the derivative of the equations of the device.
+"""
+struct DeviceColumn
+    parameter::DeviceParameter
+    up::DynamicWrapper
+    down::DynamicWrapper
+    # Derivatives with respect to the parameter
+    x0::Vector{Float64}
+    mass::Vector{Float64}
+    step::Float64
+end
+
+function _make_column(sim::Simulation, p::DeviceParameter)
+    value = _get_value(get_device(_find_wrapper(get_simulation_inputs(sim), p.device)), p)
+    (iszero(value) || !isfinite(value)) && throw(
+        IS.ConflictingInputsError(
+            "The parameter ($(_describe(p))) is $(iszero(value) ? "zero" : value). A sensitivity needs a value that is finite and not zero.",
+        ),
+    )
+    step = PARAMETER_DIFFERENCE_STEP * abs(value)
+    (up, x_up, m_up), (down, x_down, m_down) = map((value + step, value - step)) do v
+        try
+            _with_parameter(sim, p, v)
+        catch e
+            throw(
+                IS.ConflictingInputsError(
+                    "The parameter ($(_describe(p))) has no derivative at its value $value. With $v, the device does not start: $(sprint(showerror, e))",
+                ),
+            )
+        end
+    end
+    difference(a, b) = (a .- b) ./ 2step
+    return DeviceColumn(
+        p,
+        up,
+        down,
+        difference(x_up, x_down),
+        difference(m_up, m_down),
+        step,
+    )
+end
+
+"""
+    get_device_parameters(sim::Simulation, [device::String])
+
+All the parameters of a dynamic device, or of all of them, that have a sensitivity: the ones with a
+value that is finite and not zero, and with which the device also starts a small step away.
+"""
+function get_device_parameters(sim::Simulation, name::String)
+    device = get_device(_find_wrapper(get_simulation_inputs(sim), name))
+    candidates = [
+        DeviceParameter(name, component, parameter) for
+        component in [nothing; _get_component_names(device)] for parameter in
+        _get_parameter_names(isnothing(component) ? device : getfield(device, component))
+    ]
+    return filter(p -> _has_derivative(sim, p), candidates)
+end
+get_device_parameters(sim::Simulation) = reduce(
+    vcat,
+    get_device_parameters(sim, PSY.get_name(w)) for
+    w in get_dynamic_injectors(get_simulation_inputs(sim))
+)
+
+function _has_derivative(sim::Simulation, p::DeviceParameter)
+    try
+        _make_column(sim, p)
+        return true
+    catch e
+        _is_conflict(e) || rethrow()
+        return false
+    end
+end
+_is_conflict(::IS.ConflictingInputsError) = true
+_is_conflict(::Any) = false

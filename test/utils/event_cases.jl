@@ -60,6 +60,8 @@ function replace_controls!(
     avr = nothing,
     governor = nothing,
     pss = nothing,
+    machine = nothing,
+    shaft = nothing,
     name = EVENT_GENERATOR,
 )
     generator = get_component(ThermalStandard, sys, name)
@@ -67,8 +69,11 @@ function replace_controls!(
     new_unit = DynamicGenerator(;
         name = name,
         frequency_ref = PSY.get_frequency_ref(unit),
-        synchronous_machine_dynamics = PSY.get_synchronous_machine_dynamics(unit),
-        shaft = PSY.get_shaft(unit),
+        synchronous_machine_dynamics = something(
+            machine,
+            PSY.get_synchronous_machine_dynamics(unit),
+        ),
+        shaft = something(shaft, PSY.get_shaft(unit)),
         excitation_system_dynamics = something(
             avr,
             PSY.get_excitation_system_dynamics(unit),

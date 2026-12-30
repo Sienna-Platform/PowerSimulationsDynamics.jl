@@ -91,6 +91,10 @@ export get_loss_of_synchronism
 export get_islands
 export get_setpoints
 export get_solution
+export DeviceParameter
+export get_device_parameters
+export get_parameter_values
+export set_parameter_values!
 export is_valid
 export transform_load_to_constant_impedance
 export transform_load_to_constant_current
@@ -238,6 +242,9 @@ include("post_processing/post_proc_results.jl")
 include("post_processing/post_proc_loads.jl")
 include("post_processing/post_proc_source.jl")
 include("post_processing/post_proc_frequency.jl")
+
+#Sensitivities
+include("sensitivity/device_parameters.jl")
 
 #Utils
 include("utils/psy_utils.jl")
