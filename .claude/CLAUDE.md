@@ -67,7 +67,7 @@ The other folders:
 - `src/models/`: the equations. `system.jl` has the functions of the whole model, `device.jl` one `device!` for each type of injector, and `generator_models/` and `inverter_models/` one file for each kind of component. `common_controls.jl` has the control blocks.
 - `src/initialization/`: the start values, with the same division as `src/models/`.
 - `src/post_processing/`: currents, powers and frequencies from the saved states.
-- `src/sensitivity/`: derivatives of a finished run. `recorded_run.jl` has its phases between events, `device_parameters.jl` the parameters, `step_method.jl` the steps, `moving_events.jl` the events that move with a parameter, `output_sensitivity.jl` the forward direction and `loss_gradient.jl` its transpose. A change of a forward step also needs its transpose. A new event that holds a value of the state needs a method of `_holds_state`.
+- `src/sensitivity/`: derivatives of a finished run. `recorded_run.jl` has its phases between events, `device_parameters.jl` and `power_flow_parameters.jl` the parameters, `operating_point_slope.jl` the slopes of the power flow, `point_columns.jl` and `network_columns.jl` the parts of the equations that contain the operating point, a load or a branch, `step_method.jl` the steps, `moving_events.jl` the events that move with a parameter, `output_sensitivity.jl` the forward direction and `loss_gradient.jl` its transpose. A change of a forward step also needs its transpose. A new event that holds a value of the state needs a method of `_holds_state`.
 - `src/utils/`: functions for PSY and PF data, printing and logging.
 
 ## Public API
@@ -80,7 +80,7 @@ All exports are in the main module file.
 - Perturbations of the network: `NetworkSwitch`, `BusFault`, `BranchTrip`, `BranchImpedanceChange`.
 - Perturbations of devices: `ControlReferenceChange`, `SourceBusVoltageChange`, `GeneratorTrip`, `LoadTrip`, `LoadChange`, `PerturbState`.
 - Signals and state events: `InputSignal` with a `ControlInput`, and `StateEvent`.
-- Sensitivities: `get_output_sensitivity`, `OutputSensitivity`, `get_loss_gradient`, the subtypes of `AbstractSensitivityParameter` (`DeviceSensitivityParameter`, `EventTimeSensitivityParameter`), `get_device_parameters`, `get_parameter_values`, `set_parameter_values!`.
+- Sensitivities: `get_output_sensitivity`, `OutputSensitivity`, `get_loss_gradient`, the subtypes of `AbstractSensitivityParameter` (`DeviceSensitivityParameter`, `PowerFlowSensitivityParameter`, `EventTimeSensitivityParameter`), `get_device_parameters`, `get_parameter_values`, `set_parameter_values!`.
 - Analysis: `small_signal_analysis`, `summary_eigenvalues`, `summary_participation_factors`, `summary_mode_shape`, `linearize`, `LinearModel`, the accessors of both results (`get_eigenvalues`, `get_state_matrix`, ...), `ControlOutput`, `frequency_response`, `get_final_operating_point`, `get_jacobian`.
 - Results: the `get_*_series` functions, the `get_*_branch_flow` functions, `get_state_event_times`, `get_loss_of_synchronism`, `get_setpoints`, `get_solution`, `read_initial_conditions`, `show_states_initial_value`, `show_states_final_value`.
 - Loads: `transform_load_to_constant_impedance`, `transform_load_to_constant_current`, `transform_load_to_constant_power`.

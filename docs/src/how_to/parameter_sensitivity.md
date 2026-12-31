@@ -1,6 +1,6 @@
 # Compute Sensitivities to Parameters
 
-A sensitivity tells how a run changes with a parameter of a device or with the time of an event.
+A sensitivity tells how a run changes with a parameter of a device, a line or a load, with a set point of the power flow, or with the time of an event.
 Two functions give it:
 
 | You need                                                                 | Function                         | Cost                                                             |
@@ -42,6 +42,23 @@ get_parameter_values(sys, parameters)
 ```
 
 The field can have its short name: `:avr` is the same as `:excitation_system_dynamics`.
+
+## Name a line, a load or a set point
+
+The power flow depends on these parameters.
+A [`PowerFlowSensitivityParameter`](@ref) has the component and the name of its parameter, and it goes in the same list as the others:
+
+```@example sensitivity
+line = get_component(Line, sys, "BUS 1-BUS 2-i_1")
+network_parameters = [
+    PowerFlowSensitivityParameter(line, :x),
+    PowerFlowSensitivityParameter(get_bus(sys, 102), :voltage_setpoint),
+]
+get_parameter_values(sys, network_parameters)
+```
+
+The sensitivities include the new power flow and the new start of all the devices.
+The documentation of the type lists the parameters of each component.
 
 ## Get the derivative of a series
 

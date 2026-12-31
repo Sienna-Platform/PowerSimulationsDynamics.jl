@@ -13,7 +13,7 @@ The sensitivity ``S = \partial x / \partial p`` follows from its linear equation
 ```
 
 ``J`` is the Jacobian of the model at the states of the run.
-A parameter is in the equations of one device only, so PSID evaluates that device twice, with the parameter a small step up and down.
+A parameter is in the equations of one device, load or branch only, so PSID evaluates that component twice, with the parameter a small step up and down.
 The rest of the system stays.
 
 First the run finishes with your solver.
@@ -31,9 +31,20 @@ Both directions give the same gradient up to rounding errors.
 ## The Start
 
 A parameter also changes the start of the run.
-The power flow does not change, so the device keeps its power and voltage.
+With a [`DeviceSensitivityParameter`](@ref), the power flow does not change, so the device keeps its power and voltage.
 Its states and its set points, such as `V_ref`, follow the parameter.
-For this reason, a set point is not a parameter.
+For this reason, a set point of a control is not a parameter.
+
+A [`PowerFlowSensitivityParameter`](@ref) changes the power flow.
+PSID solves it two times near the operating point, with the parameter a small step up and down, which gives the slopes of all the voltages and powers.
+Then it finds how the start and the set points of each device follow its own voltage and power.
+This second part is the same for all the parameters, so many of them cost little more than one.
+
+```math
+\frac{\partial x_0}{\partial p} = \frac{\partial x_0}{\partial (V, P, Q)} \frac{\partial (V, P, Q)}{\partial p}
+```
+
+The total derivative is that of a new [`Simulation`](@ref) with another value of the parameter.
 
 ## Events
 
@@ -66,6 +77,16 @@ These runs give an error, because the result would be wrong:
   - two events at the same time that move in different ways
   - two quantities that cross their limits at the same time, for example in two equal units at one bus
   - a perturbation at the start of the run
-  - a parameter that is zero, or one that changes the states of the device with a small step
+  - a parameter of a device that is zero, or one that changes the states of the device or the dynamic branch with a small step
 
-The parameters of the network, the loads and the power flow have no sensitivity.
+A [`PowerFlowSensitivityParameter`](@ref) also gives an error in these cases:
+
+  - The simulation does not start from the power flow of its `System`, for example because you gave a power flow with other set points.
+  - The parameter is the active power of a unit that the power flow computes, or the voltage of a bus that does not hold it.
+  - The load has a dynamic model, or its bus is between dynamic branches without a capacitance.
+  - A branch without impedance joins the buses of the parameter.
+  - A [`NetworkSwitch`](@ref) replaces the network, and the parameter is of a branch. Use a [`BranchTrip`](@ref) or a [`BranchImpedanceChange`](@ref).
+  - A device does not start with a small step of its power or voltage, for example because it starts at a limit.
+
+The size of a perturbation has no sensitivity.
+If a [`LoadChange`](@ref) or a change of a set point gives a number, this number does not follow the parameter.
