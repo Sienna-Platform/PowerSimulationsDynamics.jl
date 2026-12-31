@@ -46,7 +46,7 @@ M S^+ = M S^- + (f^- - f^+) \frac{d t_e}{d p}
 
 The move of the time depends on the cause of the event:
 
-  - A planned perturbation does not move, except with an [`EventTime`](@ref).
+  - A planned perturbation does not move, except with an [`EventTimeSensitivityParameter`](@ref).
   - A [`StateEvent`](@ref) or a control that stops at a limit acts when a quantity ``g`` crosses its limit. Its time moves by ``-(\partial g / \partial x \, S + \partial g / \partial p) / \dot{g}``. A delay does not change the move.
   - An event that another event causes moves with it. A relay that a fault starts does not move with a parameter of a machine.
 

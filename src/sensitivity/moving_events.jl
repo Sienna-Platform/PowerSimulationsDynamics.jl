@@ -2,7 +2,7 @@
 # it by `(f(-) - f(+)) dt`, with the equations `f` before and after the event.
 
 """
-    struct EventTime
+    struct EventTimeSensitivityParameter
         perturbation::Perturbation
         field::Symbol
     end
@@ -19,26 +19,26 @@ The time of a planned perturbation, as a parameter of [`get_output_sensitivity`]
 
 ```julia
 fault = BusFault(1.0, 1.1, 103)
-EventTime(fault, :clearing_time)
+EventTimeSensitivityParameter(fault, :clearing_time)
 ```
 """
-struct EventTime
+struct EventTimeSensitivityParameter <: AbstractSensitivityParameter
     perturbation::Perturbation
     field::Symbol
 end
 
 """
-What a run needs to follow an [`EventTime`](@ref). No device depends on it.
+What a run needs to follow an [`EventTimeSensitivityParameter`](@ref). No device depends on it.
 """
 struct TimeColumn
-    parameter::EventTime
+    parameter::EventTimeSensitivityParameter
     rows::Vector{Int}
 end
 
-function _make_column(sim::Simulation, p::EventTime)
+function _make_column(sim::Simulation, p::EventTimeSensitivityParameter)
     any(pert -> pert === p.perturbation, sim.perturbations) || throw(
         IS.ConflictingInputsError(
-            "The $(nameof(typeof(p.perturbation))) of an EventTime is not a perturbation of the simulation.",
+            "The $(nameof(typeof(p.perturbation))) of an EventTimeSensitivityParameter is not a perturbation of the simulation.",
         ),
     )
     fields = _get_time_fields(p.perturbation)
@@ -48,10 +48,8 @@ function _make_column(sim::Simulation, p::EventTime)
     return TimeColumn(p, Int[])
 end
 
-const SensitivityParameter = Union{DeviceParameter, EventTime}
-
-_to_parameter(p::SensitivityParameter) = p
-_to_parameter(p::Tuple) = DeviceParameter(p)
+_to_parameter(p::AbstractSensitivityParameter) = p
+_to_parameter(p::Tuple) = DeviceSensitivityParameter(p)
 
 _get_local_derivative(::TimeColumn, ::StageEquations, t) = Float64[]
 _get_slope(::OutputFunction, ::TimeColumn, ::Phase, x, t) = 0.0

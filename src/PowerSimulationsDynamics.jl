@@ -91,8 +91,9 @@ export get_loss_of_synchronism
 export get_islands
 export get_setpoints
 export get_solution
-export DeviceParameter
-export EventTime
+export AbstractSensitivityParameter
+export DeviceSensitivityParameter
+export EventTimeSensitivityParameter
 export get_device_parameters
 export get_loss_gradient
 export get_output_sensitivity

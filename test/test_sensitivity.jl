@@ -14,7 +14,10 @@ include(joinpath(TEST_FILES_DIR, "utils/sensitivity_cases.jl"))
     sys = build_sensitivity_case()
     unit = event_device(sys)
     parameters =
-        DeviceParameter.([(EVENT_GENERATOR, :shaft, :H), (EVENT_GENERATOR, MACHINE, :Xd_p)])
+        DeviceSensitivityParameter.([
+            (EVENT_GENERATOR, :shaft, :H),
+            (EVENT_GENERATOR, MACHINE, :Xd_p),
+        ])
     @test get_parameter_values(sys, parameters) ==
           [PSY.get_H(PSY.get_shaft(unit)), PSY.get_Xd_p(machine_of(unit))]
     old = machine_of(unit)
@@ -26,11 +29,37 @@ include(joinpath(TEST_FILES_DIR, "utils/sensitivity_cases.jl"))
           PSY.get_γd(MarconatoMachine(; data..., Xd_p = 0.4))
     @test PSY.get_γd(machine_of(unit)) != PSY.get_γd(old)
 
-    wrong(tuple...) = [DeviceParameter(tuple)]
+    wrong(tuple...) = [DeviceSensitivityParameter(tuple)]
     @test_throws r"Hx.*:H" get_parameter_values(sys, wrong(EVENT_GENERATOR, :shaft, :Hx))
     @test_throws r":shaft" get_parameter_values(sys, wrong(EVENT_GENERATOR, :Shaft, :H))
     @test_throws r"generator-102-1" get_parameter_values(sys, wrong("none", :shaft, :H))
     @test_throws IS.ConflictingInputsError set_parameter_values!(sys, parameters, [1.0])
+end
+
+@testset "Short names of the components" begin
+    for (short, full, parameter) in (
+        (:machine, MACHINE, :Xd_p),
+        (:avr, :excitation_system_dynamics, :Ka),
+        (:exciter, :excitation_system_dynamics, :Ka),
+        (:tg, :turbine_governor_dynamics, :R),
+        (:governor, :turbine_governor_dynamics, :R),
+        (:pss, :power_system_stabilizer_dynamics, :KT),
+        (:pll, :reference_frame_rotation, :kp_pll),
+        (:freq_estimator, :reference_frame_rotation, :kp_pll),
+        (:limiter, :current_limitation, :I_max),
+    )
+        p = DeviceSensitivityParameter("device", short, parameter)
+        @test p == DeviceSensitivityParameter("device", full, parameter)
+        @test p == DeviceSensitivityParameter(("device", short, parameter))
+        # Each name is a field of a device of PowerSystems
+        @test full in (fieldnames(DynamicGenerator)..., fieldnames(DynamicInverter)...)
+    end
+    @test DeviceSensitivityParameter("device", :shaft, :H).component == :shaft
+    @test isnothing(DeviceSensitivityParameter(("motor", :H)).component)
+    sys = build_sensitivity_case()
+    ka = DeviceSensitivityParameter(EVENT_GENERATOR, :avr, :Ka)
+    @test get_parameter_values(sys, [ka]) ==
+          [PSY.get_Ka(PSY.get_excitation_system_dynamics(event_device(sys)))]
 end
 
 @testset "Derived data of the PowerSystems components" begin
@@ -75,7 +104,7 @@ end
         (SENSITIVITY_INVERTER, :reactive_power_control, :kq),
     )
         sys = build_sensitivity_case()
-        p = DeviceParameter(unit, component, parameter)
+        p = DeviceSensitivityParameter(unit, component, parameter)
         sim = event_simulation(MassMatrixModel, sys, PSID.Perturbation[])
         value = 1.01 * only(get_parameter_values(sys, [p]))
         variant, x0, mass = PSID._with_parameter(sim, p, value)
@@ -96,13 +125,13 @@ end
 
 @testset "Parameters without a derivative" begin
     sys = build_sensitivity_case()
-    zero_parameter = DeviceParameter(EVENT_GENERATOR, :shaft, :D)
+    zero_parameter = DeviceSensitivityParameter(EVENT_GENERATOR, :shaft, :D)
     set_parameter_values!(sys, [zero_parameter], [0.0])
     sim = event_simulation(MassMatrixModel, sys, PSID.Perturbation[])
     @test_throws r"D.*zero" PSID._make_column(sim, zero_parameter)
     all_parameters = get_device_parameters(sim, EVENT_GENERATOR)
     @test zero_parameter ∉ all_parameters
-    @test DeviceParameter(EVENT_GENERATOR, :shaft, :H) in all_parameters
+    @test DeviceSensitivityParameter(EVENT_GENERATOR, :shaft, :H) in all_parameters
     @test issubset(all_parameters, get_device_parameters(sim))
     @test_throws r"generator-102-1" get_device_parameters(sim, "none")
     # The start computes the voltage of a fixed exciter.
@@ -247,7 +276,7 @@ end
     add_modeled_load!(areas, "motor", 7, 0.1, small_motor)
     unit = get_name(unit_at(areas, 2))
     parameters =
-        DeviceParameter.([
+        DeviceSensitivityParameter.([
             (unit, :shaft, :H),
             (unit, MACHINE, :Xd_p),
             ("motor", :H),
@@ -404,7 +433,7 @@ end
 
 @testset "Fit of two parameters to a measurement" begin
     parameters =
-        DeviceParameter.([
+        DeviceSensitivityParameter.([
             (EVENT_GENERATOR, :shaft, :H),
             (EVENT_GENERATOR, :excitation_system_dynamics, :Ka),
         ])
@@ -448,11 +477,11 @@ const MOVING_EVENTS = (
     ),
 )
 const MOVING_PARAMETERS = [
-    DeviceParameter(EVENT_GENERATOR, :shaft, :H),
-    DeviceParameter(EVENT_GENERATOR, MACHINE, :Xd_p),
-    DeviceParameter(SENSITIVITY_INVERTER, :active_power_control, :Ta),
-    EventTime(sensitivity_fault(), :time),
-    EventTime(sensitivity_fault(), :clearing_time),
+    DeviceSensitivityParameter(EVENT_GENERATOR, :shaft, :H),
+    DeviceSensitivityParameter(EVENT_GENERATOR, MACHINE, :Xd_p),
+    DeviceSensitivityParameter(SENSITIVITY_INVERTER, :active_power_control, :Ta),
+    EventTimeSensitivityParameter(sensitivity_fault(), :time),
+    EventTimeSensitivityParameter(sensitivity_fault(), :clearing_time),
 ]
 
 const MOVING_RUNS = [
@@ -479,13 +508,14 @@ const MOVING_RUNS = [
         sim, solver, MOVING_PARAMETERS, SENSITIVITY_OUTPUTS; options...,
     )
     @test length(get_state_event_times(sim.results)) == 1
-    run(p::DeviceParameter) = only(get_parameter_values(build_sensitivity_case(), [p]))
-    run(p::EventTime) = getfield(p.perturbation, p.field)
-    run(p::DeviceParameter, value) = run_series(
+    run(p::DeviceSensitivityParameter) =
+        only(get_parameter_values(build_sensitivity_case(), [p]))
+    run(p::EventTimeSensitivityParameter) = getfield(p.perturbation, p.field)
+    run(p::DeviceSensitivityParameter, value) = run_series(
         make(with_parameter(build_sensitivity_case(), p, value)), SENSITIVITY_OUTPUTS,
         times,
     )
-    function run(p::EventTime, value)
+    function run(p::EventTimeSensitivityParameter, value)
         time, clearing = p.field == :time ? (value, 1.1) : (1.0, value)
         fault = BusFault(time, clearing, 103; r = 0.05, x = 0.1)
         return run_series(make(; fault), SENSITIVITY_OUTPUTS, times)
@@ -527,7 +557,8 @@ end
     build() = reec_case(case)
     _, u = regc_start(build(), case)
     make(sys) = regc_simulation(sys, first(regc_event(:fault, sys, u)))
-    parameters = [DeviceParameter(REGC, :inner_control, name) for name in (:T_blk, :T_rv)]
+    parameters =
+        [DeviceSensitivityParameter(REGC, :inner_control, name) for name in (:T_blk, :T_rv)]
     outputs = ControlOutput.([(REGC, :P), (REGC, :Vt_filt)])
     times = [0.05, 0.2, 0.3, 0.36, 0.4, 0.5, 0.7]
     sensitivity = test_both_directions(
@@ -614,7 +645,7 @@ end
         phases, _ = PSID._record_run(make(build()), Rodas5P(); TIGHT...)
         @test !isnothing(PSID._find_crossing(last(phases)))
         test_both_directions(
-            make, build, DeviceParameter.([(EVENT_GENERATOR, :shaft, :H)]),
+            make, build, DeviceSensitivityParameter.([(EVENT_GENERATOR, :shaft, :H)]),
             ControlOutput.([(EVENT_GENERATOR, :ω), ("BUS 3", :Vm)]),
             [0.5, 1.05, 1.3, 1.6, 2.0]; TIGHT...,
         )
@@ -639,7 +670,7 @@ const NETWORK_CASES = (
     make(sys) = event_simulation(MassMatrixModel, sys, events(sys); options...)
     parameters = [(EVENT_GENERATOR, :shaft, :H), (EVENT_GENERATOR, MACHINE, :Xd_p)]
     test_both_directions(
-        make, build_sensitivity_case, DeviceParameter.(parameters),
+        make, build_sensitivity_case, DeviceSensitivityParameter.(parameters),
         ControlOutput.([(EVENT_GENERATOR, :ω), ("BUS 3", :Vm)]),
         [0.5, 1.05, 1.1, 1.3, 1.6, 2.0]; TIGHT...,
     )
@@ -654,7 +685,8 @@ end
     )
     make(sys) = event_simulation(MassMatrixModel, sys, [sensitivity_fault(), relay])
     test_both_directions(
-        make, build_sensitivity_case, DeviceParameter.([(EVENT_GENERATOR, :shaft, :H)]),
+        make, build_sensitivity_case,
+        DeviceSensitivityParameter.([(EVENT_GENERATOR, :shaft, :H)]),
         ControlOutput.([(EVENT_GENERATOR, :ω), (EVENT_GENERATOR, :δ)]),
         [0.5, 1.05, 1.3, 1.6, 2.0]; TIGHT...,
     )
@@ -688,7 +720,10 @@ end
     _, u = regc_start(build(), case)
     make(sys) = regc_simulation(sys, first(regc_event(:deep_fault, sys, u)))
     parameters =
-        [DeviceParameter(REGC, :converter, name) for name in (:V_frz, :T_fltr, :K_ipll)]
+        [
+            DeviceSensitivityParameter(REGC, :converter, name) for
+            name in (:V_frz, :T_fltr, :K_ipll)
+        ]
     outputs = ControlOutput.([(REGC, :ξ_pll), (REGC, :Vmeas), (REGC, :P)])
     times = [0.05, 0.12, 0.2, 0.26, 0.28, 0.3, 0.4, 0.6]
     sys = build()
@@ -714,20 +749,27 @@ end
         saveat = 0.5,
         TIGHT...,
     )
-    @test_throws r"valid names are: :time, :clearing_time" get_values(EventTime(fault, :r))
+    @test_throws r"valid names are: :time, :clearing_time" get_values(
+        EventTimeSensitivityParameter(fault, :r),
+    )
     @test_throws r"not a perturbation of the simulation" get_values(
-        EventTime(line_trip(1.5), :time),
+        EventTimeSensitivityParameter(line_trip(1.5), :time),
     )
     together = [fault, line_trip(1.1)]
-    @test_throws r"at the same time" get_values(EventTime(fault, :clearing_time), together)
+    @test_throws r"at the same time" get_values(
+        EventTimeSensitivityParameter(fault, :clearing_time),
+        together,
+    )
     # The start of the fault moves alone.
-    @test !iszero(get_values(EventTime(fault, :time), together).values)
+    @test !iszero(get_values(EventTimeSensitivityParameter(fault, :time), together).values)
     # An event after the end of the run
     late = line_trip(3.0)
-    @test iszero(get_values(EventTime(late, :time), [fault, late]).values)
+    @test iszero(
+        get_values(EventTimeSensitivityParameter(late, :time), [fault, late]).values,
+    )
     # The two times of a fault stay apart at a large time.
     late_fault = BusFault(1e6, 1e6 + 0.01, 103; r = 0.05, x = 0.1)
-    column = PSID.TimeColumn(EventTime(late_fault, :time), Int[])
+    column = PSID.TimeColumn(EventTimeSensitivityParameter(late_fault, :time), Int[])
     @test PSID._get_move(column, PSID.PlannedChange(1e6, late_fault)) == 1.0
     @test PSID._get_move(column, PSID.PlannedChange(1e6 + 0.01, late_fault)) == 0.0
 end
@@ -739,8 +781,8 @@ end
     relay = StateEvent(ControlOutput(torque), line_trip; above = 1.05)
     make(sys) = event_simulation(MassMatrixModel, sys, [signal, relay])
     parameters = [
-        DeviceParameter(EVENT_GENERATOR, :shaft, :H),
-        DeviceParameter(EVENT_GENERATOR, :turbine_governor_dynamics, :R),
+        DeviceSensitivityParameter(EVENT_GENERATOR, :shaft, :H),
+        DeviceSensitivityParameter(EVENT_GENERATOR, :turbine_governor_dynamics, :R),
     ]
     times = [0.5, 1.0, 1.5, 2.0]
     sys = build_sensitivity_case()

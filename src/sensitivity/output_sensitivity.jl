@@ -8,13 +8,13 @@ Derivatives of the outputs of a run with respect to parameters, from [`get_outpu
 - `times::Vector{Float64}`
 - `values::Array{Float64, 3}` : `values[i, j, k]` is the derivative of output `j` with respect to parameter `k` at time `i`, in the units of the output over those of the parameter. The time and the other parameters are constant.
 - `outputs::Vector{ControlOutput}`
-- `parameters::Vector` : Each a [`DeviceParameter`](@ref) or an [`EventTime`](@ref)
+- `parameters::Vector` : Each a [`DeviceSensitivityParameter`](@ref) or an [`EventTimeSensitivityParameter`](@ref)
 """
 struct OutputSensitivity
     times::Vector{Float64}
     values::Array{Float64, 3}
     outputs::Vector{ControlOutput}
-    parameters::Vector{SensitivityParameter}
+    parameters::Vector{AbstractSensitivityParameter}
 end
 
 function _get_sample_times(saveat::Real, (start, stop))
@@ -51,7 +51,7 @@ gradient of one number with many parameters, [`get_loss_gradient`](@ref) is fast
 
 - `sim::Simulation` : Simulation that is built and that did not run
 - `solver` : Solver of the run, as in [`execute!`](@ref)
-- `parameters` : Vector of [`DeviceParameter`](@ref), of tuples `(device, component, parameter)`, or of [`EventTime`](@ref)
+- `parameters` : Vector of [`DeviceSensitivityParameter`](@ref), of tuples `(device, component, parameter)`, or of [`EventTimeSensitivityParameter`](@ref)
 - `outputs` : Vector of [`ControlOutput`](@ref), or of tuples `(component, signal)`
 - `saveat` : Times of the derivatives, or the time between two of them. The value at an event is the one before it.
 - `max_step::Float64` : Longest step in seconds of the equations of the sensitivities.
@@ -71,7 +71,8 @@ function get_output_sensitivity(
     substeps = 4,
     kwargs...,
 )
-    parameters = SensitivityParameter[_to_parameter(p) for p in parameters]
+    parameters =
+        AbstractSensitivityParameter[_to_parameter(p) for p in parameters]
     outputs = Vector{ControlOutput}(outputs)
     _check_steps(max_step, substeps)
     times = _get_sample_times(saveat, get_tspan(sim))

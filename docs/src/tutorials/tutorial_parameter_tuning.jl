@@ -43,15 +43,15 @@ end
 fault = BusFault(1.0, 1.1, 102; r = 0.01, x = 0.1)
 make_simulation() = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 4.0), fault)
 
-# We look for four parameters of the machine. A [`DeviceParameter`](@ref) has the name of the
+# We look for four parameters of the machine. A [`DeviceSensitivityParameter`](@ref) has the name of the
 # device, the field of the component and the name of the parameter:
 
 machine = "generator-102-1"
 parameters = [
-    DeviceParameter(machine, :shaft, :H),
-    DeviceParameter(machine, :synchronous_machine_dynamics, :Xd_p),
-    DeviceParameter(machine, :synchronous_machine_dynamics, :Td0_p),
-    DeviceParameter(machine, :excitation_system_dynamics, :Ka),
+    DeviceSensitivityParameter(machine, :shaft, :H),
+    DeviceSensitivityParameter(machine, :machine, :Xd_p),
+    DeviceSensitivityParameter(machine, :machine, :Td0_p),
+    DeviceSensitivityParameter(machine, :avr, :Ka),
 ]
 true_values = get_parameter_values(sys, parameters)
 
@@ -217,11 +217,11 @@ _, swing_first = get_swing();
 
 # The gain and the four time constants of the lead stages give 20 parameters:
 
-pss_parameters = [
-    DeviceParameter(unit, :power_system_stabilizer_dynamics, name) for unit in units
-    for
-    name in (:Ks, :T1, :T2, :T3, :T4)
-]
+pss_names = (:Ks, :T1, :T2, :T3, :T4)
+pss_parameters =
+    DeviceSensitivityParameter.([
+        (unit, :pss, name) for unit in units for name in pss_names
+    ])
 first_guess = get_parameter_values(area_sys, pss_parameters);
 
 # ### Write the loss

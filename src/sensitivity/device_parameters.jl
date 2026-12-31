@@ -1,14 +1,33 @@
 # Parameters of the devices, and one device with another value of a parameter
 
 """
-    struct DeviceParameter
+Supertype of what [`get_output_sensitivity`](@ref) and [`get_loss_gradient`](@ref) take the derivative
+with respect to.
+"""
+abstract type AbstractSensitivityParameter end
+
+# Short names of the components of a device
+const COMPONENT_SHORTCUTS = Dict(
+    :machine => :synchronous_machine_dynamics,
+    :avr => :excitation_system_dynamics,
+    :exciter => :excitation_system_dynamics,
+    :tg => :turbine_governor_dynamics,
+    :governor => :turbine_governor_dynamics,
+    :pss => :power_system_stabilizer_dynamics,
+    :pll => :reference_frame_rotation,
+    :freq_estimator => :reference_frame_rotation,
+    :limiter => :current_limitation,
+)
+
+"""
+    struct DeviceSensitivityParameter
         device::String
         component::Union{Nothing, Symbol}
         parameter::Symbol
     end
 
 A parameter of a dynamic device, for [`get_output_sensitivity`](@ref) and [`get_loss_gradient`](@ref).
-For a vector `v` of tuples `(device, component, parameter)`, `DeviceParameter.(v)` gives the vector
+For a vector `v` of tuples `(device, component, parameter)`, `DeviceSensitivityParameter.(v)` gives the vector
 of parameters. A device without components, such as a motor, takes a tuple `(device, parameter)`.
 
 # Arguments:
@@ -16,19 +35,25 @@ of parameters. A device without components, such as a motor, takes a tuple `(dev
 - `device::String` : Name of the dynamic device
 - `component::Union{Nothing, Symbol}` : Name of the field with the component, such as `:shaft` or
   `:inner_control`. It is `nothing` for a parameter of the device itself.
+  These short names give the full one: `:machine`, `:avr` or `:exciter`, `:tg` or `:governor`, `:pss`,
+  `:pll` or `:freq_estimator`, and `:limiter`.
 - `parameter::Symbol` : Name of the parameter in PowerSystems, such as `:H`. It must be one number, so a
   pair of limits is not a parameter. A set point is not one either, because the start computes it.
 """
-struct DeviceParameter
+struct DeviceSensitivityParameter <: AbstractSensitivityParameter
     device::String
     component::Union{Nothing, Symbol}
     parameter::Symbol
+    DeviceSensitivityParameter(device, component, parameter) =
+        new(device, get(COMPONENT_SHORTCUTS, component, component), parameter)
 end
-DeviceParameter(p::Tuple{AbstractString, Symbol, Symbol}) = DeviceParameter(p...)
-DeviceParameter(p::Tuple{AbstractString, Symbol}) = DeviceParameter(p[1], nothing, p[2])
-Base.convert(::Type{DeviceParameter}, p::Tuple) = DeviceParameter(p)
+DeviceSensitivityParameter(p::Tuple{AbstractString, Symbol, Symbol}) =
+    DeviceSensitivityParameter(p...)
+DeviceSensitivityParameter(p::Tuple{AbstractString, Symbol}) =
+    DeviceSensitivityParameter(p[1], nothing, p[2])
+Base.convert(::Type{DeviceSensitivityParameter}, p::Tuple) = DeviceSensitivityParameter(p)
 
-_describe(p::DeviceParameter) =
+_describe(p::DeviceSensitivityParameter) =
     join((repr(p.device), repr.(filter(!isnothing, (p.component, p.parameter)))...), ", ")
 
 # Data that the constructors of PowerSystems compute from the other data
@@ -82,7 +107,7 @@ _throw_not_found(what, name, valid) = throw(
     ),
 )
 
-function _find_parameter(device::PSY.DynamicInjection, p::DeviceParameter)
+function _find_parameter(device::PSY.DynamicInjection, p::DeviceSensitivityParameter)
     component = if isnothing(p.component)
         device
     else
@@ -107,7 +132,7 @@ function _find_dynamic_device(sys::PSY.System, name::String)
     return devices[ix]
 end
 
-function _get_value(device::PSY.DynamicInjection, p::DeviceParameter)::Float64
+function _get_value(device::PSY.DynamicInjection, p::DeviceSensitivityParameter)::Float64
     data = _get_data(_find_parameter(device, p))
     return last(data[findfirst(==(p.parameter) ∘ first, data)])
 end
@@ -136,7 +161,11 @@ end
 """
 Set a parameter and the data that follow from it.
 """
-function _set_value!(device::PSY.DynamicInjection, p::DeviceParameter, value::Float64)
+function _set_value!(
+    device::PSY.DynamicInjection,
+    p::DeviceSensitivityParameter,
+    value::Float64,
+)
     old = _find_parameter(device, p)
     new = _rebuild(old, [_get_data(old); p.parameter => value])
     if isnothing(p.component)
@@ -150,20 +179,24 @@ function _set_value!(device::PSY.DynamicInjection, p::DeviceParameter, value::Fl
 end
 
 """
-    get_parameter_values(sys::PSY.System, parameters::Vector{DeviceParameter})
+    get_parameter_values(sys::PSY.System, parameters::Vector{DeviceSensitivityParameter})
 
 Values of the `parameters` in the `System`, in their order.
 """
-get_parameter_values(sys::PSY.System, parameters::Vector{DeviceParameter}) =
+get_parameter_values(sys::PSY.System, parameters::Vector{DeviceSensitivityParameter}) =
     Float64[_get_value(_find_dynamic_device(sys, p.device), p) for p in parameters]
 
 """
-    set_parameter_values!(sys::PSY.System, parameters::Vector{DeviceParameter}, values)
+    set_parameter_values!(sys::PSY.System, parameters::Vector{DeviceSensitivityParameter}, values)
 
 Set the `parameters` of the `System`, and the data of their devices that follow from them. Build a new
 [`Simulation`](@ref) after it.
 """
-function set_parameter_values!(sys::PSY.System, parameters::Vector{DeviceParameter}, values)
+function set_parameter_values!(
+    sys::PSY.System,
+    parameters::Vector{DeviceSensitivityParameter},
+    values,
+)
     length(parameters) == length(values) || throw(
         IS.ConflictingInputsError(
             "There are $(length(parameters)) parameters and $(length(values)) values.",
@@ -188,7 +221,7 @@ end
 One device of the simulation with another value of a parameter: its wrapper, with the set points of
 its own start, its states at the start and the diagonal of its mass matrix.
 """
-function _with_parameter(sim::Simulation, p::DeviceParameter, value::Float64)
+function _with_parameter(sim::Simulation, p::DeviceSensitivityParameter, value::Float64)
     inputs = get_simulation_inputs(sim)
     old = _find_wrapper(inputs, p.device)
     device = _copy_device(get_device(old))
@@ -237,7 +270,7 @@ A device with a parameter a small step up and down, each with its own start. The
 of the two gives the derivative of the equations of the device.
 """
 struct DeviceColumn
-    parameter::DeviceParameter
+    parameter::DeviceSensitivityParameter
     up::DynamicWrapper
     down::DynamicWrapper
     # Derivatives with respect to the parameter
@@ -251,7 +284,7 @@ struct DeviceColumn
     rows::Vector{Int}
 end
 
-function _make_column(sim::Simulation, p::DeviceParameter)
+function _make_column(sim::Simulation, p::DeviceSensitivityParameter)
     inputs = get_simulation_inputs(sim)
     value = _get_value(get_device(_find_wrapper(inputs, p.device)), p)
     (iszero(value) || !isfinite(value)) && throw(
@@ -297,7 +330,7 @@ value that is finite and not zero, and with which the device also starts a small
 function get_device_parameters(sim::Simulation, name::String)
     device = get_device(_find_wrapper(get_simulation_inputs(sim), name))
     candidates = [
-        DeviceParameter(name, component, parameter) for
+        DeviceSensitivityParameter(name, component, parameter) for
         component in [nothing; _get_component_names(device)] for parameter in
         _get_parameter_names(isnothing(component) ? device : getfield(device, component))
     ]
@@ -309,7 +342,7 @@ get_device_parameters(sim::Simulation) = reduce(
     w in get_dynamic_injectors(get_simulation_inputs(sim))
 )
 
-function _has_derivative(sim::Simulation, p::DeviceParameter)
+function _has_derivative(sim::Simulation, p::DeviceSensitivityParameter)
     try
         _make_column(sim, p)
         return true

@@ -32,14 +32,16 @@ length(get_device_parameters(sim))
 ```
 
 [`get_device_parameters`](@ref) lists every parameter that has a sensitivity.
-A [`DeviceParameter`](@ref) has the name of the device, the field of the component, and the name of the parameter in PowerSystems:
+A [`DeviceSensitivityParameter`](@ref) has the name of the device, the field of the component, and the name of the parameter in PowerSystems:
 
 ```@example sensitivity
 name = "generator-102-1"
 parameters =
-    DeviceParameter.([(name, :shaft, :H), (name, :excitation_system_dynamics, :Ka)])
+    DeviceSensitivityParameter.([(name, :shaft, :H), (name, :avr, :Ka)])
 get_parameter_values(sys, parameters)
 ```
+
+The field can have its short name: `:avr` is the same as `:excitation_system_dynamics`.
 
 ## Get the derivative of a series
 
@@ -99,11 +101,11 @@ end
 
 ## Move the time of an event
 
-An [`EventTime`](@ref) names the time of a perturbation.
+An [`EventTimeSensitivityParameter`](@ref) names the time of a perturbation.
 This is the effect of the clearing time on the loss:
 
 ```@example sensitivity
-clearing = EventTime(fault, :clearing_time)
+clearing = EventTimeSensitivityParameter(fault, :clearing_time)
 _, clearing_slope =
     get_loss_gradient(make_simulation(), Rodas5P(), [clearing], outputs, loss; options...)
 ```

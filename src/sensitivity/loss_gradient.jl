@@ -11,7 +11,7 @@ output at each time, use [`get_output_sensitivity`](@ref).
 
 - `sim::Simulation` : Simulation that is built and that did not run
 - `solver` : Solver of the run, as in [`execute!`](@ref)
-- `parameters` : Vector of [`DeviceParameter`](@ref), of tuples `(device, component, parameter)`, or of [`EventTime`](@ref)
+- `parameters` : Vector of [`DeviceSensitivityParameter`](@ref), of tuples `(device, component, parameter)`, or of [`EventTimeSensitivityParameter`](@ref)
 - `outputs` : Vector of [`ControlOutput`](@ref), or of tuples `(component, signal)`
 - `loss` : Function of the matrix of the outputs, with a row for each time and a column for each output. It gives one number, and it must accept the dual numbers of ForwardDiff.
 - `saveat` : Times of the rows, or the time between two of them. The value at an event is the one before it.

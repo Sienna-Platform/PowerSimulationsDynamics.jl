@@ -38,7 +38,7 @@ const SENSITIVITY_OUTPUTS =
     ])
 
 const SENSITIVITY_PARAMETERS =
-    DeviceParameter.([
+    DeviceSensitivityParameter.([
         (EVENT_GENERATOR, :shaft, :H),
         (EVENT_GENERATOR, MACHINE, :Xd_p),
         (EVENT_GENERATOR, MACHINE, :Td0_p),
@@ -84,14 +84,14 @@ end
 """
 A system for complete runs, with another value of a parameter.
 """
-function with_parameter(sys, p::DeviceParameter, value)
+function with_parameter(sys, p::DeviceSensitivityParameter, value)
     set_parameter_values!(sys, [p], [value])
     return sys
 end
 
 # Relative steps of the complete runs. A time needs a small one, because of the fast transients.
-reference_step(::DeviceParameter) = 1e-3
-reference_step(::EventTime) = 2e-5
+reference_step(::DeviceSensitivityParameter) = 1e-3
+reference_step(::EventTimeSensitivityParameter) = 2e-5
 
 """
 Compare the derivatives of each output with the difference of complete runs. `run(p, value)` gives the
