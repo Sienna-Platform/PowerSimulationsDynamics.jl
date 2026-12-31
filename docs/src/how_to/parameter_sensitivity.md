@@ -100,6 +100,38 @@ new_value < value
 An optimizer such as those of Optim.jl does this until the loss is at its minimum.
 Give it a function that sets the parameters, builds the simulation and returns the value and the gradient.
 
+## Tune for several events
+
+Parameters that are good for one event can be bad for another one.
+Give [`get_loss_gradient`](@ref) a simulation for each event, and it runs them in parallel:
+
+```@example sensitivity
+faults = [BusFault(0.5, 0.6, bus; r = 0.01, x = 0.1) for bus in (102, 103)]
+sims =
+    [Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 3.0), fault) for fault in faults]
+losses, gradients =
+    get_loss_gradient(sims, Rodas5P(), parameters, outputs, loss; options...)
+gradients # parameters, simulations
+```
+
+The gradient of the sum of the losses is the sum of the columns:
+
+```@example sensitivity
+sum(losses), vec(sum(gradients; dims = 2))
+```
+
+A vector with a loss for each simulation, in place of `loss`, compares each event with its own record.
+
+The simulations run in parallel only if Julia has threads.
+More memory is in use at the same time, so give some threads to the garbage collector too:
+
+```
+julia --threads=8 --gcthreads=4,1
+```
+
+Build the simulations one after the other, as above.
+Two builds from one `System` at the same time can stop Julia.
+
 ## Fit parameters to a measurement
 
 For few parameters, the derivatives of the series give the Gauss-Newton method, which needs only a few runs:

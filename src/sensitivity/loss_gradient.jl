@@ -59,6 +59,74 @@ function get_loss_gradient(
 end
 
 """
+    get_loss_gradient(sims::AbstractVector{<:Simulation}, solver, parameters, outputs, loss; kwargs...)
+
+Run several simulations in parallel, for example one for each fault, and return the value and the
+gradient of the loss of each one as `(values, gradients)`. `gradients` has a row for each entry of the
+gradient and a column for each simulation, so the gradient of the sum of the losses is
+`vec(sum(gradients; dims = 2))`.
+
+`loss` is one function for all the simulations, or a vector with a function for each one. The functions
+run at the same time, so they must not write in the same array. The other arguments are those of one
+simulation.
+
+Start Julia with threads, for example `julia --threads=8 --gcthreads=4,1`. The results do not depend
+on their number.
+
+# Example
+
+```julia
+sims = [Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 2.0), fault) for fault in faults]
+values, gradients = get_loss_gradient(sims, Rodas5P(), parameters, outputs, loss; saveat = 0.1)
+```
+
+Build the simulations one after the other, as here: two builds from one `System` at the same time can
+stop Julia.
+"""
+function get_loss_gradient(
+    sims::AbstractVector{<:Simulation},
+    solver,
+    parameters::AbstractVector,
+    outputs::AbstractVector,
+    loss;
+    kwargs...,
+)
+    isempty(sims) && throw(ArgumentError("There is no simulation to run."))
+    allunique(objectid(get_system(sim)) for sim in sims) || throw(
+        IS.ConflictingInputsError(
+            "Two simulations have the same `System`, so they cannot run at the same time. Build each one with `Simulation`, which copies the `System`.",
+        ),
+    )
+    tasks = map(sims, _get_losses(loss, length(sims))) do sim, sim_loss
+        Threads.@spawn try
+            get_loss_gradient(sim, solver, parameters, outputs, sim_loss; kwargs...)
+        catch e
+            CapturedException(e, catch_backtrace())
+        end
+    end
+    results = fetch.(tasks)
+    foreach(_check_gradient, results, 1:length(sims))
+    return first.(results), reduce(hcat, last.(results))
+end
+
+_get_losses(loss, count::Int) = fill(loss, count)
+function _get_losses(losses::AbstractVector, count::Int)
+    length(losses) == count || throw(
+        IS.ConflictingInputsError(
+            "There are $count simulations and $(length(losses)) losses. Give one loss for all, or one for each simulation.",
+        ),
+    )
+    return losses
+end
+
+_check_gradient(::Tuple, ::Int) = nothing
+function _check_gradient(failure::CapturedException, k::Int)
+    @error "The simulation number $k has no gradient" exception =
+        (failure.ex, failure.processed_bt)
+    throw(failure.ex)
+end
+
+"""
 The transpose of the steps of [`get_output_sensitivity`](@ref), from the end of the run to its start.
 `loss_slope` has the slope of the loss with respect to each sample.
 """

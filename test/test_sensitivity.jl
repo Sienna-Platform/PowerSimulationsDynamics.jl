@@ -432,6 +432,44 @@ end
     end
 end
 
+@testset "Gradients of several simulations" begin
+    sys = build_sensitivity_case()
+    make(perturbations) = event_simulation(MassMatrixModel, sys, perturbations)
+    events = [
+        [sensitivity_fault()],
+        [sensitivity_fault(; clearing = 1.15)],
+        [speed_relay(), sensitivity_fault()],
+        [BranchTrip(1.0, Line, SENSITIVITY_LINE)],
+    ]
+    parameters = [
+        SENSITIVITY_PARAMETERS
+        PowerFlowSensitivityParameter(Line, SENSITIVITY_LINE, :x)
+    ]
+    options = (saveat = 0.1, abstol = 1e-7, reltol = 1e-7, enable_progress_bar = false)
+    get_gradients(sims, loss) = get_loss_gradient(
+        sims, Rodas5P(), parameters, SENSITIVITY_OUTPUTS, loss; options...,
+    )
+    losses = [y -> k * sum(abs2, y .- y[1:1, :]) for k in 1:length(events)]
+    alone = [get_gradients(make(event), loss) for (event, loss) in zip(events, losses)]
+    values, gradients = get_gradients(make.(events), losses)
+    @test values == first.(alone)
+    @test gradients == reduce(hcat, last.(alone))
+    # One loss for all
+    @test first(get_gradients(make.(events[1:2]), losses[1])) ==
+          first.(alone[1:2]) ./ [1, 2]
+
+    sims = make.(events[1:2])
+    @test_throws r"2 simulations and 4 losses" get_gradients(sims, losses)
+    @test_throws r"no simulation" get_gradients(sims[1:0], losses[1])
+    @test_throws r"same `System`" get_gradients(sims[[1, 1]], losses[1])
+    # The error of one simulation names it.
+    failing = [losses[1], y -> throw(DomainError(1.0, "a loss of the user"))]
+    @test_logs (:error, r"simulation number 2") match_mode = :any @test_throws DomainError get_gradients(
+        sims,
+        failing,
+    )
+end
+
 @testset "Fit of two parameters to a measurement" begin
     parameters =
         DeviceSensitivityParameter.([

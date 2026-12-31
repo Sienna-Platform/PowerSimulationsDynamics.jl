@@ -45,6 +45,11 @@ runtests(
     args;
     testsuite,
     init_code = :(include($(joinpath(TEST_DIR, "includes.jl")))),
-    # The threads of Accelerate can block a worker on macOS.
-    env = ["RUNNING_PSID_TESTS" => "true", "VECLIB_MAXIMUM_THREADS" => "1"],
+    # The threads of Accelerate can block a worker on macOS. The gradients of several simulations
+    # need threads of Julia.
+    env = [
+        "RUNNING_PSID_TESTS" => "true",
+        "VECLIB_MAXIMUM_THREADS" => "1",
+        "JULIA_NUM_THREADS" => "2",
+    ],
 )
