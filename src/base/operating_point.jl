@@ -270,10 +270,10 @@ function _check_power_flow(data::PF.ACPowerFlowData)
             ),
         )
     end
-    if PF.get_control_discrete_devices(PF.get_pf(data))
+    if PF.get_device_control(PF.get_pf(data)) !== PF.LockedControl()
         throw(
             IS.ConflictingInputsError(
-                "The power flow was solved with control_discrete_devices = true. Its solved taps and shunts can differ from the System, and the simulation builds its network from the System. Solve it without device control.",
+                "The power flow was solved with device control. Its solved taps and shunts can differ from the System, and the simulation builds its network from the System. Solve it with device_control = LockedControl().",
             ),
         )
     end

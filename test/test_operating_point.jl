@@ -285,7 +285,7 @@ end
     remove_component!(reference, dynamic_unit)
     add_component!(sys, dynamic_unit, generator)
     ref_bus = PSY.get_bus(first(get_components(Source, sys)))
-    @test PSY.get_voltage_setpoint(ref_bus) === nothing
+    PSY.set_voltage_setpoint!(ref_bus, nothing)
 
     @test build_simulation(sys; console_level = Logging.Error).status == PSID.BUILD_FAILED
     sim = build_simulation(sys; power_flow = artifact)
@@ -300,9 +300,9 @@ end
     @test_throws "did not converge" build_simulation(sys; power_flow = unsolved)
     @test_throws IS.ConflictingInputsError PSID.OperatingPoint(unsolved, sys)
 
-    controlled = solve_test_power_flow(sys; control_discrete_devices = true)
+    controlled = solve_test_power_flow(sys; device_control = PF.DiscreteControl())
     @test all(PF.get_converged(controlled))
-    @test_throws "control_discrete_devices" build_simulation(sys; power_flow = controlled)
+    @test_throws "device control" build_simulation(sys; power_flow = controlled)
     @test_throws IS.ConflictingInputsError PSID.OperatingPoint(controlled, sys)
 
     dc_data = PF.PowerFlowData(PF.DCPowerFlow(), sys)
