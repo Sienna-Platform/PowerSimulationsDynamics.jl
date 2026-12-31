@@ -12,9 +12,10 @@ end
 
 """
 Function `f(device, x)` of the state vector `x` that gives the value of an output. It reads only the
-variables `ix`. The `device` is `nothing` for an output that is not a function of its parameters.
+variables `ix`. The `device` or the static branch is `nothing` for an output that is
+not a function of its parameters.
 """
-struct OutputFunction{F, D <: Union{Nothing, DynamicWrapper}} <: Function
+struct OutputFunction{F, D <: Union{Nothing, DynamicWrapper, PSY.ACBranch}} <: Function
     f::F
     ix::Vector{Int}
     device::D
@@ -27,6 +28,13 @@ function _get_input_ix(wrapper::DynamicWrapper, inputs::SimulationInputs)
     ω_ix = get_global_vars_update_pointers(inputs)[GLOBAL_VAR_SYS_FREQ_INDEX]
     ix = get_element_ix(wrapper, inputs)
     return iszero(ω_ix) || ω_ix in ix ? ix : [ix; ω_ix]
+end
+
+# Current magnitude in the series element of a branch
+function _get_series_current(state::BranchState, V_from, V_to)
+    # This entry is the series admittance over the tap, with a negative sign.
+    current = state.entries[3] * (V_from - state.tap * V_to)
+    return hypot(real(current), imag(current))
 end
 
 """
@@ -69,12 +77,13 @@ function _branch_current_function(sim::Simulation, branch::PSY.ACBranch, count_c
         state = last(last_change[])
         # The magnitude has no slope at zero, but the current of a tripped branch stays there.
         _is_out(state) && return zero(eltype(x))
-        # This entry is the series admittance over the tap, with a negative sign.
-        y, tap = state.entries[3], state.tap
-        current = y * (complex(x[from], x[from + n]) - tap * complex(x[to], x[to + n]))
-        return hypot(real(current), imag(current))
+        return _get_series_current(
+            state, complex(x[from], x[from + n]), complex(x[to], x[to + n]),
+        )
     end
-    return OutputFunction(get_current, [from, from + n, to, to + n])
+    return OutputFunction(
+        (_, x) -> get_current(x), [from, from + n, to, to + n], branch,
+    )
 end
 
 """

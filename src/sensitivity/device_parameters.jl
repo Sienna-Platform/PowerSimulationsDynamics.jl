@@ -178,23 +178,34 @@ function _set_value!(
     return
 end
 
-"""
-    get_parameter_values(sys::PSY.System, parameters::Vector{DeviceSensitivityParameter})
+_find_owner(sys::PSY.System, p::DeviceSensitivityParameter) =
+    _find_dynamic_device(sys, p.device)
+_find_owner(::PSY.System, p::AbstractSensitivityParameter) = throw(
+    IS.ConflictingInputsError("A $(nameof(typeof(p))) has no value in the System."),
+)
+_check_parameter(device::PSY.DynamicInjection, p::DeviceSensitivityParameter) =
+    _find_parameter(device, p)
 
-Values of the `parameters` in the `System`, in their order.
 """
-get_parameter_values(sys::PSY.System, parameters::Vector{DeviceSensitivityParameter}) =
-    Float64[_get_value(_find_dynamic_device(sys, p.device), p) for p in parameters]
+    get_parameter_values(sys::PSY.System, parameters::AbstractVector)
+
+Values in the `System` of a vector of [`DeviceSensitivityParameter`](@ref) and
+[`PowerFlowSensitivityParameter`](@ref), in their order.
+"""
+get_parameter_values(
+    sys::PSY.System,
+    parameters::AbstractVector{<:AbstractSensitivityParameter},
+) = Float64[_get_value(_find_owner(sys, p), p) for p in parameters]
 
 """
-    set_parameter_values!(sys::PSY.System, parameters::Vector{DeviceSensitivityParameter}, values)
+    set_parameter_values!(sys::PSY.System, parameters::AbstractVector, values)
 
-Set the `parameters` of the `System`, and the data of their devices that follow from them. Build a new
-[`Simulation`](@ref) after it.
+Set the `parameters` of the `System`, and the data of their devices that follow from them. The parameters
+are those of [`get_parameter_values`](@ref). Build a new [`Simulation`](@ref) after it.
 """
 function set_parameter_values!(
     sys::PSY.System,
-    parameters::Vector{DeviceSensitivityParameter},
+    parameters::AbstractVector{<:AbstractSensitivityParameter},
     values,
 )
     length(parameters) == length(values) || throw(
@@ -203,9 +214,9 @@ function set_parameter_values!(
         ),
     )
     # All the names first, so that a wrong one changes nothing
-    devices = [_find_dynamic_device(sys, p.device) for p in parameters]
-    foreach(_find_parameter, devices, parameters)
-    foreach((d, p, v) -> _set_value!(d, p, Float64(v)), devices, parameters, values)
+    owners = [_find_owner(sys, p) for p in parameters]
+    foreach(_check_parameter, owners, parameters)
+    foreach((o, p, v) -> _set_value!(o, p, Float64(v)), owners, parameters, values)
     return
 end
 
@@ -232,8 +243,20 @@ function _with_parameter(sim::Simulation, p::DeviceSensitivityParameter, value::
             "The parameter ($(_describe(p))) has no derivative at its value: a small step changes the states of the device.",
         ),
     )
-    static = PSY.get_component(old.static_type, get_system(sim), p.device)
-    op = get_operating_point(inputs)
+    return _start_device(sim, old, device, get_operating_point(inputs))
+end
+
+"""
+A `device` in the place of the device of the wrapper `old`, with its start from an operating point: its
+wrapper, its states and the diagonal of its mass matrix.
+"""
+function _start_device(
+    sim::Simulation,
+    old::DynamicWrapper,
+    device::PSY.DynamicInjection,
+    op::OperatingPoint,
+)
+    static = _get_static_device(sim, old)
     # The build of the simulation gave the warnings of this device
     return Logging.with_logger(Logging.NullLogger()) do
         wrapper = DynamicWrapper(
@@ -249,11 +272,15 @@ function _with_parameter(sim::Simulation, p::DeviceSensitivityParameter, value::
         )
         inner_vars = zeros(length(get_inner_vars_index(old)))
         x0 = initialize_dynamic_device!(wrapper, static, op, inner_vars)
-        mass = LinearAlgebra.Diagonal(ones(get_variable_count(inputs)))
+        n_variables = get_variable_count(get_simulation_inputs(sim))
+        mass = LinearAlgebra.Diagonal(ones(n_variables))
         device_mass_matrix_entries!(mass, wrapper)
         return wrapper, x0, mass.diag[get_ix_range(old)]
     end
 end
+
+_get_static_device(sim::Simulation, wrapper::DynamicWrapper) =
+    PSY.get_component(wrapper.static_type, get_system(sim), PSY.get_name(wrapper))
 
 function _find_wrapper(inputs::SimulationInputs, name::String)
     wrappers = get_dynamic_injectors(inputs)
@@ -266,11 +293,18 @@ end
 const PARAMETER_DIFFERENCE_STEP = 1e-4
 
 """
-A device with a parameter a small step up and down, each with its own start. The central difference
-of the two gives the derivative of the equations of the device.
+A part of the equations or of the start of a run whose derivative has one entry for each equation in its
+`rows`.
 """
-struct DeviceColumn
-    parameter::DeviceSensitivityParameter
+abstract type SensitivityColumn end
+
+"""
+A device with a parameter a small step up and down, each with its own start. The central difference
+of the two gives the derivative of the equations of the device. The parameter is `nothing` for a number
+of the operating point.
+"""
+struct DeviceColumn <: SensitivityColumn
+    parameter::Union{Nothing, DeviceSensitivityParameter}
     up::DynamicWrapper
     down::DynamicWrapper
     # Derivatives with respect to the parameter
@@ -293,7 +327,7 @@ function _make_column(sim::Simulation, p::DeviceSensitivityParameter)
         ),
     )
     step = PARAMETER_DIFFERENCE_STEP * abs(value)
-    (up, x_up, m_up), (down, x_down, m_down) = map((value + step, value - step)) do v
+    variants = map((value + step, value - step)) do v
         try
             _with_parameter(sim, p, v)
         catch e
@@ -305,21 +339,19 @@ function _make_column(sim::Simulation, p::DeviceSensitivityParameter)
             )
         end
     end
+    index = findfirst(w -> PSY.get_name(w) == p.device, get_dynamic_injectors(inputs))
+    return _make_device_column(p, variants, step, index, inputs)
+end
+
+function _make_device_column(p, variants, step, index, inputs::SimulationInputs)
+    (up, x_up, m_up), (down, x_down, m_down) = variants
     difference(a, b) = (a .- b) ./ 2step
     rows = get_element_ix(up, inputs)
     center = get_inertia_center(inputs)
     inertias(wrapper) = [speed.inertia for speed in _get_frame_speeds(wrapper)]
     isnothing(center) || inertias(up) == inertias(down) || push!(rows, center.ix)
-    return DeviceColumn(
-        p,
-        up,
-        down,
-        difference(x_up, x_down),
-        difference(m_up, m_down),
-        step,
-        findfirst(w -> PSY.get_name(w) == p.device, get_dynamic_injectors(inputs)),
-        rows,
-    )
+    x0, mass = difference(x_up, x_down), difference(m_up, m_down)
+    return DeviceColumn(p, up, down, x0, mass, step, index, rows)
 end
 
 """

@@ -11,7 +11,7 @@ output at each time, use [`get_output_sensitivity`](@ref).
 
 - `sim::Simulation` : Simulation that is built and that did not run
 - `solver` : Solver of the run, as in [`execute!`](@ref)
-- `parameters` : Vector of [`DeviceSensitivityParameter`](@ref), of tuples `(device, component, parameter)`, or of [`EventTimeSensitivityParameter`](@ref)
+- `parameters` : Vector of [`DeviceSensitivityParameter`](@ref), of tuples `(device, component, parameter)`, of [`PowerFlowSensitivityParameter`](@ref), or of [`EventTimeSensitivityParameter`](@ref)
 - `outputs` : Vector of [`ControlOutput`](@ref), or of tuples `(component, signal)`
 - `loss` : Function of the matrix of the outputs, with a row for each time and a column for each output. It gives one number, and it must accept the dual numbers of ForwardDiff.
 - `saveat` : Times of the rows, or the time between two of them. The value at an event is the one before it.
@@ -48,13 +48,14 @@ function get_loss_gradient(
     outputs = Vector{ControlOutput}(outputs)
     _check_steps(max_step, substeps)
     times = _get_sample_times(saveat, get_tspan(sim))
-    columns = [_make_column(sim, _to_parameter(p)) for p in parameters]
+    columns, weights = _make_columns(sim, _to_parameter.(parameters))
     run = _make_sensitivity_run(sim, solver, outputs, times, max_step, substeps; kwargs...)
+    foreach(column -> _check_changes(column, last.(sim.event_queue.made)), columns)
     y = zeros(length(times), length(outputs))
     for phase in run.phases, samples in values(phase.samples), sample in samples
         y[sample.row, sample.column] = sample.value
     end
-    return loss(y), _get_gradient(run, columns, ForwardDiff.gradient(loss, y))
+    return loss(y), weights * _get_gradient(run, columns, ForwardDiff.gradient(loss, y))
 end
 
 """

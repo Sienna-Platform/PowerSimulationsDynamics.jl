@@ -126,23 +126,35 @@ function initialize_static_device!(::StaticLoadWrapper, ::OperatingPoint)
     return
 end
 
-function initialize_static_device!(
-    device::StaticWrapper{PSY.Source, T},
-    op::OperatingPoint,
-) where {T <: BusCategory}
-    #PowerFlow Data
+# Impedance of a source in per unit on the system base
+function _get_thevenin_impedance(device::StaticWrapper{PSY.Source})
+    source = get_device(device)
+    base_conversion = get_system_base_power(device) / PSY.get_base_power(source)
+    return complex(PSY.get_R_th(source, u"CU"), PSY.get_X_th(source, u"CU")) *
+           base_conversion
+end
+
+"""
+Magnitude and angle of the internal voltage of a source at an operating point.
+"""
+function _get_internal_voltage(device::StaticWrapper{PSY.Source}, op::OperatingPoint)
     source = get_device(device)
     base_conversion = get_system_base_power(device) / PSY.get_base_power(source)
     P0, Q0 = get_power(op, source) ./ base_conversion # in pu (system base)
     Vm, θ = get_voltage(op, PSY.get_bus(source))
     V = Vm * cis(θ)
     I = conj(complex(P0, Q0) / V)
-    R_th = PSY.get_R_th(source, u"CU") * base_conversion
-    X_th = PSY.get_X_th(source, u"CU") * base_conversion
     # The current flows out of the source.
-    V_source = V + complex(R_th, X_th) * I
-    V_internal = abs(V_source)
-    θ_internal = angle(V_source)
+    V_source = V + _get_thevenin_impedance(device) * I
+    return abs(V_source), angle(V_source)
+end
+
+function initialize_static_device!(
+    device::StaticWrapper{PSY.Source, T},
+    op::OperatingPoint,
+) where {T <: BusCategory}
+    source = get_device(device)
+    V_internal, θ_internal = _get_internal_voltage(device, op)
     PSY.set_internal_voltage!(source, V_internal * u"CU")
     PSY.set_internal_angle!(source, θ_internal)
     set_V_ref(device, V_internal)

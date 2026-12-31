@@ -1,4 +1,4 @@
-# Sensitivities of the outputs of a run to parameters of the devices, forward in time
+# Sensitivities of the outputs of a run to its parameters, forward in time
 
 """
 Derivatives of the outputs of a run with respect to parameters, from [`get_output_sensitivity`](@ref).
@@ -8,7 +8,7 @@ Derivatives of the outputs of a run with respect to parameters, from [`get_outpu
 - `times::Vector{Float64}`
 - `values::Array{Float64, 3}` : `values[i, j, k]` is the derivative of output `j` with respect to parameter `k` at time `i`, in the units of the output over those of the parameter. The time and the other parameters are constant.
 - `outputs::Vector{ControlOutput}`
-- `parameters::Vector` : Each a [`DeviceSensitivityParameter`](@ref) or an [`EventTimeSensitivityParameter`](@ref)
+- `parameters::Vector` : Each a [`DeviceSensitivityParameter`](@ref), a [`PowerFlowSensitivityParameter`](@ref) or an [`EventTimeSensitivityParameter`](@ref)
 """
 struct OutputSensitivity
     times::Vector{Float64}
@@ -51,15 +51,16 @@ gradient of one number with many parameters, [`get_loss_gradient`](@ref) is fast
 
 - `sim::Simulation` : Simulation that is built and that did not run
 - `solver` : Solver of the run, as in [`execute!`](@ref)
-- `parameters` : Vector of [`DeviceSensitivityParameter`](@ref), of tuples `(device, component, parameter)`, or of [`EventTimeSensitivityParameter`](@ref)
+- `parameters` : Vector of [`DeviceSensitivityParameter`](@ref), of tuples `(device, component, parameter)`, of [`PowerFlowSensitivityParameter`](@ref), or of [`EventTimeSensitivityParameter`](@ref)
 - `outputs` : Vector of [`ControlOutput`](@ref), or of tuples `(component, signal)`
 - `saveat` : Times of the derivatives, or the time between two of them. The value at an event is the one before it.
 - `max_step::Float64` : Longest step in seconds of the equations of the sensitivities.
 - `substeps::Int` : Number of these steps in each step of the solver. Two times as many give an error about eight times smaller, for two times the cost.
 - `kwargs...` : Options of [`execute!`](@ref), such as `abstol`
 
-The parameters change the start of the run too: the power flow stays, and the states and the set
-points of the device follow the parameter.
+The parameters change the start of the run too. With a `DeviceSensitivityParameter`, the power flow
+stays, and the states and the set points of the device follow the parameter. With a
+`PowerFlowSensitivityParameter`, the power flow and the starts of all the devices follow it.
 """
 function get_output_sensitivity(
     sim::Simulation,
@@ -76,14 +77,14 @@ function get_output_sensitivity(
     outputs = Vector{ControlOutput}(outputs)
     _check_steps(max_step, substeps)
     times = _get_sample_times(saveat, get_tspan(sim))
-    columns = [_make_column(sim, p) for p in parameters]
+    columns, weights = _make_columns(sim, parameters)
     run = _make_sensitivity_run(sim, solver, outputs, times, max_step, substeps; kwargs...)
+    foreach(column -> _check_changes(column, last.(sim.event_queue.made)), columns)
     values = zeros(length(times), length(outputs), length(parameters))
 
-    S = zeros(get_variable_count(get_simulation_inputs(sim)), length(columns))
+    S = zeros(get_variable_count(get_simulation_inputs(sim)), length(parameters))
     for (k, column) in enumerate(columns)
-        rows, x0 = _get_start(column)
-        S[rows, k] .= x0
+        _add_column!(S, weights, k, _get_start(column)...)
     end
     momentum = similar(S)
     G = ntuple(_ -> similar(S), length(STAGE_TIMES))
@@ -92,51 +93,109 @@ function get_output_sensitivity(
         S[phase.phase.resets, :] .= 0.0
         momentum .= phase.equations.mass .* S
         if phase === first(run.phases)
-            _save_samples!(values, S, phase, columns, first(phase.steps))
+            _save_samples!(values, S, phase, columns, weights, first(phase.steps))
         else
-            momentum .+= phase.jump .* _get_moves(phase.phase, columns, moves)'
+            momentum .+= phase.jump .* _get_moves(phase.phase, columns, weights, moves)'
         end
         for (t, t_next) in zip(phase.steps, phase.steps[2:end])
-            _take_step!(S, momentum, G, phase.equations, run.solution, columns, t, t_next)
-            _save_samples!(values, S, phase, columns, t_next)
-            _save_moves!(moves, S, phase, columns, t_next)
+            _take_step!(
+                S, momentum, G, phase.equations, run.solution, columns, weights, t, t_next,
+            )
+            _save_samples!(values, S, phase, columns, weights, t_next)
+            _save_moves!(moves, S, phase, columns, weights, t_next)
         end
     end
     return OutputSensitivity(times, values, outputs, parameters)
 end
 
-function _save_samples!(values, S, phase::PhaseSteps, columns, t)
+# A smaller slope of the operating point is a rounding error of the power flow.
+const MIN_POINT_SLOPE = 1e-9
+
+"""
+The columns of the parameters, and the `weights` of each parameter (rows) in these columns.
+A parameter of the power flow has the column of its own component and those of the operating point.
+"""
+function _make_columns(sim::Simulation, parameters)
+    columns = Any[]
+    # Rows, columns and values of the weights
+    entries = (Int[], Int[], Float64[])
+    slopes = Pair{Int, OperatingPoint}[]
+    function add_column!(column, weighted)
+        push!(columns, column)
+        for (result, weight) in weighted
+            foreach(push!, entries, (result, length(columns), weight))
+        end
+        return
+    end
+    sys = nothing
+    for (result, p) in enumerate(parameters)
+        if _moves_power_flow(p)
+            if isnothing(sys)
+                sys = _get_power_flow_system(sim)
+                op = get_operating_point(get_simulation_inputs(sim))
+                _check_operating_point(op, sys)
+            end
+            owner = _find_modeled_owner(sim, p)
+            push!(slopes, result => _get_point_slope(sim, owner, p, sys))
+            add_column!(_make_direct_column(sim, owner, p), (result => 1.0,))
+        else
+            add_column!(_make_column(sim, p), (result => 1.0,))
+        end
+    end
+    is_needed(entry) =
+        any(abs(_get_entry(op, entry)) > MIN_POINT_SLOPE for (_, op) in slopes)
+    for (entry, column) in _make_point_columns(is_needed, sim)
+        add_column!(column, (result => _get_entry(op, entry) for (result, op) in slopes))
+    end
+    return columns, SparseArrays.sparse(entries..., length(parameters), length(columns))
+end
+
+_moves_power_flow(::AbstractSensitivityParameter) = false
+_moves_power_flow(::PowerFlowSensitivityParameter) = true
+
+# No equation contains a set point of the power flow: it only moves the operating point.
+_make_direct_column(::Simulation, ::PSY.Component, p) = StartColumn(Int[], Float64[])
+
+"""
+Add the derivative of the column number `k`, in its `rows`, to each parameter with a weight in it.
+"""
+function _add_column!(S, weights, k, rows, derivative)
+    for entry in SparseArrays.nzrange(weights, k)
+        parameter = SparseArrays.rowvals(weights)[entry]
+        view(S, rows, parameter) .+= SparseArrays.nonzeros(weights)[entry] .* derivative
+    end
+    return
+end
+
+function _save_samples!(values, S, phase::PhaseSteps, columns, weights, t)
     for sample in get(phase.samples, t, ())
         (; row, column, output, x, slope) = sample
         values[row, column, :] .= view(S, output.ix, :)' * slope
-        for (k, parameter) in enumerate(columns)
-            values[row, column, k] += _get_slope(output, parameter, phase.phase, x, t)
-        end
+        values[row, column, :] .+=
+            weights * [_get_slope(output, c, phase.phase, x, t) for c in columns]
     end
     return
 end
 
 """
-Move of the time of the event at the start of a phase, for each of the columns.
+Move of the time of the event at the start of a phase, for each of the parameters.
 """
-function _get_moves(phase::Phase, columns, moves)
-    planned = [_get_planned_move(column, phase) for column in columns]
+function _get_moves(phase::Phase, columns, weights, moves)
+    planned = weights * [_get_planned_move(column, phase) for column in columns]
     crossing = _find_crossing(phase)
     return isnothing(crossing) ? planned : planned .+ moves[crossing]
 end
 
-function _save_moves!(moves, S, phase::PhaseSteps, columns, t)
+function _save_moves!(moves, S, phase::PhaseSteps, columns, weights, t)
     for (; crossing, margin, x, slope, rate) in get(phase.crossings, t, ())
-        moves[crossing] = map(enumerate(columns)) do (k, column)
-            change = LinearAlgebra.dot(view(S, margin.ix, k), slope)
-            return -(change + _get_slope(margin, column, phase.phase, x, t)) / rate
-        end
+        direct = weights * [_get_slope(margin, c, phase.phase, x, t) for c in columns]
+        moves[crossing] = -(view(S, margin.ix, :)' * slope .+ direct) ./ rate
     end
     return
 end
 
 """
-One step of `d(M S)/dt = J S + dF/dp` for all the columns of `S`. The `momentum` is `M S`.
+One step of `d(M S)/dt = J S + dF/dp` for all the parameters, the columns of `S`. The `momentum` is `M S`.
 """
 function _take_step!(
     S,
@@ -145,25 +204,26 @@ function _take_step!(
     equations::StageEquations,
     solution,
     columns,
+    weights,
     t,
     t_next,
 )
     h = t_next - t
-    for (j, weights) in enumerate(STAGE_WEIGHTS)
+    for (j, stage_weights) in enumerate(STAGE_WEIGHTS)
         t_stage = _set_stage!(equations, solution, t, t_next, j)
         S .= momentum
         for l in 1:(j - 1)
-            S .+= h * weights[l] .* G[l]
+            S .+= h * stage_weights[l] .* G[l]
         end
         derivatives =
             [_get_local_derivative(column, equations, t_stage) for column in columns]
         for (k, (column, derivative)) in enumerate(zip(columns, derivatives))
-            view(S, column.rows, k) .+= h * STAGE_DIAGONAL .* derivative
+            _add_column!(S, weights, k, column.rows, h * STAGE_DIAGONAL .* derivative)
         end
         PNM.solve!(equations.factors, S)
         LinearAlgebra.mul!(G[j], equations.J, S)
         for (k, (column, derivative)) in enumerate(zip(columns, derivatives))
-            view(G[j], column.rows, k) .+= derivative
+            _add_column!(G[j], weights, k, column.rows, derivative)
         end
     end
     momentum .= equations.mass .* S

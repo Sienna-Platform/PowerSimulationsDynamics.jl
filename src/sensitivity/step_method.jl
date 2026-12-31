@@ -134,16 +134,17 @@ end
 
 """
 Give a variant of a device the inputs, the connection and the sides that the device has in a phase.
-The `references` that a perturbation set are also those of the variant.
+The set points that a perturbation set (`set_values`) are also those of the variant.
 """
-function _follow!(variant::DynamicWrapper, wrapper::DynamicWrapper, references)
+function _follow!(variant::DynamicWrapper, wrapper::DynamicWrapper, set_values)
     variant.connection_status[] = wrapper.connection_status[]
     for name in fieldnames(InputOffsets)
         offsets = get_input_offsets(wrapper)
         setfield!(get_input_offsets(variant), name, getfield(offsets, name))
     end
-    for (name, signal) in references
-        name == PSY.get_name(wrapper) || continue
+    key = (typeof(get_device(wrapper)), PSY.get_name(wrapper))
+    for (type, name, signal) in set_values
+        (type, name) == key || continue
         getfield(variant, signal)[] = getfield(wrapper, signal)[]
     end
     blocks = _get_switched_components(get_device(wrapper))
@@ -157,9 +158,9 @@ end
 The equations of one device at the time `t`, in the `rows` of the system.
 """
 function _get_local_equations(variant::DynamicWrapper, rows, index, phase::Phase, x, t)
-    (; inputs, references) = phase
+    (; inputs, set_values) = phase
     wrapper = get_dynamic_injectors(inputs)[index]
-    _follow!(variant, wrapper, references)
+    _follow!(variant, wrapper, set_values)
     (; ode, current) = _evaluate_device(variant, inputs, x; t)
     if any(bus -> wrapper in bus.injectors, get_differentiated_buses(inputs))
         current .*= BALANCE_GAIN
@@ -192,8 +193,13 @@ function _get_local_derivative(column::DeviceColumn, phase::Phase, x, f, mass, t
             _get_local_equations(up, rows, index, phase, x, t) .-
             _get_local_equations(down, rows, index, phase, x, t)
         ) ./ 2step
+    return _subtract_mass!(values, column, f, mass)
+end
+
+function _subtract_mass!(values, column, f, mass)
     for (k, slope) in enumerate(column.mass)
-        iszero(slope) || (values[k] -= slope * f[rows[k]] / mass[rows[k]])
+        row = column.rows[k]
+        iszero(slope) || (values[k] -= slope * f[row] / mass[row])
     end
     return values
 end
@@ -239,12 +245,12 @@ Slope of an output with respect to a parameter, with constant states. Only the o
 of the parameter have one.
 """
 function _get_slope(output::OutputFunction, column::DeviceColumn, phase::Phase, x, t)
-    (; inputs, references) = phase
+    (; inputs, set_values) = phase
     update_input_signals!(inputs, t)
     wrapper = get_dynamic_injectors(inputs)[column.index]
     output.device === wrapper || return 0.0
     up, down = map((column.up, column.down)) do variant
-        _follow!(variant, wrapper, references)
+        _follow!(variant, wrapper, set_values)
         return output.f(variant, x)
     end
     return (up - down) / (2 * column.step)

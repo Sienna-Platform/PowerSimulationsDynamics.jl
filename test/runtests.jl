@@ -12,7 +12,11 @@ const DISABLED_TEST_FILES = [
 ]
 
 # Files that take long, and the number of parts that run at the same time
-const PARTS = Dict("test_equations" => 8, "test_sensitivity" => 4)
+const PARTS = Dict(
+    "test_equations" => 8,
+    "test_network_sensitivity" => 4,
+    "test_sensitivity" => 4,
+)
 
 testsuite = Dict{String, Expr}()
 for file in readdir(TEST_DIR)

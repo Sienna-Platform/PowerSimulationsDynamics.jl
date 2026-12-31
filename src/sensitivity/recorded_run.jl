@@ -15,8 +15,8 @@ struct Phase{F, J}
     causes::EventCauses
     # Variables that the event at the start set to a constant
     resets::Vector{Int}
-    # References that a perturbation set, by the name of the device
-    references::Set{Tuple{String, Symbol}}
+    # Set points and terms of a load that a perturbation set, by type, name and signal
+    set_values::Set{Tuple{DataType, String, Symbol}}
 end
 
 function _make_phase(
@@ -27,7 +27,7 @@ function _make_phase(
     x_stop = x_start,
     causes = EventCauses(),
     resets = Int[],
-    references = Set{Tuple{String, Symbol}}(),
+    set_values = Set{Tuple{DataType, String, Symbol}}(),
 )
     model = MassMatrixModel(inputs, x_start, SimCache)
     jacobian = JacobianFunctionWrapper(
@@ -45,7 +45,7 @@ function _make_phase(
         jacobian,
         causes,
         resets,
-        references,
+        set_values,
     )
 end
 
@@ -102,12 +102,12 @@ function _make_phases(sim::Simulation, recorded::Vector{RecordedPhase}, solution
     isempty(first(recorded).perturbations) ||
         _throw_no_sensitivity("a perturbation is at its start")
     stops = [[phase.first_event for phase in recorded[2:end]]; last(solution.t)]
-    references = Set{Tuple{String, Symbol}}()
+    set_values = Set{Tuple{DataType, String, Symbol}}()
     phases = Phase[]
     for (phase, stop) in zip(recorded, stops)
         inputs = phase.inputs
         _check_held_values(inputs, phase.start)
-        foreach(pert -> _add_reference!(references, pert), phase.perturbations)
+        foreach(pert -> _add_set_value!(set_values, pert), phase.perturbations)
         x_start = solution(phase.start; continuity = :right)
         resets = isempty(phases) ? Int[] : _find_resets(last(phases), phase, x_start)
         push!(
@@ -120,16 +120,21 @@ function _make_phases(sim::Simulation, recorded::Vector{RecordedPhase}, solution
                 x_stop = solution(stop; continuity = :left),
                 causes = phase.causes,
                 resets,
-                references = copy(references),
+                set_values = copy(set_values),
             ),
         )
     end
     return phases
 end
 
-_add_reference!(references, ::Perturbation) = nothing
-_add_reference!(references, pert::ControlReferenceChange) =
-    push!(references, (PSY.get_name(pert.device), pert.signal))
+_add_set_value!(set_values, ::Perturbation) = nothing
+_add_set_value!(
+    set_values,
+    (; device, signal)::Union{ControlReferenceChange, SourceBusVoltageChange},
+) =
+    push!(set_values, (typeof(device), PSY.get_name(device), signal))
+_add_set_value!(set_values, (; device, signal)::LoadChange) =
+    push!(set_values, (_load_key(device)..., _get_load_signals(device)[signal]))
 
 # A block that holds a value of the state at an event needs the sensitivity of this value.
 _holds_state(component, sides) = false

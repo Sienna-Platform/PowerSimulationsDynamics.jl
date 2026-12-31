@@ -30,7 +30,7 @@ end
 """
 What a run needs to follow an [`EventTimeSensitivityParameter`](@ref). No device depends on it.
 """
-struct TimeColumn
+struct TimeColumn <: SensitivityColumn
     parameter::EventTimeSensitivityParameter
     rows::Vector{Int}
 end
@@ -51,12 +51,12 @@ end
 _to_parameter(p::AbstractSensitivityParameter) = p
 _to_parameter(p::Tuple) = DeviceSensitivityParameter(p)
 
-_get_local_derivative(::TimeColumn, ::StageEquations, t) = Float64[]
-_get_slope(::OutputFunction, ::TimeColumn, ::Phase, x, t) = 0.0
+_get_local_derivative(::TimeColumn, ::Phase, x, f, mass, t) = Float64[]
+_get_slope(::OutputFunction, ::SensitivityColumn, ::Phase, x, t) = 0.0
 
 # Slope of the states at the start of the run, and their places
 _get_start(column::DeviceColumn) = (get_ix_range(column.up), column.x0)
-_get_start(column::TimeColumn) = (column.rows, Float64[])
+_get_start(::SensitivityColumn) = (Int[], Float64[])
 
 # Move of an event for a move of the parameter by one, 0 or 1, without the move of a crossing
 _get_move(column, ::Union{PlannedChange, Crossing}) = 0.0
@@ -66,8 +66,10 @@ _get_move((; parameter)::TimeColumn, cause::PlannedChange) = Float64(
 )
 _get_move(column, (; cause)::DelayedCause) = _get_move(column, cause)
 _get_move(column::DeviceColumn, (; cause, device, delay)::DelayedCause) =
-    _get_move(column, cause) +
-    ((column.parameter.device, column.parameter.parameter) == (device, delay))
+    _get_move(column, cause) + _is_delay(column.parameter, device, delay)
+_is_delay(::Nothing, device, delay) = false
+_is_delay(p::DeviceSensitivityParameter, device, delay) =
+    (p.device, p.parameter) == (device, delay)
 
 _get_crossing(::PlannedChange) = nothing
 _get_crossing(cause::Crossing) = cause

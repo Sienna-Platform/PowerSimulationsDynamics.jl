@@ -532,27 +532,6 @@ const MOVING_RUNS = [
     @test gradient ≈ forward rtol = 1e-5
 end
 
-"""
-Compare the derivatives with complete runs, and the gradient of a loss with the derivatives. `make`
-gives the simulation of a system.
-"""
-function test_both_directions(make, build, parameters, outputs, times; options...)
-    options = (; saveat = times, enable_progress_bar = false, options...)
-    sensitivity =
-        get_output_sensitivity(make(build()), Rodas5P(), parameters, outputs; options...)
-    run(p) = only(get_parameter_values(build(), [p]))
-    run(p, value) = run_series(make(with_parameter(build(), p, value)), outputs, times)
-    test_series(run, sensitivity)
-    weights = reshape(sin.(1:(length(times) * length(outputs))), length(times), :)
-    _, gradient = get_loss_gradient(
-        make(build()), Rodas5P(), parameters, outputs, y -> sum(weights .* y);
-        options...,
-    )
-    forward = [sum(weights .* dy) for dy in eachslice(sensitivity.values; dims = 3)]
-    @test gradient ≈ forward rtol = 1e-6
-    return sensitivity
-end
-
 @testset "Series with a block that turns after a delay" begin
     case = reec_parameters(; V_blk_lim = (min = 0.5, max = 1.5), T_blk = 0.1)
     build() = reec_case(case)

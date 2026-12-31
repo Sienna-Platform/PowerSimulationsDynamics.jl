@@ -84,7 +84,7 @@ end
 """
 A system for complete runs, with another value of a parameter.
 """
-function with_parameter(sys, p::DeviceSensitivityParameter, value)
+function with_parameter(sys, p, value)
     set_parameter_values!(sys, [p], [value])
     return sys
 end
@@ -92,6 +92,25 @@ end
 # Relative steps of the complete runs. A time needs a small one, because of the fast transients.
 reference_step(::DeviceSensitivityParameter) = 1e-3
 reference_step(::EventTimeSensitivityParameter) = 2e-5
+# A smaller step of a branch shows the rounding of the Ybus, which has single precision.
+const REFERENCE_STEPS = Dict(
+    :voltage_setpoint => 1e-3, :x => 2e-2, :tap => 2e-2,
+    :r => 0.2, :b => 0.2, :alpha => 0.2,
+)
+reference_step((; parameter)::PowerFlowSensitivityParameter) =
+    get(REFERENCE_STEPS, parameter, 5e-3)
+
+# Rounding of the Ybus in the reference, over the step
+get_rounding(::AbstractSensitivityParameter) = 0.0
+get_rounding(::PowerFlowSensitivityParameter) = 1e-5
+
+reference_slope(p, run, value) = difference_of_runs(run, value; step = reference_step(p))
+# These steps are large, so two of them cancel the first error.
+function reference_slope(p::PowerFlowSensitivityParameter, run, value)
+    small, large =
+        [difference_of_runs(run, value; step = k * reference_step(p)) for k in (1, 2)]
+    return (4 .* small .- large) ./ 3
+end
 
 """
 Compare the derivatives of each output with the difference of complete runs. `run(p, value)` gives the
@@ -100,19 +119,40 @@ series with a parameter, or `run(p)` its present value.
 function test_series(run, sensitivity; limit = 2e-3)
     (; parameters, outputs, values) = sensitivity
     for (k, p) in enumerate(parameters)
-        step = reference_step(p)
-        reference = difference_of_runs(value -> run(p, value), run(p); step)
+        reference = reference_slope(p, value -> run(p, value), run(p))
         for (j, output) in enumerate(outputs)
             difference = largest(values[:, j, k] .- reference[:, j])
             scale = largest(reference[:, j])
-            difference <= limit * scale || @info "dy/dp" p output scale difference
-            @test difference <= limit * scale
+            bound = limit * scale + get_rounding(p)
+            difference <= bound || @error "dy/dp" p output scale difference
+            @test difference <= bound
         end
     end
     return
 end
 
 largest(values) = maximum(abs, values)
+
+"""
+Compare the derivatives with complete runs, and the gradient of a loss with the derivatives. `make`
+gives the simulation of a system.
+"""
+function test_both_directions(make, build, parameters, outputs, times; options...)
+    options = (; saveat = times, enable_progress_bar = false, options...)
+    sensitivity =
+        get_output_sensitivity(make(build()), Rodas5P(), parameters, outputs; options...)
+    run(p) = only(get_parameter_values(build(), [p]))
+    run(p, value) = run_series(make(with_parameter(build(), p, value)), outputs, times)
+    test_series(run, sensitivity)
+    weights = reshape(sin.(1:(length(times) * length(outputs))), length(times), :)
+    _, gradient = get_loss_gradient(
+        make(build()), Rodas5P(), parameters, outputs, y -> sum(weights .* y);
+        options...,
+    )
+    forward = [sum(weights .* dy) for dy in eachslice(sensitivity.values; dims = 3)]
+    @test gradient ≈ forward rtol = 1e-6
+    return sensitivity
+end
 
 """
 Compare the derivative of the equations of one device with the difference of the equations of two
@@ -148,7 +188,7 @@ function test_local_derivatives(build, sys, parameters = nothing)
             iszero(m) || (expected[i] -= m * f[i] / mass[i])
         end
         difference = largest(expected .- values) / max(largest(expected), 1e-6)
-        difference < 1e-5 || @info "Local derivative" p difference
+        difference < 1e-5 || @error "Local derivative" p difference
         @test difference < 1e-5
     end
     return
