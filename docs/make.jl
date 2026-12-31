@@ -34,6 +34,7 @@ makedocs(;
             "Small-Signal Stability with Load Growth" => "tutorials/generated_tutorial_load_growth.md",
             "Stabilizer Tuning" => "tutorials/generated_tutorial_pss_tuning.md",
             "Parameter Tuning" => "tutorials/generated_tutorial_parameter_tuning.md",
+            "Network Sensitivities" => "tutorials/generated_tutorial_network_sensitivity.md",
             "Active Load Model" => "tutorials/generated_tutorial_activeload.md",
         ],
         "How-to Guides" => Any[
