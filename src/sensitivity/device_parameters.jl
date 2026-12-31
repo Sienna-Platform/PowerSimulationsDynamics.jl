@@ -65,6 +65,9 @@ end
 _is_component(::PSY.DynamicComponent) = true
 _is_component(::Any) = false
 
+_is_number(::Float64) = true
+_is_number(::Any) = false
+
 _get_component_names(device::PSY.DynamicInjection) = Symbol[
     name for name in fieldnames(typeof(device)) if _is_component(getfield(device, name))
 ]

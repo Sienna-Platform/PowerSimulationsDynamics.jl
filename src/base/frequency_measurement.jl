@@ -180,6 +180,7 @@ _get_margins(::PSY.DynamicInjection, V, (is_held, _, _)) =
 _get_flags(::PSY.DynamicInjection, (is_held, _, end_time)) = (_is_low(is_held, end_time),)
 _get_end_times(::PSY.DynamicInjection, (_, _, end_time)) =
     isfinite(end_time) ? (end_time,) : ()
+_get_delays(::PSY.DynamicInjection) = (nothing,)
 
 function _get_sides(wrapper::DynamicWrapper, ::PSY.DynamicInjection)
     hold = get_frequency_hold(wrapper)

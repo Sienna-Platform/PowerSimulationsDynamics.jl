@@ -32,12 +32,12 @@ end
 
 """
 The end of a timer of a block. It moves with the `cause` of its start and with the parameter `delay`
-of the device.
+of the device. A constant delay is `nothing`.
 """
 struct DelayedCause
     cause::Union{PlannedChange, Crossing, DelayedCause}
     device::String
-    delay::Symbol
+    delay::Union{Nothing, Symbol}
 end
 
 const EventCauses = Vector{Union{PlannedChange, Crossing, DelayedCause}}
@@ -131,9 +131,6 @@ _record_action!(::Nothing, active) = nothing
 _record_action!(recorder::RunRecorder, active::ActiveStateEvent) =
     union!(recorder.causes, recorder.timers[active])
 
-_is_number(::Float64) = true
-_is_number(::Any) = false
-
 _get_time_fields(::Perturbation) = (:time,)
 _get_time_fields(::BusFault) = (:time, :clearing_time)
 _get_time_fields(::Union{InputSignal, StateEvent}) = ()
@@ -143,17 +140,17 @@ const ACTION_TIME_STEP = 1e-4
 
 """
 How the perturbation number `ix` of an action moves with the time `t` of the action: the slope of the
-time of its `change`. The data that are not a time must stay, because the sensitivities do not follow
-them.
+time of its `change`. It is `NaN` if other data change, because the sensitivities do not follow them.
 """
 function _get_action_slope(event::StateEvent, ix::Int, (change_time, _, now), t)
-    later = vcat(event.action(t + ACTION_TIME_STEP))[ix]
+    later = get(vcat(event.action(t + ACTION_TIME_STEP)), ix, nothing)
+    typeof(later) == typeof(now) || return NaN
     slope = 0.0
     for name in fieldnames(typeof(now))
         a, b = getfield(now, name), getfield(later, name)
-        _is_number(a) && a != b || continue
+        isequal(a, b) && continue
         name in _get_time_fields(now) || return NaN
-        a ≈ change_time && (slope = round((b - a) / ACTION_TIME_STEP; digits = 6))
+        _is_due(a, change_time) && (slope = round((b - a) / ACTION_TIME_STEP; digits = 6))
     end
     return slope
 end

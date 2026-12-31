@@ -17,7 +17,12 @@ struct OutputSensitivity
     parameters::Vector{SensitivityParameter}
 end
 
-_get_sample_times(saveat::Real, (start, stop)) = unique([start:saveat:stop; stop])
+function _get_sample_times(saveat::Real, (start, stop))
+    saveat > 0.0 ||
+        throw(IS.ConflictingInputsError("`saveat` must be larger than zero."))
+    return unique([start:saveat:stop; stop])
+end
+
 function _get_sample_times(saveat::AbstractVector{<:Real}, (start, stop))
     times = Vector{Float64}(saveat)
     issorted(times; lt = <=) && all(t -> start <= t <= stop, times) || throw(
@@ -144,12 +149,13 @@ function _take_step!(
 )
     h = t_next - t
     for (j, weights) in enumerate(STAGE_WEIGHTS)
-        _set_stage!(equations, solution, t, t_next, j)
+        t_stage = _set_stage!(equations, solution, t, t_next, j)
         S .= momentum
         for l in 1:(j - 1)
             S .+= h * weights[l] .* G[l]
         end
-        derivatives = [_get_local_derivative(column, equations) for column in columns]
+        derivatives =
+            [_get_local_derivative(column, equations, t_stage) for column in columns]
         for (k, (column, derivative)) in enumerate(zip(columns, derivatives))
             view(S, column.rows, k) .+= h * STAGE_DIAGONAL .* derivative
         end

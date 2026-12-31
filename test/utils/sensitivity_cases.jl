@@ -136,7 +136,7 @@ function test_local_derivatives(build, sys, parameters = nothing)
     for p in parameters
         column = PSID._make_column(sim, p)
         values = zeros(length(x))
-        values[column.rows] = PSID._get_local_derivative(column, phase, x, f, mass)
+        values[column.rows] = PSID._get_local_derivative(column, phase, x, f, mass, 0.5)
         value = only(get_parameter_values(sys, [p]))
         up, down = map((column.step, -column.step)) do h
             set_parameter_values!(sys, [p], [value + h])

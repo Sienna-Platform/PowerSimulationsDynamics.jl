@@ -150,7 +150,7 @@ function _take_step_back!(
         PNM.tsolve!(equations.factors, μ[j])
         weight .+= h * STAGE_DIAGONAL .* μ[j]
         for (k, column) in enumerate(columns)
-            derivative = _get_local_derivative(column, equations)
+            derivative = _get_local_derivative(column, equations, t_stage)
             gradient[k] += LinearAlgebra.dot(view(weight, column.rows), derivative)
         end
         momentum .+= μ[j]

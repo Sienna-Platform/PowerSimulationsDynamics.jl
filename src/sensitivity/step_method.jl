@@ -154,13 +154,13 @@ function _follow!(variant::DynamicWrapper, wrapper::DynamicWrapper, references)
 end
 
 """
-The equations of one device in the `rows` of the system.
+The equations of one device at the time `t`, in the `rows` of the system.
 """
-function _get_local_equations(variant::DynamicWrapper, rows, index, phase::Phase, x)
+function _get_local_equations(variant::DynamicWrapper, rows, index, phase::Phase, x, t)
     (; inputs, references) = phase
     wrapper = get_dynamic_injectors(inputs)[index]
     _follow!(variant, wrapper, references)
-    (; ode, current) = _evaluate_device(variant, inputs, x)
+    (; ode, current) = _evaluate_device(variant, inputs, x; t)
     if any(bus -> wrapper in bus.injectors, get_differentiated_buses(inputs))
         current .*= BALANCE_GAIN
         states = view(x, get_ix_range(variant))
@@ -185,12 +185,12 @@ end
 Derivative of the equations with respect to a parameter, in the `rows` of its column. The unknowns
 are `M dx/dp`, so a parameter of the mass matrix `M` adds `-dM/dp dx/dt`.
 """
-function _get_local_derivative(column::DeviceColumn, phase::Phase, x, f, mass)
+function _get_local_derivative(column::DeviceColumn, phase::Phase, x, f, mass, t)
     (; up, down, rows, index, step) = column
     values =
         (
-            _get_local_equations(up, rows, index, phase, x) .-
-            _get_local_equations(down, rows, index, phase, x)
+            _get_local_equations(up, rows, index, phase, x, t) .-
+            _get_local_equations(down, rows, index, phase, x, t)
         ) ./ 2step
     for (k, slope) in enumerate(column.mass)
         iszero(slope) || (values[k] -= slope * f[rows[k]] / mass[rows[k]])
@@ -198,8 +198,8 @@ function _get_local_derivative(column::DeviceColumn, phase::Phase, x, f, mass)
     return values
 end
 
-_get_local_derivative(column, (; phase, x, f, mass)::StageEquations) =
-    _get_local_derivative(column, phase, x, f, mass)
+_get_local_derivative(column, (; phase, x, f, mass)::StageEquations, t) =
+    _get_local_derivative(column, phase, x, f, mass, t)
 
 ################################### Outputs at the samples ##################################
 

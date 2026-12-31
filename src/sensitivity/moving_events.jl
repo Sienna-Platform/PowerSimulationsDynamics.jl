@@ -53,7 +53,7 @@ const SensitivityParameter = Union{DeviceParameter, EventTime}
 _to_parameter(p::SensitivityParameter) = p
 _to_parameter(p::Tuple) = DeviceParameter(p)
 
-_get_local_derivative(::TimeColumn, ::StageEquations) = Float64[]
+_get_local_derivative(::TimeColumn, ::StageEquations, t) = Float64[]
 _get_slope(::OutputFunction, ::TimeColumn, ::Phase, x, t) = 0.0
 
 # Slope of the states at the start of the run, and their places
@@ -64,7 +64,7 @@ _get_start(column::TimeColumn) = (column.rows, Float64[])
 _get_move(column, ::Union{PlannedChange, Crossing}) = 0.0
 _get_move((; parameter)::TimeColumn, cause::PlannedChange) = Float64(
     parameter.perturbation === cause.perturbation &&
-    getfield(parameter.perturbation, parameter.field) ≈ cause.time,
+    _is_due(getfield(parameter.perturbation, parameter.field), cause.time),
 )
 _get_move(column, (; cause)::DelayedCause) = _get_move(column, cause)
 _get_move(column::DeviceColumn, (; cause, device, delay)::DelayedCause) =

@@ -188,6 +188,14 @@ end
     @test_throws r"uses the state" record([sensitivity_fault(), by_state])
     by_time = StateEvent(output, t -> line_trip(1.2t); above = 1.0005)
     @test_throws r"uses the time" record([sensitivity_fault(), by_time])
+    # The calls of these actions give two perturbations in turn.
+    other_line(t) = BranchTrip(t, Line, "BUS 1-BUS 3-i_1")
+    for other in (other_line, t -> BusFault(t, t + 0.1, 103; r = 0.05, x = 0.1))
+        n_calls = Ref(0)
+        change(t) = isodd(n_calls[] += 1) ? line_trip(t) : other(t)
+        event = StateEvent(output, t -> change(t); above = 1.0005)
+        @test_throws r"uses the time" record([sensitivity_fault(), event])
+    end
     # These options change the states between the steps.
     for option in (:saveat, :save_on, :save_end, :save_start, :calck)
         @test_throws Regex("option `$option`") record(
@@ -202,6 +210,36 @@ build_with(; kwargs...) =
 
 @testset "Equations of one device against the whole system" begin
     test_local_derivatives(build_with(), build_sensitivity_case())
+end
+
+@testset "Equations of a device that reads the time" begin
+    sys = build_sensitivity_case()
+    source = only(get_components(Source, sys))
+    device = PeriodicVariableSource(;
+        name = get_name(source),
+        R_th = PSY.get_R_th(source, u"CU"),
+        X_th = PSY.get_X_th(source, u"CU"),
+        internal_voltage_bias = 1.0,
+        internal_voltage_frequencies = [2π],
+        internal_voltage_coefficients = [(0.02, 0.01)],
+        internal_angle_bias = 0.0,
+        internal_angle_frequencies = [π],
+        internal_angle_coefficients = [(0.05, 0.02)],
+    )
+    add_component!(sys, device, source)
+    sim = build_with()(sys)
+    (; inputs, x0_init) = sim
+    phase = PSID._make_phase(PSID._copy_inputs(inputs), x0_init, 0.0, 1.0)
+    wrapper = PSID._find_wrapper(inputs, get_name(source))
+    index = findfirst(==(wrapper), PSID.get_dynamic_injectors(inputs))
+    rows, states = PSID.get_element_ix(wrapper, inputs), PSID.get_ix_range(wrapper)
+    for t in (0.2, 0.7)
+        f = zero(x0_init)
+        phase.f!(f, x0_init, t)
+        @test !iszero(f[states])
+        rates = PSID._get_local_equations(wrapper, rows, index, phase, x0_init, t)
+        @test rates[eachindex(states)] ≈ f[states]
+    end
 end
 
 @testset "Equations of the center of inertia and of a motor" begin
@@ -291,7 +329,8 @@ end
     # The speed starts at one with any inertia
     @test iszero(sensitivity.values[1, 1, 1])
     for options in
-        ((max_step = 0.0,), (substeps = 0,), (saveat = [1.0, 0.5],), (saveat = [3.0],))
+        ((max_step = 0.0,), (substeps = 0,), (saveat = [1.0, 0.5],), (saveat = [3.0],),
+        (saveat = -0.1,), (saveat = 0.0,))
         @test_throws IS.ConflictingInputsError get_values(; options...)
     end
     bad_output = [(EVENT_GENERATOR, :none)]
@@ -497,6 +536,22 @@ end
     @test largest(sensitivity.values[:, 1, 1]) > 1.0
 end
 
+@testset "A device that holds a value of the state" begin
+    # After a voltage dip, the electrical control holds the commands of the dip.
+    dip = reec_parameters(; Vdip_lim = (min = 0.8, max = 1.5), T_hld = -0.1)
+    # In a deep fault, a unit holds the frequency that it measures.
+    plant = plant_parameters(; active = (; Freq_Flag = true))
+    frequency = reec_parameters(; plant)
+    for (case, kind) in ((dip, :fault), (frequency, :deep_fault))
+        sys = reec_case(case)
+        _, u = regc_start(sys, case)
+        sim = regc_simulation(sys, first(regc_event(kind, sys, u)))
+        @test_throws r"holds a value of the state" PSID._record_run(
+            sim, Rodas5P(); REGC_TOLERANCES..., enable_progress_bar = false,
+        )
+    end
+end
+
 @testset "Two blocks that turn at the same time" begin
     case = regc_parameters(; V_frz = 0.5)
     function build()
@@ -670,6 +725,11 @@ end
     # An event after the end of the run
     late = line_trip(3.0)
     @test iszero(get_values(EventTime(late, :time), [fault, late]).values)
+    # The two times of a fault stay apart at a large time.
+    late_fault = BusFault(1e6, 1e6 + 0.01, 103; r = 0.05, x = 0.1)
+    column = PSID.TimeColumn(EventTime(late_fault, :time), Int[])
+    @test PSID._get_move(column, PSID.PlannedChange(1e6, late_fault)) == 1.0
+    @test PSID._get_move(column, PSID.PlannedChange(1e6 + 0.01, late_fault)) == 0.0
 end
 
 # The signal is a part of the torque that the relay measures, so the torque also has its own slope in time.
