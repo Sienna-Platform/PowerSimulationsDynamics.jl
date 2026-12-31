@@ -147,7 +147,8 @@ function _make_columns(sim::Simulation, parameters)
     for (entry, column) in _make_point_columns(is_needed, sim)
         add_column!(column, (result => _get_entry(op, entry) for (result, op) in slopes))
     end
-    return columns, SparseArrays.sparse(entries..., length(parameters), length(columns))
+    weights = SparseArrays.sparse(entries..., length(parameters), length(columns))
+    return columns, SparseArrays.dropzeros!(weights)
 end
 
 _moves_power_flow(::AbstractSensitivityParameter) = false

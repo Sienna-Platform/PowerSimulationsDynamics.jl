@@ -344,6 +344,18 @@ const NETWORK_CASES = (
         (; frequency_reference = CenterOfInertia()),
     ),
     "a relay" => (sys -> [sensitivity_fault(), speed_relay()], (;)),
+    "a trip of a unit" => (
+        sys -> [GeneratorTrip(1.0, event_device(sys, SENSITIVITY_INVERTER))],
+        (;),
+    ),
+    # Buses 102 and 103 stay without the source.
+    "an island" => (
+        sys -> [
+            BranchTrip(1.0, Line, SENSITIVITY_LINE),
+            BranchTrip(1.0, TwoWindingTransformer, "transformer"),
+        ],
+        (;),
+    ),
 )
 
 @testset "Series with $name" for (name, (events, options)) in NETWORK_CASES
@@ -356,6 +368,44 @@ const NETWORK_CASES = (
         NETWORK_TIMES;
         TIGHT...,
     )
+end
+
+@testset "Series with parallel lines" begin
+    function build()
+        sys = build_network_case()
+        line = get_component(Line, sys, SENSITIVITY_LINE)
+        second = Line(;
+            name = "second",
+            available = true,
+            arc = PSY.get_arc(line),
+            r = 0.02,
+            x = 0.3,
+            b = (from = 0.02, to = 0.02),
+            rating = 2.0,
+            angle_limits = (min = -1.0, max = 1.0),
+            input_basis = u"CU",
+        )
+        add_component!(sys, second)
+        return sys
+    end
+    parameters = [
+        PowerFlowSensitivityParameter(Line, line, name) for
+        line in (SENSITIVITY_LINE, "second") for name in (:r, :x, :b)
+    ]
+    # A dynamic branch cannot trip.
+    trip_line(sys) = [BranchTrip(1.0, Line, "second")]
+    trip_load(sys) = [LoadTrip(1.0, get_component(PowerLoad, sys, "power"))]
+    for (events, options) in
+        ((trip_line, (;)), (trip_load, (; all_branches_dynamic = true)))
+        test_both_directions(
+            sys -> make_simulation(sys, events(sys); options...),
+            build,
+            parameters,
+            SENSITIVITY_OUTPUTS,
+            NETWORK_TIMES;
+            TIGHT...,
+        )
+    end
 end
 
 @testset "Series with the loads in the power flow" begin
@@ -389,13 +439,22 @@ end
         return [s.value for s in sort(samples; by = s -> s.row)]
     end
     run_current(p) = only(get_parameter_values(build_network_case(), [p]))
-    test_series(
-        run_current,
-        get_output_sensitivity(
-            make(build_network_case()), Rodas5P(), parameters, [output];
-            saveat = times, TIGHT...,
-        ),
+    options = (; saveat = times, TIGHT...)
+    sensitivity = get_output_sensitivity(
+        make(build_network_case()), Rodas5P(), parameters, [output]; options...,
     )
+    test_series(run_current, sensitivity)
+    _, gradient = get_loss_gradient(
+        make(build_network_case()), Rodas5P(), parameters, [output], sum; options...,
+    )
+    @test gradient ≈ vec(sum(sensitivity.values; dims = 1)) rtol = 1e-6
+end
+
+@testset "Weights of the shared columns" begin
+    sys = build_network_case()
+    _, weights = PSID._make_columns(make_simulation(sys), all_parameters(sys))
+    # Each stored weight costs time at each stage, also a zero.
+    @test all(!iszero, PSID.SparseArrays.nonzeros(weights))
 end
 
 @testset "Both kinds of parameters in one list" begin
