@@ -521,3 +521,22 @@ end
     @test all(isfinite, weights)
     @test_throws Regex("$EVENT_GENERATOR.*does not start") PSID._make_columns(sim, [power])
 end
+
+@testset "A set point without a derivative" begin
+    # The units of a bus share its reactive power by the size of their active power.
+    sys = add_second_unit!(build_network_case())
+    p = PowerFlowSensitivityParameter(static_unit(sys, "second"), :active_power_setpoint)
+    @test_throws r"kink" PSID._make_columns(
+        make_simulation(with_parameter(sys, p, 0.0)),
+        [p],
+    )
+    @test !isempty(
+        first(PSID._make_columns(make_simulation(with_parameter(sys, p, 0.3)), [p])),
+    )
+
+    sys = build_network_case()
+    source = first(get_components(Source, sys))
+    PSY.set_active_power_setpoint!(source, nothing)
+    p = PowerFlowSensitivityParameter(source, :active_power_setpoint)
+    @test_throws r"computes the active power" PSID._make_columns(make_simulation(sys), [p])
+end

@@ -149,6 +149,24 @@ end
 
 # Largest change of the power flow in the central differences, in per unit
 const POWER_FLOW_STEP = 1e-4
+# Largest difference of the slopes of the two sides, relative to the largest slope
+const LARGEST_KINK = 1e-2
+
+function _get_central_slope(
+    op::OperatingPoint,
+    up::OperatingPoint,
+    down::OperatingPoint,
+    step,
+    p,
+)
+    change = _combine(-, up, down)
+    bend = _combine(-, _combine(-, up, op), _combine(-, op, down))
+    _get_largest(bend) <= LARGEST_KINK * _get_largest(change) || _throw_no_derivative(
+        p,
+        "the power flow has a kink at this value, for example because two units share the reactive power of a bus and one has no active power",
+    )
+    return _combine((a, b) -> (a - b) / 2step, up, down)
+end
 
 """
 Derivative of the operating point with respect to a parameter of a component of the `System` of the
@@ -168,7 +186,7 @@ function _get_change_slope(sim::Simulation, component, p, sys::PSY.System)
     iszero(largest) && return _combine((a, _) -> zero(a), op, op)
     step = POWER_FLOW_STEP / largest
     up, down = map(scale -> _solve_near(op, sys, change, scale), (step, -step))
-    return _combine((a, b) -> (a - b) / 2step, up, down)
+    return _get_central_slope(op, up, down, step, p)
 end
 
 # The units of a bus share its reactive power by their set points, so the `System` has the change.
@@ -178,12 +196,13 @@ function _get_point_slope(sim::Simulation, unit::PSY.StaticInjection, p, sys::PS
     haskey(op.powers, key) || _throw_no_derivative(p, "it is not in the power flow")
     is_free =
         any(b -> PSY.get_bustype(b) == PSY.ACBusTypes.REF, _get_joined_buses(sim, bus))
-    difference = first(op.powers[key]) - PSY.get_active_power_setpoint(unit, u"CU")
-    (is_free || abs(difference) > SAME_POINT) &&
+    set_point = PSY.get_active_power_setpoint(unit, u"CU")
+    is_free |= isnothing(set_point) || abs(first(op.powers[key]) - set_point) > SAME_POINT
+    is_free &&
         _throw_no_derivative(p, "the power flow computes the active power of this unit")
     step = POWER_FLOW_STEP * PSY.get_base_power(sys) / PSY.get_base_power(unit)
     up, down, step = _get_variants(_find_owner(sys, p), p; step) do
         return _solve_near(op, sys, PowerFlowChange(), 0.0)
     end
-    return _combine((a, b) -> (a - b) / 2step, up, down)
+    return _get_central_slope(op, up, down, step, p)
 end
