@@ -203,12 +203,12 @@ end
 # Data of the plant control REPC_A that act the wrong way or have no effect in the simulation
 function _warn_plant_data(active, reactive, name)
     if PSY.get_Freq_Flag(active)
-        for (gain, value, wrong, other) in (
-            ("D_dn", PSY.get_D_dn(active), "lowers its power at a low", "high"),
-            ("D_up", PSY.get_D_up(active), "raises its power at a high", "low"),
+        for (gain, value, wrong) in (
+            ("D_dn", PSY.get_D_dn(active), "raises its power at a high"),
+            ("D_up", PSY.get_D_up(active), "lowers its power at a low"),
         )
             value < 0.0 &&
-                @warn "Device $name: $gain = $value of its plant control is below zero, so the unit $wrong frequency and does not respond to a $other one. Use zero or a positive value."
+                @warn "Device $name: $gain = $value of its plant control is below zero, so the unit $wrong frequency. Use zero or a positive value."
         end
     end
     PSY.get_V_frz(reactive) > 0.0 &&
