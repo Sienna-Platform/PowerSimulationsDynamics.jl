@@ -133,9 +133,9 @@ This turbine governor represents the IEEE Type DEGOV Diesel Engine Governor Mode
 \begin{align}
 T_1 \dot{x}_{ecb1} &= -\Delta\omega - T_1 x_{ecb1} - x_{ecb2} \tag{7a} \\
 \dot{x}_{ecb2} &= x_{ecb1} \tag{7b} \\
-(T_5 + T_6) \dot{x}_{a1} &= y_1 - (T_5 + T_6) x_{a1} - x_{a2} \tag{7c} \\
-\dot{x}_{a2} &= x_{a1} \tag{7d} \\
-\dot{x}_{a3} &= K y_2 \tag{7e}
+(T_5 + T_6) \dot{x}_{act1} &= y_1 - (T_5 + T_6) x_{act1} - x_{act2} \tag{7c} \\
+\dot{x}_{act2} &= x_{act1} \tag{7d} \\
+\dot{x}_{act3} &= K y_2 \tag{7e}
 \end{align}
 ```
 
@@ -145,14 +145,14 @@ with
 \begin{align*}
 \Delta\omega &= \omega - \omega_{sys} \\
 y_1 &= \frac{T_4}{T_1 T_2} (-\Delta\omega) + \frac{T_3 - T_1 T_4 / (T_1 T_2)}{T_1 T_2} x_{ecb1} + \frac{1 - T_4 / (T_1 T_2)}{T_1 T_2} x_{ecb2} \\
-y_2 &= \frac{0}{T_5 T_6} y_1 + \frac{T_4 - (T_5 + T_6) \cdot 0 / (T_5 T_6)}{T_5 T_6} x_{a1} + \frac{1 - 0 / (T_5 T_6)}{T_5 T_6} x_{a2} \\
-y_{delay} = e^{-s T_d} x_{a3}
+y_2 &= \frac{0}{T_5 T_6} y_1 + \frac{T_4 - (T_5 + T_6) \cdot 0 / (T_5 T_6)}{T_5 T_6} x_{act1} + \frac{1 - 0 / (T_5 T_6)}{T_5 T_6} x_{act2} \\
+y_{delay} = e^{-s T_d} x_{act3}
 P_m &= T_d y_{delay} \cdot \omega \\
 \tau_m &= \frac{P_m}{\omega}
 \end{align*}
 ```
 
-Note that the model includes a time delay ``T_d`` applied to the final actuator output `x_{a3}`.
+Note that the model includes a time delay ``T_d`` applied to the final actuator output `x_{act3}`.
 
 ## DEGOV1 [`PowerSystems.DEGOV1`](@extref)
 

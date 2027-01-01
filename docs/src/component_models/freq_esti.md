@@ -5,8 +5,11 @@ This component is used to estimate the frequency of the grid based on the voltag
 ## Fixed Frequency [`PowerSystems.FixedFrequency`](@extref)
 
 This is a simple model that set the measured frequency to a desired constant value (i.e. does not measure the frequency)
-``\omega_{pll} = \omega_{\text{fix}}`` (usually ``\omega_{\text{fix}} = 1.0`` p.u.). Used by default when grid-forming
-inverters do not use frequency estimators.
+``\omega_{pll} = \omega_{\text{fix}}``. Used by default when grid-forming inverters do not use frequency estimators.
+
+The field `frequency` is in Hz, and the model divides it by the frequency of the system.
+Usually the two are equal, so ``\omega_{\text{fix}} = 1.0`` p.u.
+The default is 60 Hz, so set the field in a system with another frequency.
 
 ## Phase-Locked Loop (PLL) for VSM [`PowerSystems.KauraPLL`](@extref)
 

@@ -148,7 +148,7 @@ function initialize_frequency_estimator!(
 }
     #Get parameters
     pll_control = PSY.get_reference_frame_rotation(dynamic_device)
-    frequency = PSY.get_frequency(pll_control)
+    frequency = PSY.get_frequency(pll_control) / get_system_base_frequency(dynamic_device)
 
     #Update guess of frequency estimator
     inner_vars[ω_freq_estimator_var] = frequency

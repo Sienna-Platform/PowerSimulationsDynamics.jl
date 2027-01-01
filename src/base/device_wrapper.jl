@@ -76,6 +76,7 @@ struct DynamicWrapper{T <: PSY.DynamicInjection}
         ext::Dict{String, Any},
     ) where {T <: PSY.DynamicInjection}
         is_valid(device)
+        _check_data_without_model(device)
 
         new{T}(
             device,

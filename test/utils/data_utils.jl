@@ -15,11 +15,12 @@ Read a PSS/E case. `kwargs` go to the parser.
 function load_case(
     raw::AbstractString,
     dyr::Union{Nothing, AbstractString} = nothing;
+    # Some headers say 50 Hz, and the reference results have 60 Hz.
+    base_frequency = 60.0,
     kwargs...,
 )
     pm_data = PowerFlowFileParser.PowerModelsData(raw)
-    # Some headers say 50 Hz, and the reference results have 60 Hz.
-    pm_data.data["base_frequency"] = 60.0
+    pm_data.data["base_frequency"] = base_frequency
     dynamic_data = isnothing(dyr) ? (;) : (; dyr = PowerFlowFileParser.parse_dyr(dyr))
     document = PowerFlowFileParser.write_power_flow_case(
         joinpath(mktempdir(), "case"),

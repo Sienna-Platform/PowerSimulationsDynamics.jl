@@ -51,6 +51,7 @@ Look at the units of the frequencies: a value in the old unit can give wrong res
 | `ReactivePowerDroop(; ωf = 1000.0)`, rad/s                | `ReactivePowerDroop(; reactive_power_filter_frequency = 1000.0 / (2π))`, Hz     |
 | `ActivePowerDroop(; ωz)` and `ActivePowerPI(; ωz)`, rad/s | `active_power_filter_frequency`, Hz                                             |
 | `VoltageModeControl(; ωad)`, rad/s                        | `active_damping_filter_frequency`, Hz                                           |
+| `FixedFrequency(; frequency = 1.0)`, per unit             | `FixedFrequency(; frequency = 60.0)`, Hz                                        |
 | `KauraPLL(; ω_lp)` and `ReducedOrderPLL(; ω_lp)`, rad/s   | `frequency_lp`, Hz                                                              |
 | `Source(; active_power, reactive_power)`                  | `Source(; active_power_setpoint, reactive_power_setpoint, input_basis = u"CU")` |
 | `set_active_power!(load, 0.5)`                            | `set_active_power!(load, 0.5 * u"SU")`, with the unit                           |

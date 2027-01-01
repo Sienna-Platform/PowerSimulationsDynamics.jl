@@ -8,8 +8,10 @@ function build_equation_case(
     machine = machine_marconato();
     avr = AVRSimple(1.0),
     pss = pss_none(),
+    base_frequency = 60.0,
 )
-    sys = load_case(joinpath(TEST_FILES_DIR, "data_tests/ThreeBusMultiLoad.raw"))
+    raw = joinpath(TEST_FILES_DIR, "data_tests/ThreeBusMultiLoad.raw")
+    sys = load_case(raw; base_frequency)
     for generator in collect(get_components(ThermalStandard, sys))
         dynamic_generator = DynamicGenerator(;
             name = get_name(generator),
@@ -1887,6 +1889,31 @@ function replace_with_inverter!(sys, name; outer_control, parts...)
     return inverter
 end
 
+@testset "A FixedFrequency of $frequency Hz is the nominal speed of its System" for frequency in
+                                                                                    (
+    50.0,
+    60.0,
+)
+    function inverter_start(estimator_frequency)
+        sys = build_equation_case(; base_frequency = frequency)
+        replace_with_inverter!(
+            sys,
+            "generator-102-1";
+            outer_control = outer_control(),
+            reference_frame_rotation = FixedFrequency(; frequency = estimator_frequency),
+        )
+        for unit in get_components(DynamicInjection, sys)
+            PSY.set_frequency_ref!(unit, frequency)
+        end
+        sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
+        @test sim.status == PSID.BUILT
+        return start_residual(sim)
+    end
+    @test inverter_start(frequency) < 1e-6
+    # The damping gain is 400 and the time constant is 2 s.
+    @test inverter_start(1.0001 * frequency) ≈ 400 * 1e-4 / 2 rtol = 1e-3
+end
+
 @testset "Frequency of $name after a change of $signal" for (name, outer) in (
         ("a droop inverter", outer_control_droop()),
         ("an oscillator inverter", outer_voc()),
@@ -1990,7 +2017,7 @@ end
     @test execute!(sim, solver; dtmax = 0.01, saveat = 0.01) == PSID.SIMULATION_FINALIZED
     results = read_results(sim)
     times, torque = get_mechanical_torque_series(results, "generator-102-1")
-    x_a3 = get_state_series(results, ("generator-102-1", :x_a3))[2]
+    x_a3 = get_state_series(results, ("generator-102-1", :x_act3))[2]
     @test torque[31:end] ≈ x_a3[1:(end - 30)] atol = 1e-6
     @test torque[1:30] ≈ fill(x_a3[1], 30) atol = 1e-6
     @test maximum(abs, torque - x_a3) > 1e-3
@@ -2337,6 +2364,32 @@ function build_frequency_plant_case(outer_control; D_dn = 0.0)
         filter = filt_current(),
     )
     return sys
+end
+
+get_unit(sys, number) = get_component(DynamicInjection, sys, "generator-$number-1")
+
+@testset "The build refuses `$field` of $name" for (name, field, get_part, value) in (
+    ("a generator", :R_comp, sys -> get_unit(sys, 101), 0.01),
+    ("a generator", :X_comp, sys -> get_unit(sys, 101), 0.05),
+    ("RECurrentControlB", :Ke, sys -> get_unit(sys, 102).inner_control, 1.0),
+    (
+        "the active control",
+        :Plant_Flag,
+        sys -> get_unit(sys, 102).active_power_control,
+        false,
+    ),
+    (
+        "the reactive control",
+        :Plant_Flag,
+        sys -> get_unit(sys, 102).reactive_power_control,
+        false,
+    ),
+)
+    sys = build_frequency_plant_case(outer_control_TypeAB_FreqFlag())
+    build() = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    @test !isempty(PSID.get_dynamic_injectors(build()))
+    setproperty!(get_part(sys), field, value)
+    @test_throws "`$field`" build()
 end
 
 function build_dera_warning_case(freq_flag)

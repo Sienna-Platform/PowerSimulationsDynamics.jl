@@ -27,7 +27,8 @@ function mass_matrix_tg_entries!(
 )
     mass_matrix[global_index[:x_ecb1], global_index[:x_ecb1]] =
         PSY.get_T1(tg) * PSY.get_T2(tg)
-    mass_matrix[global_index[:x_a1], global_index[:x_a1]] = PSY.get_T5(tg) * PSY.get_T6(tg)
+    mass_matrix[global_index[:x_act1], global_index[:x_act1]] =
+        PSY.get_T5(tg) * PSY.get_T6(tg)
     return
 end
 
@@ -468,9 +469,9 @@ function mdl_tg_ode!(
     internal_states = @view device_states[local_ix]
     x_ecb1 = internal_states[1]
     x_ecb2 = internal_states[2]
-    x_a1 = internal_states[3]
-    x_a2 = internal_states[4]
-    x_a3 = internal_states[5]
+    x_act1 = internal_states[3]
+    x_act2 = internal_states[4]
+    x_act3 = internal_states[5]
 
     #Obtain external states inputs for component
     external_ix = get_input_port_ix(device, PSY.DEGOV)
@@ -491,18 +492,19 @@ function mdl_tg_ode!(
     Δω = ω[1] - 1.0
     y1, dx_ecb1, dx_ecb2 =
         lead_lag_2nd_mass_matrix(-1.0 * Δω, x_ecb1, x_ecb2, T1, T1 * T2, T3, 0.0)
-    y2, dx_a1, dx_a2 = lead_lag_2nd_mass_matrix(y1, x_a1, x_a2, T5 + T6, T5 * T6, T4, 0.0)
-    y3, dx_a3 = integrator_windup(y2, x_a3, K, 1.0, -Inf, Inf)
+    y2, dx_act1, dx_act2 =
+        lead_lag_2nd_mass_matrix(y1, x_act1, x_act2, T5 + T6, T5 * T6, T4, 0.0)
+    y3, dx_act3 = integrator_windup(y2, x_act3, K, 1.0, -Inf, Inf)
     P_m = y3 * (ω[1])
-    delayed_x_a3 = get_delayed_value(h, t, Td, x_a3, get_global_index(device)[:x_a3])
-    P_m = delayed_x_a3 * (ω[1])
+    delayed_x_act3 = get_delayed_value(h, t, Td, x_act3, get_global_index(device)[:x_act3])
+    P_m = delayed_x_act3 * (ω[1])
 
     #Compute 1 State TG ODE:
     output_ode[local_ix[1]] = dx_ecb1
     output_ode[local_ix[2]] = dx_ecb2
-    output_ode[local_ix[3]] = dx_a1
-    output_ode[local_ix[4]] = dx_a2
-    output_ode[local_ix[5]] = dx_a3
+    output_ode[local_ix[3]] = dx_act1
+    output_ode[local_ix[4]] = dx_act2
+    output_ode[local_ix[5]] = dx_act3
 
     #Update mechanical torque
     inner_vars[τm_var] = P_m / ω[1]

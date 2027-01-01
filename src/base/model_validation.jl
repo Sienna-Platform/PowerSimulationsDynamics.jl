@@ -50,3 +50,39 @@ function is_valid(
     )
     return
 end
+
+# PowerSystems has these fields, and the models do not use them: without an error the results
+# would be wrong.
+_check_data_without_model(::PSY.DynamicInjection) = nothing
+
+function _check_data_without_model(device::PSY.DynamicGenerator)
+    _refuse_data(device, "R_comp", !iszero(PSY.get_R_comp(device)))
+    _refuse_data(device, "X_comp", !iszero(PSY.get_X_comp(device)))
+    return
+end
+
+function _check_data_without_model(device::PSY.DynamicInverter)
+    _check_data_without_model(device, PSY.get_active_power_control(device))
+    _check_data_without_model(device, PSY.get_reactive_power_control(device))
+    _check_data_without_model(device, PSY.get_inner_control(device))
+    return
+end
+
+_check_data_without_model(::PSY.DynamicInverter, ::PSY.DynamicInverterComponent) = nothing
+
+_check_data_without_model(
+    device::PSY.DynamicInverter,
+    control::Union{PSY.ActiveRenewableControllerAB, PSY.ReactiveRenewableControllerAB},
+) = _refuse_data(device, "Plant_Flag", !PSY.get_Plant_Flag(control))
+
+_check_data_without_model(device::PSY.DynamicInverter, control::PSY.RECurrentControlB) =
+    _refuse_data(device, "Ke", !iszero(PSY.get_Ke(control)))
+
+function _refuse_data(device, field, is_used::Bool)
+    is_used || return
+    throw(
+        IS.ConflictingInputsError(
+            "Device $(PSY.get_name(device)) uses the field `$field`, which has no model in this version.",
+        ),
+    )
+end

@@ -161,7 +161,7 @@ function mdl_freq_estimator_ode!(
 
     #Get parameters
     pll_control = PSY.get_reference_frame_rotation(dynamic_device)
-    frequency = PSY.get_frequency(pll_control)
+    frequency = PSY.get_frequency(pll_control) / get_system_base_frequency(dynamic_device)
 
     #Update inner_vars
     #PLL frequency
