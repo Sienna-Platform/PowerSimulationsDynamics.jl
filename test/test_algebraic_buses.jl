@@ -163,9 +163,11 @@ const MERGED_UNITS = (
     merged_sys = build_merged_case(sim, merged)
 
     @testset "eigenvalues" begin
-        actual = small_signal_analysis(sim).eigenvalues
+        actual = get_eigenvalues(small_signal_analysis(sim))
         expected =
-            small_signal_analysis(build_bus_case(MassMatrixModel, merged_sys)).eigenvalues
+            get_eigenvalues(
+                small_signal_analysis(build_bus_case(MassMatrixModel, merged_sys)),
+            )
         by = z -> (round(real(z); digits = 3), imag(z))
         @test length(actual) == length(expected) + 2
         @test sort(actual; by) ≈

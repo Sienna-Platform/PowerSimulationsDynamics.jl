@@ -403,7 +403,7 @@ end
             model = MassMatrixModel,
             tspan = (0.0, 100.0),
         )
-        @test small_signal_analysis(sim).stable
+        @test is_stable(small_signal_analysis(sim))
         @test execute!(sim, Rodas5P(); abstol = 1e-8, reltol = 1e-8) ==
               PSID.SIMULATION_FINALIZED
         states = read_results(sim).solution.u
@@ -625,7 +625,7 @@ end
     sim = build_branch_simulation(sys; all_lines_dynamic = true)
     test_same_start(sim, build_branch_simulation(sys))
     @test isempty(PSID.get_voltage_buses_ix(PSID.get_simulation_inputs(sim)))
-    @test length(small_signal_analysis(sim).eigenvalues) > 0
+    @test length(get_eigenvalues(small_signal_analysis(sim))) > 0
 end
 
 @testset "Test small signal analysis for a bus where only current states meet" begin
@@ -636,10 +636,10 @@ end
         frequency = 60.0,
     )
     foreach(bus -> PSY.set_voltage_setpoint!(bus, 1.0), get_components(ACBus, sys))
-    @test small_signal_analysis(build_branch_simulation(sys)).eigenvalues isa Vector
+    @test get_eigenvalues(small_signal_analysis(build_branch_simulation(sys))) isa Vector
     sim = build_branch_simulation(sys; all_lines_dynamic = true)
     @test sim.status == PSID.BUILT
-    eigenvalues = small_signal_analysis(sim).eigenvalues
+    eigenvalues = get_eigenvalues(small_signal_analysis(sim))
     @test count(λ -> isapprox(λ, -2 * π * 60; rtol = 1e-6), eigenvalues) == 2
 
     # The model of this load does not give the derivative of its current.
@@ -720,7 +720,7 @@ function test_fast_eigenvalues(sys, by_hand)
     y_machine = base_ratio / complex(PSY.get_R(machine), PSY.get_Xd_p(machine))
     branch = PSID.get_branch(only(PSID.get_dynamic_branches(sim.inputs)))
     expected = by_hand(PNM.equivalent_branch(branch), y_source, y_machine)
-    computed = small_signal_analysis(sim).eigenvalues
+    computed = get_eigenvalues(small_signal_analysis(sim))
     for eigenvalue in vcat(expected, conj(expected))
         @test minimum(abs, computed .- eigenvalue) < 1e-5 * abs(eigenvalue)
     end

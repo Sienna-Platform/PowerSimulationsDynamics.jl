@@ -192,7 +192,10 @@ end
     m = linearize(sim; inputs = ControlInput[], outputs = ControlOutput[])
     @test eigenvalue_error(m, sim) < 1e-6
     # The derivative of the current balance adds these two.
-    @test count(λ -> isapprox(λ, -2 * π * 60; rtol = 1e-6), LinearAlgebra.eigvals(m.A)) == 2
+    @test count(
+        λ -> isapprox(λ, -2 * π * 60; rtol = 1e-6),
+        LinearAlgebra.eigvals(get_state_matrix(m)),
+    ) == 2
 end
 
 @testset "Test a governor that reads the electric torque" begin
