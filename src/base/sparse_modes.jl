@@ -73,6 +73,55 @@ function _find_modes(J, M, frequencies)
     return sort!(found; by = λ -> (real(λ), imag(λ)))
 end
 
+function _subtract_rows!(J::SparseArrays.SparseMatrixCSC, rows::Vector{Int}, values)
+    block = SparseArrays.sparse(J[rows, :] - values)
+    # The rounding errors would fill the rows
+    J[rows, :] = SparseArrays.droptol!(block, 1e-12 * maximum(abs, block; init = 0.0))
+    return
+end
+
+# Orthonormal columns `l` with `l' * A = 0`. The factor `R` of a sparse QR shows the rank of `A`.
+function _get_left_null_space(A::SparseArrays.SparseMatrixCSC)
+    n = size(A, 1)
+    factors = LinearAlgebra.qr(A)
+    rank = LinearAlgebra.rank(factors)
+    null = zeros(n, n - rank)
+    null[LinearAlgebra.diagind(null, -rank)] .= 1.0
+    null[factors.prow, :] = factors.Q * null
+    return null
+end
+
+_get_row_scale(A) =
+    LinearAlgebra.Diagonal([
+        iszero(a) ? 1.0 : 1.0 / a for a in maximum(abs, A; dims = 2)[:]
+    ])
+
+"""
+Jacobian for states with a mass of one, where the equations of the states that a block ties to its
+input are algebraic, and the indices of the other states. See [`_eliminate_tied_states!`](@ref).
+"""
+function _remove_tied_states(
+    J::SparseArrays.SparseMatrixCSC,
+    mass::Vector{Float64},
+    names,
+)
+    J = LinearAlgebra.Diagonal([iszero(m) ? 1.0 : 1.0 / m for m in mass]) * J
+    diff, alg = findall(!iszero, mass), findall(iszero, mass)
+    while true
+        # Rows and columns of size one keep the units of the equations out of the rank
+        gy = J[alg, alg]
+        rows = _get_row_scale(gy)
+        columns = _get_row_scale((rows * gy)')
+        gy = rows * gy * columns
+        right = columns * _get_left_null_space(SparseArrays.sparse(gy'))
+        isempty(right) && return J, diff
+        left = rows * _get_left_null_space(gy)
+        F = zeros(length(mass), 0)
+        tied = _eliminate_tied_states!(J, F, diff, alg, names, left, right)
+        diff, alg = setdiff(diff, tied), sort(vcat(alg, tied))
+    end
+end
+
 function _check_frequencies(frequencies)
     !isempty(frequencies) && all(f -> isfinite(f) && f >= 0, frequencies) && return
     throw(
@@ -89,18 +138,21 @@ function _small_signal_analysis_near(
     frequencies,
 ) where {T <: SimulationModel}
     _check_frequencies(frequencies)
-    J = get_jacobian(T, inputs, x_eval, true).Jv
     mass = Vector(LinearAlgebra.diag(get_mass_matrix(inputs)))
-    M = SparseArrays.dropzeros!(SparseArrays.spdiagm(mass))
+    J, diff = _remove_tied_states(
+        get_jacobian(T, inputs, x_eval, true).Jv,
+        mass,
+        _variable_names(inputs),
+    )
+    M = SparseArrays.sparse(diff, diff, 1.0, length(mass), length(mass))
     modes = [_refine_mode(J, M, λ) for λ in _find_modes(J, M, frequencies)]
-    diff = findall(!iszero, mass)
     index = _make_reduced_jacobian_index(make_global_state_map(inputs), diff)
     eigenvalues = ComplexF64[λ for (λ, _, _) in modes]
     eigenvectors = zeros(ComplexF64, length(diff), length(modes))
     factors = zeros(length(diff), length(modes))
     for (k, (_, v, w)) in enumerate(modes)
         eigenvectors[:, k] = LinearAlgebra.normalize(v[diff])
-        factors[:, k] = LinearAlgebra.normalize(abs.(w[diff] .* mass[diff] .* v[diff]), 1)
+        factors[:, k] = LinearAlgebra.normalize(abs.(w[diff] .* v[diff]), 1)
     end
     participation_factors = _get_factors_by_state(factors, index)
     return SmallSignalOutput(

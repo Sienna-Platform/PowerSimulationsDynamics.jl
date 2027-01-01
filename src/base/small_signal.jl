@@ -158,16 +158,32 @@ function _eliminate_tied_states!(
     U, pivots, V = LinearAlgebra.svd(J[alg, alg])
     null = findall(<=(_pivot_tolerance(pivots)), pivots)
     # The LU can find a singular matrix where the SVD does not; then name the closest variables
-    directions = isempty(null) ? V[:, end:end] : V[:, null]
-    undetermined = names[alg[vec(any(>(1e-6), abs.(directions); dims = 2))]]
-    constraints = U[:, null]' * J[alg, diff]
+    isempty(null) && _throw_undetermined(_get_undetermined(V[:, end:end], names[alg]))
+    return _eliminate_tied_states!(J, F, diff, alg, names, U[:, null], V[:, null])
+end
+
+_get_undetermined(directions::Matrix{Float64}, names) =
+    names[vec(any(>(1e-6), abs.(directions); dims = 2))]
+
+# The columns of `left` and `right` are the vectors `l` and `r` with `l' * gy = 0` and `gy * r = 0`
+function _eliminate_tied_states!(
+    J::AbstractMatrix{Float64},
+    F::Matrix{Float64},
+    diff::Vector{Int},
+    alg::Vector{Int},
+    names,
+    left::Matrix{Float64},
+    right::Matrix{Float64},
+)
+    undetermined = _get_undetermined(right, names[alg])
+    n_tied = size(right, 2)
+    constraints = left' * J[alg, diff]
     # A tie needs the derivative of an input, or there are not enough states to eliminate
-    if isempty(null) || length(null) > length(diff) ||
-       any(>(1e-9), abs.(U[:, null]' * F[alg, :]))
+    if n_tied > length(diff) || any(>(1e-9), abs.(left' * F[alg, :]))
         _throw_undetermined(undetermined)
     end
     # Eliminate the states that the undetermined variables drive, not the ones they follow
-    drives = J[diff, alg] * V[:, null]
+    drives = J[diff, alg] * right
     weights =
         LinearAlgebra.norm.(eachcol(constraints)) .* LinearAlgebra.norm.(eachrow(drives))
     order =
@@ -175,14 +191,16 @@ function _eliminate_tied_states!(
             constraints * LinearAlgebra.Diagonal(weights),
             LinearAlgebra.ColumnNorm(),
         ).p
-    tied, free = order[1:length(null)], order[(length(null) + 1):end]
+    tied, free = order[1:n_tied], order[(n_tied + 1):end]
     factors = LinearAlgebra.lu(constraints[:, tied]; check = false)
     _is_singular(factors) && _throw_undetermined(undetermined)
     slopes = -(factors \ constraints[:, free])
-    J[diff[tied], :] .-= slopes * J[diff[free], :]
-    F[diff[tied], :] .-= slopes * F[diff[free], :]
+    _subtract_rows!(J, diff[tied], slopes * J[diff[free], :])
+    _subtract_rows!(F, diff[tied], slopes * F[diff[free], :])
     return diff[tied]
 end
+
+_subtract_rows!(J::Matrix{Float64}, rows::Vector{Int}, values) = J[rows, :] .-= values
 
 """
 Warn if the algebraic equations almost do not determine some variables. The scaling removes

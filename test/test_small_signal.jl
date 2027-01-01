@@ -460,3 +460,25 @@ end
         @test values[k] ≈ get_participation_factors(dense)[name][state][j] atol = 1e-8
     end
 end
+
+@testset "The modes near given frequencies do not have the states that a block ties, input $input_code" for input_code in
+                                                                                                            (
+    1,
+    5,
+)
+    # The derivative of the input has no state, so a state of the filter follows the input.
+    pss = pss_input(; input_code, A5 = 0.05)
+    sim = input_simulation(build_controls_case(; pss))
+    dense = small_signal_analysis(sim)
+    near = small_signal_analysis(sim; frequencies = 0.0:0.5:3.0)
+    nearest = [argmin(abs.(get_eigenvalues(dense) .- λ)) for λ in get_eigenvalues(near)]
+    @test !isempty(nearest) && allunique(nearest)
+    @test get_eigenvalues(near) ≈ get_eigenvalues(dense)[nearest] rtol = 1e-6
+    factors = get_participation_factors(dense)
+    for (name, states) in get_participation_factors(near)
+        @test keys(states) == keys(factors[name])
+        for (state, values) in states
+            @test values ≈ factors[name][state][nearest] atol = 1e-6
+        end
+    end
+end
