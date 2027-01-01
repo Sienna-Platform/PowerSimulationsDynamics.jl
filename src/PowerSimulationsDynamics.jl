@@ -40,6 +40,17 @@ export StateEvent
 # Export for routines
 export get_jacobian
 export small_signal_analysis
+export continuation_small_signal_analysis
+export has_margin
+export get_margin
+export get_critical_mode
+export has_nose
+export get_nose_transfer
+export get_transfers
+export get_small_signal_outputs
+export get_modes
+export get_stop_reason
+export get_stop_message
 export get_eigenvalues
 export get_eigenvectors
 export get_damping
@@ -124,6 +135,7 @@ import PowerSystems
 import PowerSystems: get_states
 using PowerSystems: @u_str, PerUnit
 import PowerFlows
+import PowerFlows: has_nose, get_stop_reason
 import PowerNetworkMatrices
 import PowerNetworkMatrices: get_islands
 import TimerOutputs
@@ -261,6 +273,9 @@ include("sensitivity/network_columns.jl")
 include("sensitivity/point_columns.jl")
 include("sensitivity/output_sensitivity.jl")
 include("sensitivity/loss_gradient.jl")
+
+# Uses the parameters of the power flow
+include("base/continuation_small_signal.jl")
 
 #Utils
 include("utils/psy_utils.jl")

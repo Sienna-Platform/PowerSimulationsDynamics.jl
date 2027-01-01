@@ -13,6 +13,8 @@ summary_mode_shape(sm, 39)
 See [Damping, participation factors and mode shapes](@ref) for the equations.
 See [Tuning a Power System Stabilizer](@ref) for an example.
 
+[Find the Transfer Margin for Stability](@ref) follows the eigenvalues as more power goes from a source to a sink.
+
 ## After a Run
 
 A run changes the simulation: a trip or a load change stays after it.

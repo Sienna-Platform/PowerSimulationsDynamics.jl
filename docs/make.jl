@@ -14,8 +14,8 @@ links = InterLinks(
 makedocs(;
     modules = [PowerSimulationsDynamics],
     format = Documenter.HTML(;
-        # The page of the internal docstrings grows with the package.
-        size_threshold_ignore = ["reference/api/internal.md"],
+        # The pages of the docstrings grow with the package.
+        size_threshold_ignore = ["reference/api/public.md", "reference/api/internal.md"],
         prettyurls = haskey(ENV, "GITHUB_ACTIONS"),
         mathengine = Documenter.MathJax(),
     ),
@@ -45,6 +45,7 @@ makedocs(;
             "Read the Results" => "how_to/read_results.md",
             "Find the Critical Clearing Time" => "how_to/clearing_time.md",
             "Run a Small-Signal Analysis" => "how_to/small_signal_analysis.md",
+            "Find the Transfer Margin for Stability" => "how_to/stability_margin.md",
             "Build a Linear Model" => "how_to/linear_model.md",
             "Compute Sensitivities to Parameters" => "how_to/parameter_sensitivity.md",
             "Add a New Model" => "how_to/adding_a_model.md",

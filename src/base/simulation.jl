@@ -177,8 +177,24 @@ function Simulation!(
     perturbations::Vector{<:Perturbation} = Vector{Perturbation}();
     kwargs...,
 ) where {T <: SimulationModel}
-    # Instantiates the Simulation object
-    sim = Simulation(
+    sim = _make_simulation(T, system, simulation_folder, tspan, perturbations; kwargs...)
+    build!(sim; kwargs...)
+    if get(kwargs, :system_to_file, false)
+        _write_system(sim, system, "initialized_system.json"; kwargs...)
+    end
+    return sim
+end
+
+# The simulation before its build
+function _make_simulation(
+    ::Type{T},
+    system::PSY.System,
+    simulation_folder::String,
+    tspan::NTuple{2, Float64},
+    perturbations::Vector{<:Perturbation} = Vector{Perturbation}();
+    kwargs...,
+) where {T <: SimulationModel}
+    return Simulation(
         T,
         system;
         tspan = tspan,
@@ -194,12 +210,6 @@ function Simulation!(
         dynamic_branches = _read_dynamic_branch_options(kwargs),
         sparse_jacobian = get(kwargs, :sparse_jacobian, _is_sparse_by_default(T)),
     )
-
-    build!(sim; kwargs...)
-    if get(kwargs, :system_to_file, false)
-        _write_system(sim, system, "initialized_system.json"; kwargs...)
-    end
-    return sim
 end
 
 """
