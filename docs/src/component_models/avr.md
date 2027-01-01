@@ -221,7 +221,10 @@ I_{N1} &= \frac{K_{c1} I_{fd}}{V_e} \\
 F_{ex} &= f(I_{N1}) \\
 V_{b1} &= \min(F_{ex} V_e, V_{B1_{max}}) \\
 V_{e2} &= K_{i2} |\bar{I}| \\
-V_{b2} &= \min\left(V_{e2} f\left(\frac{K_{c2} I_{fd}}{V_{e2}}\right), V_{B2_{max}}\right) \\
+V_{b2} &= \begin{cases}
+\min\left(V_{e2} f\left(\frac{K_{c2} I_{fd}}{V_{e2}}\right), V_{B2_{max}}\right) & \text{if } V_{e2} > 0 \\
+0 & \text{otherwise}
+\end{cases} \\
 E_{fd} &= V_{b1} x_{a3} + V_{b2} \\
 f(I_N) &= \left\{\begin{array}{cl}
     1 & \text{ if }I_N \le 0 \\
