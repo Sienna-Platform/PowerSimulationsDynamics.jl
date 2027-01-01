@@ -380,17 +380,41 @@ function _warn_hvdc_lines(sys::PSY.System)
 end
 
 """
-Warn if the frequency reference of dynamic models is not the frequency of the system.
+Warn if the frequency reference or the fixed frequency of dynamic models is not the frequency of
+the system.
 """
 function _warn_other_frequency(sys::PSY.System)
     frequency = PSY.get_frequency(sys)
     models = [PSY.get_dynamic_injector(d) for d in get_injectors_with_dynamics(sys)]
-    filter!(d -> abs(_frequency_ref_pu(d, frequency) - 1) > FREQUENCY_REF_TOLERANCE, models)
+    fixed = filter(_has_fixed_frequency, models)
+    is_other(per_unit) = d -> abs(per_unit(d, frequency) - 1) > FREQUENCY_REF_TOLERANCE
+    _warn_other_frequency(
+        filter(is_other(_frequency_ref_pu), models),
+        "frequency_ref",
+        PSY.get_frequency_ref,
+        frequency,
+    )
+    _warn_other_frequency(
+        filter(is_other(_fixed_frequency_pu), fixed),
+        "FixedFrequency.frequency",
+        _get_fixed_frequency,
+        frequency,
+    )
+    return
+end
+
+_has_fixed_frequency(::PSY.DynamicInjection) = false
+_has_fixed_frequency(d::PSY.DynamicInverter) =
+    _has_fixed_frequency(PSY.get_reference_frame_rotation(d))
+_has_fixed_frequency(::PSY.ReferenceFrameRotation) = false
+_has_fixed_frequency(::PSY.FixedFrequency) = true
+
+function _warn_other_frequency(models, field, get_value, frequency)
     isempty(models) && return
     n = length(models)
     example = first(models)
-    frequency_ref = PSY.get_frequency_ref(example)
-    @warn "$n dynamic $(n == 1 ? "model has" : "models have") a `frequency_ref` other than the frequency of the System, $frequency Hz: for example, $(PSY.get_name(example)) has $frequency_ref Hz. The simulation runs at the frequency of the System, and the reference of the model is $frequency_ref / $frequency per unit. Build the System with the correct `frequency`, or set `frequency_ref` of the models to $frequency."
+    value = get_value(example)
+    @warn "$n dynamic $(n == 1 ? "model has" : "models have") a `$field` other than the frequency of the System, $frequency Hz: for example, $(PSY.get_name(example)) has $value Hz. The simulation runs at the frequency of the System, and the reference of the model is $value / $frequency per unit. Build the System with the correct `frequency`, or set `$field` of the models to $frequency."
     return
 end
 

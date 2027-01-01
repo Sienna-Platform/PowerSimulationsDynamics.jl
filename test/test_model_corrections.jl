@@ -495,6 +495,15 @@ end
     @test occursin("or correct the frequency of the System", log)
 end
 
+@testset "The build refuses a FixedFrequency in per unit" begin
+    log, status = build_log(
+        frame_inverter(; reference_frame_rotation = FixedFrequency(; frequency = 1.0)),
+    )
+    @test status == PSID.BUILD_FAILED
+    @test occursin("generator-102-1 has FixedFrequency.frequency = 1.0 Hz", log)
+    @test occursin("or correct the frequency of the System", log)
+end
+
 @testset "A model of 50 Hz in a System of 60 Hz gives one warning" begin
     folder = joinpath(TEST_FILES_DIR, "benchmarks/psse/STAB1")
     sys = load_case(
@@ -528,6 +537,14 @@ end
         foreach(unit -> unit.frequency_ref = frequency_ref, units)
         @test_logs warnings... min_level = Logging.Warn PSID._warn_other_frequency(sys)
     end
+end
+
+@testset "A FixedFrequency of 50 Hz in a System of 60 Hz gives one warning" begin
+    sys = frame_inverter(; reference_frame_rotation = FixedFrequency(; frequency = 50.0))
+    @test_logs (
+        :warn,
+        r"^1 dynamic model has a `FixedFrequency.frequency` other .* generator-102-1 has 50.0 Hz",
+    ) min_level = Logging.Warn PSID._warn_other_frequency(sys)
 end
 
 @testset "A simulation with console_level = Logging.Error prints nothing" begin

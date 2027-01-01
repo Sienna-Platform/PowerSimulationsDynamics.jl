@@ -376,13 +376,21 @@ PSY.get_P_ref(wrapper::PSY.SingleCageInductionMachine) = PSY.get_torque_ref(wrap
 PSY.get_P_ref(wrapper::PSY.SimplifiedSingleCageInductionMachine) =
     PSY.get_torque_ref(wrapper)
 
-# PowerSystems stores the frequency reference in Hz; the models use per unit.
-function _frequency_ref_pu(d::PSY.DynamicInjection, base_frequency::Float64)
-    frequency_ref = PSY.get_frequency_ref(d)
-    frequency_ref > 0.5 * base_frequency && return frequency_ref / base_frequency
+# PowerSystems stores these frequencies in Hz; the models use per unit.
+_frequency_ref_pu(d::PSY.DynamicInjection, base_frequency::Float64) =
+    _frequency_pu(d, "frequency_ref", PSY.get_frequency_ref(d), base_frequency)
+
+_fixed_frequency_pu(d::PSY.DynamicInverter, base_frequency::Float64) =
+    _frequency_pu(d, "FixedFrequency.frequency", _get_fixed_frequency(d), base_frequency)
+
+_get_fixed_frequency(d::PSY.DynamicInverter) =
+    PSY.get_frequency(PSY.get_reference_frame_rotation(d))
+
+function _frequency_pu(d, field, frequency::Float64, base_frequency::Float64)
+    frequency > 0.5 * base_frequency && return frequency / base_frequency
     throw(
         IS.ConflictingInputsError(
-            "Device $(PSY.get_name(d)) has frequency_ref = $frequency_ref Hz in a system of $base_frequency Hz. This value is in Hz and not in per unit. For the frequency of the system, use $base_frequency, or correct the frequency of the System.",
+            "Device $(PSY.get_name(d)) has $field = $frequency Hz in a system of $base_frequency Hz. This value is in Hz and not in per unit. For the frequency of the system, use $base_frequency, or correct the frequency of the System.",
         ),
     )
 end
