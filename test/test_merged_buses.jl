@@ -417,9 +417,16 @@ end
 
 @testset "Small signal analysis with merged buses" begin
     eigenvalues(make!) =
-        small_signal_analysis(
-            Simulation(MassMatrixModel, build_joined_case(make!), mktempdir(), (0.0, 1.0)),
-        ).eigenvalues
+        get_eigenvalues(
+            small_signal_analysis(
+                Simulation(
+                    MassMatrixModel,
+                    build_joined_case(make!),
+                    mktempdir(),
+                    (0.0, 1.0),
+                ),
+            ),
+        )
     a = eigenvalues(sys -> add_load!(sys, 102))
     b = eigenvalues(sys -> (add_joined_bus!(sys, 900; to = 102); add_load!(sys, 900)))
     @test isapprox(a, b; rtol = 1e-6)
@@ -469,7 +476,7 @@ end
     sys = build_joined_case(sys -> add_joined_bus!(sys, 900; to = 102))
     sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
     inputs = [ControlInput(machine_name(sim), :P_ref)]
-    get_C(output) = linearize(sim; inputs, outputs = [output]).C
+    get_C(output) = get_output_matrix(linearize(sim; inputs, outputs = [output]))
     @test get_C(ControlOutput("BUS 900", :Vm)) == get_C(ControlOutput("BUS 2", :Vm))
     @test_throws IS.ConflictingInputsError get_C(ControlOutput("joint 900", :Im))
 end
