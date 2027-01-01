@@ -259,8 +259,8 @@ get_FL_Q(value::ReactiveOuterBESSController) = value.FL_Q
 get_db_q(value::ReactiveOuterBESSController) = value.db_q
 get_Kp_vr(value::ReactiveOuterBESSController) = value.Kp_vr
 get_Ki_vr(value::ReactiveOuterBESSController) = value.Ki_vr
-get_QP_ratio(value::ReactiveOuterBESSController) = value.QP_ratio
-set_QP_ratio!(value::ReactiveOuterBESSController, val) = value.QP_ratio = val
+PSY.get_QP_ratio(value::ReactiveOuterBESSController) = value.QP_ratio
+PSY.set_QP_ratio!(value::ReactiveOuterBESSController, val) = value.QP_ratio = val
 
 const BESSOuterControl =
     OuterControl{ActiveOuterBESSController, ReactiveOuterBESSController}

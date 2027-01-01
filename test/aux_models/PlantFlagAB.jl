@@ -39,13 +39,13 @@ for (type, inner) in (
     ActivePlantFlagAB => PSY.ActiveRenewableControllerAB,
     ReactivePlantFlagAB => PSY.ReactiveRenewableControllerAB,
 )
-    for field in setdiff(fieldnames(inner), (:states, :n_states))
+    for field in setdiff(fieldnames(inner), (:Plant_Flag, :states, :n_states))
         getter = Symbol(:get_, field)
         @eval PSY.$getter(value::$type) = PSY.$getter(value.control)
     end
     @eval PSY.get_states(value::$type) = value.states
     @eval PSY.get_n_states(value::$type) = value.n_states
-    @eval get_Plant_Flag(value::$type) = value.Plant_Flag
+    @eval PSY.get_Plant_Flag(value::$type) = value.Plant_Flag
 end
 PSY.set_P_ref!(value::ActivePlantFlagAB, val) = PSY.set_P_ref!(value.control, val)
 PSY.set_Q_ref!(value::ReactivePlantFlagAB, val) = PSY.set_Q_ref!(value.control, val)
