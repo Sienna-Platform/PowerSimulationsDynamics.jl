@@ -1677,6 +1677,62 @@ end
     @test occursin("or correct the frequency of the System", log)
 end
 
+@testset "The build refuses a FixedFrequency in per unit" begin
+    log, status = build_log(
+        frame_inverter(; reference_frame_rotation = FixedFrequency(; frequency = 1.0)),
+    )
+    @test status == PSID.BUILD_FAILED
+    @test occursin("generator-102-1 has FixedFrequency.frequency = 1.0 Hz", log)
+    @test occursin("or correct the frequency of the System", log)
+end
+
+@testset "A FixedFrequency of $frequency Hz is the nominal speed of its System" for frequency in
+                                                                                    (
+    50.0,
+    60.0,
+)
+    function start(estimator_frequency)
+        sys = build_equation_case(
+            generator -> equation_inverter(
+                generator;
+                reference_frame_rotation = FixedFrequency(;
+                    frequency = estimator_frequency,
+                ),
+            );
+            base_frequency = frequency,
+        )
+        for unit in get_components(DynamicInjection, sys)
+            PSY.set_frequency_ref!(unit, frequency)
+        end
+        sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 0.1))
+        @test sim.status == PSID.BUILT
+        @test maximum(abs, residual_from(sim, sim.x0_init, 0.0)) < 1e-8
+        @test execute!(sim, Rodas5P(); abstol = 1e-9, reltol = 1e-9) ==
+              PSID.SIMULATION_FINALIZED
+        results = read_results(sim)
+        return first(last(get_activepower_series(results, "generator-102-1")))
+    end
+    # The damping gain of 400 gives 0.04 pu of power for 1e-4 pu of speed.
+    @test start(1.0001 * frequency) - start(frequency) ≈ 0.04 rtol = 0.1
+end
+
+@testset "The build refuses `$field` of $name" for (name, field, number, get_part, value) in
+                                                   (
+    ("a generator", :R_comp, 101, identity, 0.01),
+    ("a generator", :X_comp, 101, identity, 0.05),
+    ("RECurrentControlB", :Ke, 102, PSY.get_inner_control, 1.0),
+    ("the active control", :Plant_Flag, 102, PSY.get_active_power_control, false),
+    ("the reactive control", :Plant_Flag, 102, PSY.get_reactive_power_control, false),
+)
+    sys = frame_renewable()
+    @test last(build_log(sys)) == PSID.BUILT
+    unit = get_component(DynamicInjection, sys, "generator-$number-1")
+    setproperty!(get_part(unit), field, value)
+    log, status = build_log(sys)
+    @test status == PSID.BUILD_FAILED
+    @test occursin("generator-$number-1 uses the field `$field`", log)
+end
+
 @testset "A model of 50 Hz in a System of 60 Hz gives one warning" begin
     folder = joinpath(TEST_FILES_DIR, "benchmarks/psse/STAB1")
     sys, _ = load_case(
@@ -1711,6 +1767,14 @@ end
         foreach(unit -> unit.frequency_ref = frequency_ref, units)
         @test_logs warnings... min_level = Logging.Warn PSID._warn_other_frequency(sys)
     end
+end
+
+@testset "A FixedFrequency of 50 Hz in a System of 60 Hz gives one warning" begin
+    sys = frame_inverter(; reference_frame_rotation = FixedFrequency(; frequency = 50.0))
+    @test_logs (
+        :warn,
+        r"^1 dynamic model has a `FixedFrequency.frequency` other .* generator-102-1 has 50.0 Hz",
+    ) min_level = Logging.Warn PSID._warn_other_frequency(sys)
 end
 
 @testset "A simulation with console_level = Logging.Error prints nothing" begin

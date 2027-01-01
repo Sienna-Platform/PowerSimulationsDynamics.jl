@@ -34,8 +34,10 @@ equation_inverter(generator; kwargs...) = DynamicInverter(;
 function build_equation_case(
     unit = equation_generator(machine_marconato());
     reference = equation_generator(machine_marconato()),
+    base_frequency = 60.0,
 )
-    sys, _ = load_case(joinpath(TEST_FILES_DIR, "data_tests", "ThreeBusMultiLoad.raw"))
+    raw = joinpath(TEST_FILES_DIR, "data_tests", "ThreeBusMultiLoad.raw")
+    sys, _ = load_case(raw; base_frequency)
     units = Dict(101 => reference, 102 => unit)
     for generator in collect(get_components(Generator, sys))
         add_component!(sys, units[get_number(get_bus(generator))](generator), generator)
