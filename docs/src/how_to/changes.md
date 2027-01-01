@@ -251,7 +251,6 @@ jacobian = get_jacobian(ResidualModel, sys; sparse_jacobian = false)
   - If a dynamic model has another base power than its unit, the log of the simulation names it, with both values. The per unit values of a model are on the base power of the model.
   - A dynamic device and a dynamic branch cannot have the same name.
   - Two parts of a unit cannot have a state with the same name. In 0.16 a unit with `ST8C` and `DEGOV` used one place in the state vector for a state of each, so the results were wrong.
-  - The states `:x_a1`, `:x_a2` and `:x_a3` of a `DEGOV` are now `:x_act1`, `:x_act2` and `:x_act3`, because `ST8C` has the old names.
   - The angle of the reference bus is zero, because a bus of the new `PowerSystems.jl` has no angle. 0.16 took it from the bus record, so all the angles move by that value. A [`SourceBusVoltageChange`](@ref) of `:θ_ref` sets an absolute angle: subtract the angle of the bus record from its value to get the same step. With your own `power_flow`, the angles are those of its solution.
   - A generator that is available but not `ONLINE` is not part of the dynamics, and a warning names it.
 
