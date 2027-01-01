@@ -119,6 +119,7 @@ function _make_point_column(sim::Simulation, index::Int, entry::PointEntry)
         try
             _start_device(sim, old, _copy_device(get_device(old)), op)
         catch e
+            _rethrow_interrupt(e)
             throw(
                 IS.ConflictingInputsError(
                     "A PowerFlowSensitivityParameter moves the start of $(PSY.get_name(old)), and it does not start with a small step of it: $(sprint(showerror, e))",
