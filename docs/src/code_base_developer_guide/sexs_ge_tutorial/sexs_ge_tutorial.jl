@@ -223,7 +223,7 @@ PSID.show_states_initial_value(sim)
 
 # Small-signal sanity check
 small_sig = PSID.small_signal_analysis(sim)
-@info "Small-signal stable: $(small_sig.stable)"
+@info "Small-signal stable: $(PSID.is_stable(small_sig))"
 
 # Run with IDA
 status = PSID.execute!(sim, Sundials.IDA(); dtmax = 0.005, saveat = 0.005)

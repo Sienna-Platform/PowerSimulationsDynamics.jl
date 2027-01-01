@@ -92,7 +92,7 @@ res = small_signal_analysis(Simulation(ResidualModel, sys, mktempdir(), (0.0, 20
 
 # ## The eigenvalues can be explored
 
-res.eigenvalues
+get_eigenvalues(res)
 
 # ## Modifying the system and adding storage
 #
@@ -191,7 +191,7 @@ res = small_signal_analysis(sim)
 
 # Exploring the eigenvalues:
 
-res.eigenvalues
+get_eigenvalues(res)
 
 # We execute the simulation
 

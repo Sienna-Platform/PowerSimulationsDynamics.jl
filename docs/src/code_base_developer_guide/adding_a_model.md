@@ -337,7 +337,7 @@ sim = PSID.Simulation!(
     PSID.BranchTrip(1.0, PSY.Line, "BUS 1-BUS 2-i_1"),
 )
 PSID.show_states_initial_value(sim)            # initialization checkpoint
-@assert PSID.small_signal_analysis(sim).stable
+@assert PSID.is_stable(PSID.small_signal_analysis(sim))
 PSID.execute!(sim, Sundials.IDA(); dtmax = 0.005, saveat = 0.005)
 results = PSID.read_results(sim)
 ```

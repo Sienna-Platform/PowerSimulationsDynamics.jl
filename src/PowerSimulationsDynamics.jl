@@ -39,11 +39,25 @@ export StateEvent
 # Export for routines
 export get_jacobian
 export small_signal_analysis
+export get_eigenvalues
+export get_eigenvectors
+export get_damping
+export get_participation_factors
+export get_reduced_jacobian
+export get_operating_point
+export is_stable
 export summary_participation_factors
 export summary_eigenvalues
 export summary_mode_shape
 export linearize
 export LinearModel
+export get_state_matrix
+export get_input_matrix
+export get_output_matrix
+export get_feedthrough_matrix
+export get_states
+export get_inputs
+export get_outputs
 export ControlOutput
 export frequency_response
 export get_state_series
@@ -91,6 +105,7 @@ import Base.to_index
 import PrettyTables
 import Base.ImmutableDict
 import PowerSystems
+import PowerSystems: get_states
 using PowerSystems: @u_str, PerUnit
 import PowerFlows
 import PowerNetworkMatrices

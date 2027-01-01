@@ -194,7 +194,7 @@ execute!(sim, IDA(; linear_solver = :KLU))
 
 ### Damping of the Modes
 
-The field `damping` of [`small_signal_analysis`](@ref) has one entry for each mode, not one for each state:
+The results of [`small_signal_analysis`](@ref) have accessors, such as [`get_eigenvalues`](@ref), and the damping has one entry for each mode, not one for each state:
 
 **0.16**
 
@@ -207,7 +207,7 @@ sm.damping["generator-102-1"][:ω]
 
 ```julia
 sm = small_signal_analysis(sim)
-mode = argmin(mode -> mode.damping, sm.damping)
+mode = argmin(mode -> mode.damping, get_damping(sm))
 mode.eigenvalue, mode.damping, mode.state
 ```
 

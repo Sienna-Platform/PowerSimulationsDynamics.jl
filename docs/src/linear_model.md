@@ -26,9 +26,9 @@ outputs = [ControlOutput("BUS 2", :Vm), ControlOutput("generator-102-1", :ω)]
 model = linearize(sim; inputs, outputs)
 ```
 
-The rows of `model.B` follow `model.states`, and its columns follow `model.inputs`.
-The rows of `model.C` follow `model.outputs`.
-`model.operating_point` has the values `x` of the states and `y` of the outputs, to which the changes ``\Delta x`` and ``\Delta y`` add.
+The rows of `get_input_matrix(model)` follow `get_states(model)`, and its columns follow `get_inputs(model)`.
+The rows of `get_output_matrix(model)` follow `get_outputs(model)`.
+`get_operating_point(model)` has the values `x` of the states and `y` of the outputs, to which the changes ``\Delta x`` and ``\Delta y`` add.
 
 For several devices, make the lists from tuples of a name and a signal.
 This model of another system has the voltage reference and the speed of every generator:
@@ -84,7 +84,7 @@ The angle `:θ` is in the network frame, which turns at the frequency of the sys
 
 ```julia
 using LinearAlgebra
-eigvals(model.A)
+eigvals(get_state_matrix(model))
 ```
 
 ```raw
@@ -151,7 +151,7 @@ The limiter check compares the slopes on both sides of the operating point, so i
 
 A block with a time constant of zero is algebraic, and the model eliminates it.
 A block with a numerator and no lag, for example `IEEEST` with `A1 = A2 = 0` and `A5` above zero, ties some of its states to its input, and the model eliminates these too.
-So `model.states` can have fewer states than the devices.
+So `get_states(model)` can have fewer states than the devices.
 If the system has no model of this form, [`linearize`](@ref) throws an error that names the variables that its equations do not determine.
 
 ## Check a design in the nonlinear simulation

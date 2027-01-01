@@ -38,16 +38,16 @@ sys = build_system(PSIDSystems, "psid_11bus_andes")
 sim = Simulation(ResidualModel, sys, mktempdir(), (0.0, 20.0))
 sm = small_signal_analysis(sim);
 
-# `sm.damping` has one entry for each mode, with its damping ratio and the state that takes part
+# `get_damping(sm)` has one entry for each mode, with its damping ratio and the state that takes part
 # the most in it. These are the modes with a damping ratio below 10%:
 
-DataFrame(filter(mode -> mode.damping < 0.1, sm.damping))
+DataFrame(filter(mode -> mode.damping < 0.1, get_damping(sm)))
 
 # The mode at 3.47 rad/s (0.55 Hz) has a damping ratio of only 1.8%. The mode shape shows which
 # units move in it:
 
-λ = argmin(mode -> mode.damping, sm.damping).eigenvalue
-mode = findfirst(==(λ), sm.eigenvalues)
+λ = argmin(mode -> mode.damping, get_damping(sm)).eigenvalue
+mode = findfirst(==(λ), get_eigenvalues(sm))
 summary_mode_shape(sm, mode)
 
 # Units 3 and 4 move together, and units 1 and 2 move the other way with a small amplitude. So
@@ -81,11 +81,14 @@ model = linearize(
 #
 # So the unit with the largest residue needs the smallest gain:
 
-modes = eigen(model.A)
+modes = eigen(get_state_matrix(model))
 k = argmin(abs.(modes.values .- λ))
 v = modes.vectors[:, k]
 w = transpose(inv(modes.vectors)[k, :])
-residues = [(model.C[i, :]' * v) * (w * model.B[:, i]) for i in eachindex(units)]
+residues = [
+    (get_output_matrix(model)[i, :]' * v) * (w * get_input_matrix(model)[:, i]) for
+    i in eachindex(units)
+]
 DataFrame(
     "Unit" => units,
     "Residue" => abs.(residues),
@@ -166,7 +169,9 @@ damping(λ_residue)
 # The linear model also gives the exact eigenvalue with the PSS, as the solution of
 # ``K(s) G(s) = 1``. We find it with the secant method, from the estimate:
 
-G(s) = model.C[unit_ix, :]' * ((s * I - model.A) \ model.B[:, unit_ix])
+G(s) =
+    get_output_matrix(model)[unit_ix, :]' *
+    ((s * I - get_state_matrix(model)) \ get_input_matrix(model)[:, unit_ix])
 error_at(s) = K(s) * G(s) - 1
 function secant(f, a, b)
     while abs(b - a) > 1e-10
@@ -238,12 +243,12 @@ sim_with = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 20.0), pulse);
 # ## Check the design with a small-signal analysis
 
 sm_with = small_signal_analysis(Simulation(ResidualModel, sys, mktempdir(), (0.0, 20.0)))
-λ_achieved = argmin(λ -> abs(λ - λ_predicted), sm_with.eigenvalues)
+λ_achieved = argmin(λ -> abs(λ - λ_predicted), get_eigenvalues(sm_with))
 damping(λ_achieved)
 
 # This is the 10.7% of the prediction. The other modes must not lose damping:
 
-DataFrame(filter(mode -> mode.damping < 0.15, sm_with.damping))
+DataFrame(filter(mode -> mode.damping < 0.15, get_damping(sm_with)))
 
 # The mode at 6.9 rad/s, between units 1 and 2, keeps its 8.6%, because the PSS is in the other
 # area. The mode between units 3 and 4 goes from 8.4% to 13.7%. No oscillation has a damping

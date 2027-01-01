@@ -40,7 +40,9 @@ end
         (A1 = 0.05, A2 = 0.01, A3 = 0.05, A4 = 0.01) => 4,
     ]
     n_unit =
-        length(small_signal_analysis(input_simulation(build_controls_case())).eigenvalues)
+        length(
+            get_eigenvalues(small_signal_analysis(input_simulation(build_controls_case()))),
+        )
     for (filter, n_filter) in cases
         pss = pss_input(; input_code = 1, filter...)
         expected = sort(closed_loop_eigenvalues(pss); by = by_value)
@@ -48,9 +50,9 @@ end
             sm = small_signal_analysis(
                 input_simulation(build_controls_case(; pss = pss); model = model),
             )
-            @test length(sm.eigenvalues) == n_unit + 3 + n_filter
-            @test maximum(abs, sort(sm.eigenvalues; by = by_value) .- expected) < 1e-8
-            @test count(λ -> abs(λ) < 1e-6, sm.eigenvalues) == 0
+            @test length(get_eigenvalues(sm)) == n_unit + 3 + n_filter
+            @test maximum(abs, sort(get_eigenvalues(sm); by = by_value) .- expected) < 1e-8
+            @test count(λ -> abs(λ) < 1e-6, get_eigenvalues(sm)) == 0
         end
     end
     # Electric torque and terminal voltage as the input
@@ -58,8 +60,8 @@ end
         sm = small_signal_analysis(
             input_simulation(build_controls_case(; pss = pss_input(; input_code = code))),
         )
-        @test length(sm.eigenvalues) == n_unit + 3
-        @test count(λ -> abs(λ) < 1e-6, sm.eigenvalues) == 0
+        @test length(get_eigenvalues(sm)) == n_unit + 3
+        @test count(λ -> abs(λ) < 1e-6, get_eigenvalues(sm)) == 0
     end
 end
 
@@ -80,8 +82,9 @@ end
         inputs = inputs,
         outputs = [outputs; ControlOutput(unit, :x_p3)],
     )
-    @test !((unit, :x_p3) in m.states) && !((unit, :x_p4) in m.states)
-    @test m.D[4, :] ≈ [1 / (2 * PSY.get_H(shaft_damping())), 0.0, 0.0] atol = 1e-6
+    @test !((unit, :x_p3) in get_states(m)) && !((unit, :x_p4) in get_states(m))
+    @test get_feedthrough_matrix(m)[4, :] ≈ [1 / (2 * PSY.get_H(shaft_damping())), 0.0, 0.0] atol =
+        1e-6
     ω = [0.1, 1.0, 8.6, 100.0]
     G = frequency_response(open_loop, ω)
     H = frequency_response(m, ω)
@@ -201,7 +204,7 @@ end
         for model in (ResidualModel, MassMatrixModel)
             sm = small_signal_analysis(input_simulation(sys; model = model))
             # The complex pair is one mode
-            mode = only(sm.damping)
+            mode = only(get_damping(sm))
             @test mode.damping ≈ ratio atol = 1e-6
             @test mode.eigenvalue ≈
                   natural_frequency * complex(-ratio, sqrt(1 - ratio^2)) rtol = 1e-6
@@ -216,28 +219,28 @@ end
 @testset "Test the damping and the participation factors of each mode" begin
     # The eigenvalues of this unit are all different, so their derivatives exist
     sm = small_signal_analysis(input_simulation(build_controls_case()))
-    @test length(sm.damping) == count(λ -> imag(λ) >= 0, sm.eigenvalues)
-    @test sm.stable
+    @test length(get_damping(sm)) == count(λ -> imag(λ) >= 0, get_eigenvalues(sm))
+    @test is_stable(sm)
     table = summary_eigenvalues(sm)
     factors = summary_participation_factors(sm)
     # The product of the eigenvectors is the derivative of the eigenvalue to the diagonal of A
     function eigenvalue_shift(ix, k; h = 1e-5)
         up, down = map((h, -h)) do step
-            A = copy(sm.reduced_jacobian)
+            A = copy(get_reduced_jacobian(sm))
             A[ix, ix] += step
-            argmin(λ -> abs(λ - sm.eigenvalues[k]), LinearAlgebra.eigvals(A))
+            argmin(λ -> abs(λ - get_eigenvalues(sm)[k]), LinearAlgebra.eigvals(A))
         end
         return abs(up - down) / 2h
     end
-    for mode in sm.damping
-        k = findfirst(==(mode.eigenvalue), sm.eigenvalues)
-        shifts = [eigenvalue_shift(ix, k) for ix in eachindex(sm.eigenvalues)]
+    for mode in get_damping(sm)
+        k = findfirst(==(mode.eigenvalue), get_eigenvalues(sm))
+        shifts = [eigenvalue_shift(ix, k) for ix in eachindex(get_eigenvalues(sm))]
         shifts ./= sum(shifts)
-        for (device, states) in sm.index, (state, ix) in states
-            @test sm.participation_factors[device][state][k] ≈ shifts[ix] atol = 1e-5
+        for (device, states) in get_participation_factors(sm), (state, values) in states
+            @test values[k] ≈ shifts[get_state_index(sm, device, state)] atol = 1e-5
         end
         device, state = mode.state
-        @test shifts[sm.index[device][state]] ≈ maximum(shifts) atol = 1e-5
+        @test shifts[get_state_index(sm, device, state)] ≈ maximum(shifts) atol = 1e-5
         @test table[k, "Most Associated"] == "$device $state"
         @test table[k, "Damping [%]"] == 100 * mode.damping
         @test table[k, "Part. Factor"] == maximum(factors[!, "λ_$k"])
@@ -247,7 +250,7 @@ end
     # Without damping and without a source, the eigenvalue of zero is double
     sys = build_classical_case(; H = [3.0, 6.0], D = [0.0, 0.0], Xd_p = [0.3, 0.4])
     sm = small_signal_analysis(input_simulation(sys))
-    @test count(λ -> abs(λ) < 1e-4, sm.eigenvalues) == 2
+    @test count(λ -> abs(λ) < 1e-4, get_eigenvalues(sm)) == 2
     factors = summary_participation_factors(sm)
     @test all(k -> sum(factors[!, "λ_$k"]) ≈ 1.0, 1:4)
 end
@@ -256,10 +259,10 @@ end
     # Without a source, the angle reference gives an eigenvalue of zero
     sys = build_classical_case(; H = [3.0, 6.0], D = [1.0, 2.0], Xd_p = [0.3, 0.4])
     sm = small_signal_analysis(input_simulation(sys))
-    @test count(λ -> abs(λ) < 1e-6, sm.eigenvalues) == 1
-    @test sm.stable
-    @test !any(mode -> isnan(mode.damping), sm.damping)
-    @test imag(argmin(mode -> mode.damping, sm.damping).eigenvalue) > 1
+    @test count(λ -> abs(λ) < 1e-6, get_eigenvalues(sm)) == 1
+    @test is_stable(sm)
+    @test !any(mode -> isnan(mode.damping), get_damping(sm))
+    @test imag(argmin(mode -> mode.damping, get_damping(sm)).eigenvalue) > 1
     @test count(isnan, summary_eigenvalues(sm)[!, "Damping [%]"]) == 1
     # The rounding of the zero has both signs
     @test PSID._determine_stability(ComplexF64[1e-13, -1.0])
@@ -286,15 +289,18 @@ end
     for model in (ResidualModel, MassMatrixModel)
         sm = small_signal_analysis(input_simulation(sys; model = model))
         for expected in (λ, conj(λ))
-            mode = argmin(k -> abs(sm.eigenvalues[k] - expected), eachindex(sm.eigenvalues))
-            @test sm.eigenvalues[mode] ≈ expected rtol = 1e-6
+            mode = argmin(
+                k -> abs(get_eigenvalues(sm)[k] - expected),
+                eachindex(get_eigenvalues(sm)),
+            )
+            @test get_eigenvalues(sm)[mode] ≈ expected rtol = 1e-6
             # The momentum 2H1 ω1 + 2H2 ω2 stays constant, so the heavy machine moves less
             shape = summary_mode_shape(sm, mode)
             @test shape[!, "Name"] == ["generator-102-1", "generator-101-1"]
             @test shape[!, "Magnitude"] ≈ [1.0, H[1] / H[2]] rtol = 1e-6
             @test abs.(shape[!, "Angle [deg]"]) ≈ [0.0, 180.0] atol = 1e-4
         end
-        mode = argmin(k -> abs(sm.eigenvalues[k]), eachindex(sm.eigenvalues))
+        mode = argmin(k -> abs(get_eigenvalues(sm)[k]), eachindex(get_eigenvalues(sm)))
         @test_throws "does not move the state :ω" summary_mode_shape(sm, mode)
         # The eigenvalue of zero turns both angles together
         @test_throws "No device of the system has the state :Vf" summary_mode_shape(
@@ -312,7 +318,7 @@ end
 )
     sys = build_event_omib()
     eigenvalues(sim; kwargs...) =
-        sort(small_signal_analysis(sim; kwargs...).eigenvalues; by = by_value)
+        sort(get_eigenvalues(small_signal_analysis(sim; kwargs...)); by = by_value)
     # A run without a change of the system
     sim = run_event_case(model, solver, sys, PSID.Perturbation[])
     before = eigenvalues(sim)
@@ -401,9 +407,10 @@ end
     sim = event_simulation(model, sys, InputSignal(input, t -> 0.01))
     # Before and after a run, which leaves the signal in the model
     for _ in 1:2
-        @test small_signal_analysis(sim).eigenvalues ==
-              small_signal_analysis(plain).eigenvalues
-        @test linearize(sim; options...).A == linearize(plain; options...).A
+        @test get_eigenvalues(small_signal_analysis(sim)) ==
+              get_eigenvalues(small_signal_analysis(plain))
+        @test get_state_matrix(linearize(sim; options...)) ==
+              get_state_matrix(linearize(plain; options...))
         execute!(sim, solver)
     end
 end
@@ -418,24 +425,25 @@ end
     dense = small_signal_analysis(sim)
     near = small_signal_analysis(sim; frequencies = 0.0:0.5:3.0)
     distance(λ, others) = minimum(abs, others .- λ) / (1 + abs(λ))
-    @test all(λ -> distance(λ, dense.eigenvalues) < 1e-6, near.eigenvalues)
+    @test all(λ -> distance(λ, get_eigenvalues(dense)) < 1e-6, get_eigenvalues(near))
     # The band of the search has all the modes of the dense analysis
-    in_band = filter(λ -> 0 <= imag(λ) <= 6π && real(λ) > -3, dense.eigenvalues)
+    in_band = filter(λ -> 0 <= imag(λ) <= 6π && real(λ) > -3, get_eigenvalues(dense))
     @test length(in_band) > 5
-    @test all(λ -> distance(λ, near.eigenvalues) < 1e-6, in_band)
-    @test near.stable == dense.stable
-    @test isempty(near.reduced_jacobian)
+    @test all(λ -> distance(λ, get_eigenvalues(near)) < 1e-6, in_band)
+    @test is_stable(near) == is_stable(dense)
+    @test isempty(get_reduced_jacobian(near))
 
     # The mode of the areas has the same damping, participation factors and shape
-    area(sm) = argmin(k -> abs(sm.eigenvalues[k] - 3.5im), eachindex(sm.eigenvalues))
+    area(sm) =
+        argmin(k -> abs(get_eigenvalues(sm)[k] - 3.5im), eachindex(get_eigenvalues(sm)))
     k, j = area(near), area(dense)
-    for (name, states) in near.participation_factors, (state, values) in states
-        @test values[k] ≈ dense.participation_factors[name][state][j] atol = 1e-6
+    for (name, states) in get_participation_factors(near), (state, values) in states
+        @test values[k] ≈ get_participation_factors(dense)[name][state][j] atol = 1e-6
     end
     shapes = summary_mode_shape.((near, dense), (k, j))
     @test shapes[1].Name == shapes[2].Name
     @test shapes[1].Magnitude ≈ shapes[2].Magnitude rtol = 1e-6
-    @test nrow(summary_eigenvalues(near)) == length(near.eigenvalues)
+    @test nrow(summary_eigenvalues(near)) == length(get_eigenvalues(near))
     for frequencies in (Float64[], [-1.0], [NaN])
         @test_throws "values in Hz" small_signal_analysis(sim; frequencies)
     end
@@ -447,8 +455,8 @@ end
     sim = input_simulation(sys)
     dense = small_signal_analysis(sim)
     near = small_signal_analysis(sim; frequencies = [2.0])
-    k, j = (findfirst(λ -> imag(λ) > 1.0, sm.eigenvalues) for sm in (near, dense))
-    for (name, states) in near.participation_factors, (state, values) in states
-        @test values[k] ≈ dense.participation_factors[name][state][j] atol = 1e-8
+    k, j = (findfirst(λ -> imag(λ) > 1.0, get_eigenvalues(sm)) for sm in (near, dense))
+    for (name, states) in get_participation_factors(near), (state, values) in states
+        @test values[k] ≈ get_participation_factors(dense)[name][state][j] atol = 1e-8
     end
 end

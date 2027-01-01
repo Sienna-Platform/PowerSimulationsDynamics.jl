@@ -115,8 +115,8 @@ small_sig = small_signal_analysis(sim2)
 
 # The `small_sig` result can report the reduced jacobian for ``\delta`` and ``\omega``,
 
-small_sig.reduced_jacobian
+get_reduced_jacobian(small_sig)
 
 # and can also be used to report the eigenvalues of the reduced linearized system:
 
-small_sig.eigenvalues
+get_eigenvalues(small_sig)

@@ -104,7 +104,7 @@ If ``g_y`` is still singular, the analysis throws an error that names the variab
 
 ```julia
 sm = small_signal_analysis(sim)
-sm.damping
+get_damping(sm)
 summary_eigenvalues(sm)
 summary_participation_factors(sm)
 summary_mode_shape(sm, 39)

@@ -155,7 +155,7 @@ pss2c_pss() = PSY.PSS2C(;
 
         # Obtain small signal results for initial conditions
         small_sig = small_signal_analysis(sim)
-        # @test small_sig.stable
+        # @test is_stable(small_sig)
 
         # In this test several blocks are bypassed resulting in problems for
         # the small signal stability analysis at initial conditions.
@@ -420,7 +420,7 @@ end
         return Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 20.0), events)
     end
     analyses = (
-        (sim; kwargs...) -> small_signal_analysis(sim; kwargs...).eigenvalues,
+        (sim; kwargs...) -> get_eigenvalues(small_signal_analysis(sim; kwargs...)),
         (sim; kwargs...) ->
             linearize(
                 sim;

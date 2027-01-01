@@ -496,8 +496,8 @@ end
 
 @testset "Test small signal and jacobian of a System" begin
     sys = build_omib()
-    expected = small_signal_analysis(build_simulation(sys)).eigenvalues
-    @test small_signal_analysis(ResidualModel, sys).eigenvalues ≈ expected atol = 1e-6
+    expected = get_eigenvalues(small_signal_analysis(build_simulation(sys)))
+    @test get_eigenvalues(small_signal_analysis(ResidualModel, sys)) ≈ expected atol = 1e-6
     @test get_jacobian(ResidualModel, sys) isa PSID.JacobianFunctionWrapper
 end
 
@@ -525,7 +525,7 @@ end
         @test sim.status == PSID.BUILT
         redirect_stdout(() -> show_states_initial_value(sim), devnull)
         @test execute!(sim, solver) == PSID.SIMULATION_FINALIZED
-        eigenvalues = small_signal_analysis(sim).eigenvalues
+        eigenvalues = get_eigenvalues(small_signal_analysis(sim))
         (
             sim.x0_init,
             last(get_voltage_magnitude_series(read_results(sim), 101)),

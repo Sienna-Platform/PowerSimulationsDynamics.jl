@@ -2,7 +2,10 @@
 """
     struct SmallSignalOutput
 
-Result of [`small_signal_analysis`](@ref). The mode `k` is the eigenvalue `eigenvalues[k]`.
+Result of [`small_signal_analysis`](@ref). Read it with its accessors:
+[`get_eigenvalues`](@ref), [`get_eigenvectors`](@ref), [`get_damping`](@ref), [`is_stable`](@ref),
+[`get_participation_factors`](@ref), [`get_reduced_jacobian`](@ref), [`get_state_index`](@ref) and
+[`get_operating_point`](@ref). The mode `k` is the eigenvalue `k`.
 
 - `reduced_jacobian` : Matrix of the linear system of the states
 - `eigenvalues` : Eigenvalues in 1/s
@@ -16,7 +19,7 @@ Result of [`small_signal_analysis`](@ref). The mode `k` is the eigenvalue `eigen
 - `damping` : Damping ratio of each mode, `-real(λ) / abs(λ)`, with the `(device, state)` that
   participates the most in it. A complex pair is one mode, listed with its positive imaginary
   part. Eigenvalues of zero have no damping ratio and are not listed, so
-  `argmin(mode -> mode.damping, sm.damping)` is the mode with the least damping.
+  `argmin(mode -> mode.damping, get_damping(sm))` is the mode with the least damping.
 - `participation_factors` : Participation of each state in each eigenvalue, by device and state.
   See [`summary_participation_factors`](@ref).
 
@@ -38,6 +41,72 @@ struct SmallSignalOutput
         }
     }
     participation_factors::Dict{String, Dict{Symbol, Array{Float64}}}
+end
+
+"""
+    get_eigenvalues(sm::SmallSignalOutput)
+
+The eigenvalues in 1/s.
+"""
+get_eigenvalues(sm::SmallSignalOutput) = sm.eigenvalues
+
+"""
+    get_eigenvectors(sm::SmallSignalOutput)
+
+The right eigenvectors, one column for each eigenvalue.
+"""
+get_eigenvectors(sm::SmallSignalOutput) = sm.eigenvectors
+
+"""
+    get_damping(sm::SmallSignalOutput)
+
+One entry `(eigenvalue, damping, state)` for each mode, with its damping ratio and the
+`(device, state)` that takes the largest part in it. A complex pair is one mode.
+"""
+get_damping(sm::SmallSignalOutput) = sm.damping
+
+"""
+    get_participation_factors(sm::SmallSignalOutput)
+
+The participation factors of each device and state, with one value for each eigenvalue.
+"""
+get_participation_factors(sm::SmallSignalOutput) = sm.participation_factors
+
+"""
+    get_reduced_jacobian(sm::SmallSignalOutput)
+
+The Jacobian without the algebraic variables. It is empty for an analysis near given frequencies.
+"""
+get_reduced_jacobian(sm::SmallSignalOutput) = sm.reduced_jacobian
+
+"""
+    is_stable(sm::SmallSignalOutput)
+
+Whether no eigenvalue has a positive real part.
+"""
+is_stable(sm::SmallSignalOutput) = sm.stable
+
+"""
+    get_operating_point(sm::SmallSignalOutput)
+
+The values of the variables of the system at the analysis.
+"""
+get_operating_point(sm::SmallSignalOutput) = sm.operating_point
+
+"""
+    get_state_index(sm::SmallSignalOutput, name::String, state::Symbol)
+
+The row of a state in the reduced Jacobian and in the eigenvectors.
+"""
+function get_state_index(sm::SmallSignalOutput, name::String, state::Symbol)
+    states = get(sm.index, name, Dict{Symbol, Int}())
+    return get(states, state) do
+        throw(
+            IS.ConflictingInputsError(
+                "The small signal analysis has no state $state of $name.",
+            ),
+        )
+    end
 end
 
 _is_zero_eigenvalue(λ::ComplexF64) = abs(λ) < 1e-6
@@ -476,7 +545,7 @@ The row `k` is the eigenvalue `k`, so a complex pair takes two rows.
 
 "Part. Factor" is the factor of the most associated state, as a share of all the states in that
 eigenvalue. "Damping [%]" is `-100 real(λ) / abs(λ)`, and `NaN` for an eigenvalue of zero, which is one
-below 1e-6 1/s; `sm.damping` leaves these out. "Freq [Hz]" is the natural frequency `abs(λ) / 2π`, so a real eigenvalue has one too.
+below 1e-6 1/s; [`get_damping`](@ref) leaves these out. "Freq [Hz]" is the natural frequency `abs(λ) / 2π`, so a real eigenvalue has one too.
 
 # Arguments
 

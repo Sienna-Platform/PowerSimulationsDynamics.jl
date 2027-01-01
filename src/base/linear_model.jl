@@ -23,6 +23,10 @@ Time is in seconds, so the eigenvalues of `A` are in 1/s. [`ControlInput`](@ref)
 units of the inputs and the outputs. `states` names the rows of `A` as `(component, state)`; a bus voltage that
 is a state is `("V_i", :R)` or `("V_i", :I)`, with `i` the index of the bus. `operating_point` has the values of
 the states and the outputs around which the model holds.
+
+Read it with [`get_state_matrix`](@ref), [`get_input_matrix`](@ref), [`get_output_matrix`](@ref),
+[`get_feedthrough_matrix`](@ref), [`get_states`](@ref), [`get_inputs`](@ref), [`get_outputs`](@ref) and
+[`get_operating_point`](@ref).
 """
 struct LinearModel
     A::Matrix{Float64}
@@ -34,6 +38,63 @@ struct LinearModel
     outputs::Vector{ControlOutput}
     operating_point::@NamedTuple{x::Vector{Float64}, y::Vector{Float64}}
 end
+
+"""
+    get_state_matrix(model::LinearModel)
+
+The matrix `A`, in 1/s.
+"""
+get_state_matrix(m::LinearModel) = m.A
+
+"""
+    get_input_matrix(model::LinearModel)
+
+The matrix `B`. Its rows follow `get_states` and its columns follow `get_inputs`.
+"""
+get_input_matrix(m::LinearModel) = m.B
+
+"""
+    get_output_matrix(model::LinearModel)
+
+The matrix `C`. Its rows follow `get_outputs` and its columns follow `get_states`.
+"""
+get_output_matrix(m::LinearModel) = m.C
+
+"""
+    get_feedthrough_matrix(model::LinearModel)
+
+The matrix `D`. Its rows follow `get_outputs` and its columns follow `get_inputs`.
+"""
+get_feedthrough_matrix(m::LinearModel) = m.D
+
+"""
+    get_states(model::LinearModel)
+
+The `(component, state)` of each row of the state matrix. A bus voltage that is a state is
+`("V_i", :R)` or `("V_i", :I)`, with `i` the index of the bus.
+"""
+get_states(m::LinearModel) = m.states
+
+"""
+    get_inputs(model::LinearModel)
+
+The [`ControlInput`](@ref) of each input.
+"""
+get_inputs(m::LinearModel) = m.inputs
+
+"""
+    get_outputs(model::LinearModel)
+
+The [`ControlOutput`](@ref) of each output.
+"""
+get_outputs(m::LinearModel) = m.outputs
+
+"""
+    get_operating_point(model::LinearModel)
+
+The values `x` of the states and `y` of the outputs around which the model holds.
+"""
+get_operating_point(m::LinearModel) = m.operating_point
 
 function Base.show(io::IO, m::LinearModel)
     print(

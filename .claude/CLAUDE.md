@@ -74,7 +74,7 @@ All exports are in the main module file.
 - Perturbations of the network: `NetworkSwitch`, `BusFault`, `BranchTrip`, `BranchImpedanceChange`.
 - Perturbations of devices: `ControlReferenceChange`, `SourceBusVoltageChange`, `GeneratorTrip`, `LoadTrip`, `LoadChange`, `PerturbState`.
 - Signals and state events: `InputSignal` with a `ControlInput`, and `StateEvent`.
-- Analysis: `small_signal_analysis`, `summary_eigenvalues`, `summary_participation_factors`, `summary_mode_shape`, `linearize`, `LinearModel`, `ControlOutput`, `frequency_response`, `get_final_operating_point`, `get_jacobian`.
+- Analysis: `small_signal_analysis`, `summary_eigenvalues`, `summary_participation_factors`, `summary_mode_shape`, `linearize`, `LinearModel`, the accessors of both results (`get_eigenvalues`, `get_state_matrix`, ...), `ControlOutput`, `frequency_response`, `get_final_operating_point`, `get_jacobian`.
 - Results: the `get_*_series` functions, the `get_*_branch_flow` functions, `get_state_event_times`, `get_loss_of_synchronism`, `get_setpoints`, `get_solution`, `read_initial_conditions`, `show_states_initial_value`, `show_states_final_value`.
 - Loads: `transform_load_to_constant_impedance`, `transform_load_to_constant_current`, `transform_load_to_constant_power`.
 

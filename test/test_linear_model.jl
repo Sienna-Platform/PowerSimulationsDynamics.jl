@@ -12,12 +12,12 @@ const UNIT = "generator-102-1"
 
 # Response of the linear model to a step du in its only input, at multiples of dt
 function linear_step(m::LinearModel, du::Float64, dt::Float64, n::Int)
-    n_x = length(m.states)
-    transition = exp([m.A m.B; zeros(1, n_x + 1)] * dt)
-    y = zeros(length(m.outputs), n)
+    n_x = length(get_states(m))
+    transition = exp([get_state_matrix(m) get_input_matrix(m); zeros(1, n_x + 1)] * dt)
+    y = zeros(length(get_outputs(m)), n)
     z = [zeros(n_x); du]
     for k in 1:n
-        y[:, k] = m.C * z[1:n_x] + m.D[:, 1] * du
+        y[:, k] = get_output_matrix(m) * z[1:n_x] + get_feedthrough_matrix(m)[:, 1] * du
         z = transition * z
     end
     return y
@@ -79,17 +79,17 @@ function step_errors(
     after = findall(>(t_step + 1e-6), times)
     expected = linear_step(m, du, 0.01, length(after) + 1)[:, 2:end]
     return map(enumerate(outputs)) do (k, output)
-        change = nonlinear_series(results, output)[after] .- m.operating_point.y[k]
+        change = nonlinear_series(results, output)[after] .- get_operating_point(m).y[k]
         maximum(abs, change .- expected[k, :]) / maximum(abs, change)
     end
 end
 
 function eigenvalue_error(m::LinearModel, sim; kwargs...)
-    eigenvalues = small_signal_analysis(sim; kwargs...).eigenvalues
+    eigenvalues = get_eigenvalues(small_signal_analysis(sim; kwargs...))
     by_value(λ) = (round(real(λ); digits = 6), imag(λ))
     return maximum(
         abs,
-        sort(ComplexF64.(LinearAlgebra.eigvals(m.A)); by = by_value) .-
+        sort(ComplexF64.(LinearAlgebra.eigvals(get_state_matrix(m))); by = by_value) .-
         sort(eigenvalues; by = by_value),
     )
 end
@@ -99,8 +99,8 @@ end
         sim = input_simulation(build_input_case(name); model = model)
         m = linearize(sim; inputs = ControlInput[], outputs = ControlOutput[])
         @test eigenvalue_error(m, sim) < 1e-9
-        @test size(m.B) == (length(m.states), 0)
-        @test size(m.C) == (0, length(m.states))
+        @test size(get_input_matrix(m)) == (length(get_states(m)), 0)
+        @test size(get_output_matrix(m)) == (0, length(get_states(m)))
     end
 
     # A time constant of zero makes Vf algebraic
@@ -121,14 +121,15 @@ end
         @test eigenvalue_error(m, sim) < 1e-9
         m
     end
-    @test (UNIT, :Vf) in models[1].states
-    @test !((UNIT, :Vf) in models[2].states)
-    @test iszero(models[1].D)
+    @test (UNIT, :Vf) in get_states(models[1])
+    @test !((UNIT, :Vf) in get_states(models[2]))
+    @test iszero(get_feedthrough_matrix(models[1]))
     # The reference passes the lead-lag block and acts on Te * dVf/dt
-    @test models[1].B[findfirst(==((UNIT, :Vf)), models[1].states)] ≈ 20.0 * 0.4 / 0.1 rtol =
+    @test get_input_matrix(models[1])[findfirst(==((UNIT, :Vf)), get_states(models[1]))] ≈
+          20.0 * 0.4 / 0.1 rtol =
         1e-6
     # Without the lag, the lead-lag block passes the reference to the field voltage
-    @test only(models[2].D) ≈ 20.0 * 0.4 rtol = 1e-6
+    @test only(get_feedthrough_matrix(models[2])) ≈ 20.0 * 0.4 rtol = 1e-6
 end
 
 @testset "Test a system without an infinite source" begin
@@ -143,7 +144,7 @@ end
         inputs = [ControlInput(UNIT, :P_ref)],
         outputs = [ControlOutput(UNIT, :ω)],
     )
-    eigenvalues = LinearAlgebra.eigvals(m.A)
+    eigenvalues = LinearAlgebra.eigvals(get_state_matrix(m))
     @test count(λ -> abs(λ) < 1e-6, eigenvalues) == 1
     @test eigenvalue_error(m, sim) < 1e-9
     @test all(isfinite, frequency_response(m, [0.1, 1.0, 10.0]))
@@ -172,7 +173,7 @@ end
     for model in (ResidualModel, MassMatrixModel)
         sim = input_simulation(sys; model = model, all_lines_dynamic = true)
         m = linearize(sim; inputs = ControlInput[], outputs = ControlOutput[])
-        @test count(state -> startswith(first(state), "V_"), m.states) == 6
+        @test count(state -> startswith(first(state), "V_"), get_states(m)) == 6
         @test eigenvalue_error(m, sim) < 1e-6
     end
     for signal in (:V_ref, :P_ref)
@@ -196,8 +197,8 @@ end
     diff, alg = findall(!iszero, mass), findall(iszero, mass)
     A = (J[diff, diff] - J[diff, alg] * (J[alg, alg] \ J[alg, diff])) ./ mass[diff]
     slowest(A) = maximum(real, LinearAlgebra.eigvals(A))
-    @test slowest(m.A) ≈ slowest(A) atol = 1e-4
-    @test slowest(m.A) < 0
+    @test slowest(get_state_matrix(m)) ≈ slowest(A) atol = 1e-4
+    @test slowest(get_state_matrix(m)) < 0
 end
 
 @testset "Test the field voltage against the transfer function of AVRTypeI" begin
@@ -213,7 +214,7 @@ end
             ControlOutput(UNIT, :Vr1),
         ],
     )
-    Vf0 = m.operating_point.y[1]
+    Vf0 = get_operating_point(m).y[1]
     ω = exp10.(range(-2, 3; length = 40))
     H = frequency_response(m, ω)
     Ke =
@@ -248,12 +249,15 @@ end
     H = frequency_response(m, ω)
     @test size(H) == (3, 2, 3)
     for (k, ω_k) in enumerate(ω)
-        @test H[:, :, k] ≈ m.C * ((im * ω_k * LinearAlgebra.I - m.A) \ m.B) + m.D
+        @test H[:, :, k] ≈
+              get_output_matrix(m) *
+              ((im * ω_k * LinearAlgebra.I - get_state_matrix(m)) \ get_input_matrix(m)) +
+              get_feedthrough_matrix(m)
     end
     toolbox_model = ControlSystemsBase.ss(m)
     @test ControlSystemsBase.freqresp(toolbox_model, ω) ≈ H
     # The droop returns to the frequency of the source, so the power follows its reference
-    @test all(<(0), real.(LinearAlgebra.eigvals(m.A)))
+    @test all(<(0), real.(LinearAlgebra.eigvals(get_state_matrix(m))))
     device = PSID.get_dynamic_wrapper(sim.inputs, UNIT)
     @test ControlSystemsBase.dcgain(toolbox_model)[1, 1] ≈
           PSY.get_base_power(device) / PSID.get_system_base_power(device) rtol = 0.05
@@ -272,7 +276,7 @@ end
     run = linearize_unit(avr)
     m = @test_logs min_level = Logging.Warn run()
     # The regulator voltage equals the field voltage in this AVR without ceiling
-    PSY.set_Va_lim!(avr, (min = -50.0, max = only(m.operating_point.y) + 1e-8))
+    PSY.set_Va_lim!(avr, (min = -50.0, max = only(get_operating_point(m).y) + 1e-8))
     run = linearize_unit(avr)
     @test_logs (:warn, r"generator-102-1 is at a limiter") run()
 end
@@ -292,7 +296,7 @@ end
         r":ω_ref .* no effect .* inside its dead band \(-0.0006, 0.0006\)",
     ) min_level =
         Logging.Warn linearize_input(sim, :ω_ref)
-    @test iszero(m.B) && iszero(m.D)
+    @test iszero(get_input_matrix(m)) && iszero(get_feedthrough_matrix(m))
     @test_logs (:warn, r":V_ref .* no effect .* dead band \(-99.0, 99.0\)") min_level =
         Logging.Warn linearize_input(sim, :V_ref)
     # The limiter does not hold a higher frequency, so only the dead band hides the input
@@ -303,7 +307,7 @@ end
     # Without the dead band, the input acts
     sim = build(; P_lim = P_lim, fdbd_pnts = (0.0, 0.0))
     m = linearize_input(build(; fdbd_pnts = (0.0, 0.0)), :ω_ref)
-    @test !iszero(m.B)
+    @test !iszero(get_input_matrix(m))
     # A power below its reference pushes the control into the limiter
     wrapper = PSID.get_dynamic_wrapper(sim.inputs, UNIT)
     x = copy(sim.x0_init)
@@ -399,13 +403,13 @@ end
     m = linearize(sim; inputs = [input], outputs, operating_point)
     @test eigenvalue_error(m, sim; operating_point) < 1e-9
     new_modes, old_modes = (
-        small_signal_analysis(s; operating_point = x).eigenvalues for
+        get_eigenvalues(small_signal_analysis(s; operating_point = x)) for
         (s, x) in ((sim, operating_point), (event_simulation(model, sys, events), nothing))
     )
     @test minimum(abs, new_modes .- argmin(abs, old_modes)) > 1e-3
     # A tripped line has no current, also after a small change
-    @test iszero(m.operating_point.y[end])
-    @test iszero(m.C[end, :]) && iszero(m.D[end, :])
+    @test iszero(get_operating_point(m).y[end])
+    @test iszero(get_output_matrix(m)[end, :]) && iszero(get_feedthrough_matrix(m)[end, :])
 
     # The same run, and a small step of the reference at rest. The difference of a step up and a
     # step down removes the curvature, which is large for the magnitude of a small current.
@@ -435,7 +439,7 @@ end
     end
     expected = linear_step(m, du, dt, length(times))[:, 2:end]
     for (k, (up, down)) in enumerate(zip(series(du), series(-du)))
-        @test up[1] ≈ m.operating_point.y[k] atol = 1e-8
+        @test up[1] ≈ get_operating_point(m).y[k] atol = 1e-8
         change = (up .- down) ./ 2
         @test maximum(abs, change .- expected[k, :]) <= 0.01 * maximum(abs, change)
     end

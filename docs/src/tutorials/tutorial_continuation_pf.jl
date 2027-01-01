@@ -156,7 +156,7 @@ for p in P_range
     sim = Simulation(ResidualModel, sys, mktempdir(), (0.0, 1.0))
     if sim.status == PSID.BUILT
         ## Check small-signal stability
-        sm = small_signal_analysis(sim).stable
+        sm = is_stable(small_signal_analysis(sim))
         ## Push results of small-signal stability
         push!(stable_vec, sm)
         ## Push results if the simulation was able to be constructed
