@@ -373,7 +373,7 @@ end
         operating_point = sim.x0_init,
     )
     values = analysis.eigenvalues
-    @test values ≈ small_signal_analysis(again).eigenvalues
+    @test values ≈ get_eigenvalues(small_signal_analysis(again))
     @test !PSID.get_frequency_hold(get_unit(sim, name)).is_active
     @test any(λ -> isapprox(λ, -1 / 0.02; atol = 1e-6), values)
     # An event at the time of the return that takes the voltage down again
@@ -505,12 +505,14 @@ end
     sys, name = periodic_case()
     sim = event_simulation(MassMatrixModel, sys, PSID.Perturbation[]; tspan = (0.0, 0.5))
     analyze() = (
-        small_signal_analysis(sim).eigenvalues,
-        linearize(
-            sim;
-            inputs = [ControlInput(name, :V_ref)],
-            outputs = [ControlOutput(name, :P)],
-        ).A,
+        get_eigenvalues(small_signal_analysis(sim)),
+        get_state_matrix(
+            linearize(
+                sim;
+                inputs = [ControlInput(name, :V_ref)],
+                outputs = [ControlOutput(name, :P)],
+            ),
+        ),
     )
     start = analyze()
     @test execute!(sim, Rodas5P()) == PSID.SIMULATION_FINALIZED

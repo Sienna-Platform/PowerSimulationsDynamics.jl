@@ -43,7 +43,7 @@ include(joinpath(TEST_FILES_DIR, "utils/system_base.jl"))
 end
 
 nonzero_eigenvalues(sim) =
-    filter(λ -> abs(λ) > 1e-3, small_signal_analysis(sim).eigenvalues)
+    filter(λ -> abs(λ) > 1e-3, get_eigenvalues(small_signal_analysis(sim)))
 
 # A transformer adds magnetizing currents and a complex ratio to the lines. Single precision holds
 # all its entries in the Ybus exactly: cos(alpha) = 1599 / 1601 and sin(alpha) = 80 / 1601.
