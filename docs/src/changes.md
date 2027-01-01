@@ -186,7 +186,8 @@ execute!(sim, IDA(; linear_solver = :KLU))
   - A `SynchronousCondenser` can have a dynamic model, and it starts with its `active_power_losses`. In 0.16 the build failed. A `HydroPumpTurbine` starts with its `active_power_pump_setpoint`.
   - If a dynamic model has another base power than its unit, the log of the simulation names it, with both values. The per unit values of a model are on the base power of the model.
   - A dynamic device and a dynamic branch cannot have the same name.
-  - Two parts of a unit cannot have a state with the same name. A unit with `ST8C` and `DEGOV` is now an error. In 0.16 both parts used one place in the state vector, so the results were wrong.
+  - Two parts of a unit cannot have a state with the same name. In 0.16 a unit with `ST8C` and `DEGOV` used one place in the state vector for a state of each, so the results were wrong.
+  - The states `:x_a1`, `:x_a2` and `:x_a3` of a `DEGOV` are now `:x_act1`, `:x_act2` and `:x_act3`, because `ST8C` has the old names.
   - With several units at the reference bus, [`ReferenceBus`](@ref) uses the largest one. 0.16 used the smallest.
   - A generator that is available but not `ONLINE` is not part of the dynamics, and a warning names it.
   - `InterruptiblePowerLoad`, `InterruptibleStandardLoad`, `ShiftablePowerLoad`, `MotorLoad` and `SwitchedAdmittance` are now part of the dynamics. 0.16 left them out.
