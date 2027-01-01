@@ -601,8 +601,8 @@ function mdl_tg_ode!(
 
     if droop_flag == 1
         # Read Inner Vars
-        τ_e = inner_vars[τe_var]
-        _, dx_g6 = low_pass_mass_matrix(τ_e, feedback, 1.0, Te)
+        P_e = inner_vars[Pe_var]
+        _, dx_g6 = low_pass_mass_matrix(P_e, feedback, 1.0, Te)
         output_ode[local_ix[6]] = dx_g6
     end
 
@@ -649,7 +649,7 @@ function mdl_tg_ode!(
     ω = @view device_states[external_ix]
 
     # Read Inner Vars
-    τ_e = inner_vars[τe_var]
+    P_e = inner_vars[Pe_var]
 
     #Get Parameters
     tg = PSY.get_turbine_governor_dynamics(device)
@@ -673,7 +673,7 @@ function mdl_tg_ode!(
     Kd_prime = (Ta^2 * Ki) - (Ta * Kp) + Kd
     Ki_prime = Ki
 
-    x_in = τ_e - P_ref
+    x_in = P_e - P_ref
     #Compute block derivatives
     _, dxg1_dt = low_pass_mass_matrix(x_in, x_g1, reg, T_reg)
     pid_input = x_g1 - (ω[1] - ω_ref)
@@ -751,7 +751,7 @@ function mdl_tg_ode!(
     ω = @view device_states[external_ix]
 
     # Read Inner Vars
-    τ_e = inner_vars[τe_var]
+    P_e = inner_vars[Pe_var]
 
     #Get Parameters
     tg = PSY.get_turbine_governor_dynamics(device)
@@ -773,7 +773,7 @@ function mdl_tg_ode!(
 
     #Compute auxiliary parameters
     if feedback_flag == 0
-        x_in = P_ref - τ_e
+        x_in = P_ref - P_e
     else
         x_in = P_ref - x_g6
     end

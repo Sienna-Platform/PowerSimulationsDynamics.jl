@@ -292,7 +292,7 @@ function device!(
     return
 end
 
-# The machine runs after its controls, so they need its torque and its field current first
+# The machine runs after its controls, so they need its torque, power and field current first
 function _update_inner_vars!(
     device_states::AbstractArray{<:ACCEPTED_REAL_TYPES},
     ::AbstractArray{<:ACCEPTED_REAL_TYPES},
@@ -313,8 +313,9 @@ function _update_inner_vars!(
     # This is `ri_dq` without its matrix
     sin_δ, cos_δ = sincos(δ)
     V_dq = (sin_δ * V_R - cos_δ * V_I, cos_δ * V_R + sin_δ * V_I)
-    i_d, _, τ_e = _stator_currents(machine, machine_states, V_dq)
+    i_d, i_q, τ_e = _stator_currents(machine, machine_states, V_dq)
     inner_vars[τe_var] = τ_e
+    inner_vars[Pe_var] = V_dq[1] * i_d + V_dq[2] * i_q
     inner_vars[Xad_Ifd_var] = _machine_field_current(machine, machine_states, i_d)
     return
 end
@@ -368,6 +369,7 @@ function _update_inner_vars!(
 
     #Update Xad_Ifd
     inner_vars[τe_var] = τ_e
+    inner_vars[Pe_var] = V_dq[1] * I_d + V_dq[2] * I_q
     inner_vars[Xad_Ifd_var] = Xad_Ifd
     return
 end
@@ -420,6 +422,7 @@ function _update_inner_vars!(
 
     #Update Xad_Ifd
     inner_vars[τe_var] = τ_e
+    inner_vars[Pe_var] = V_dq[1] * I_d + V_dq[2] * I_q
     inner_vars[Xad_Ifd_var] = Xad_Ifd
     return
 end
@@ -477,6 +480,7 @@ function _update_inner_vars!(
 
     #Update Xad_Ifd
     inner_vars[τe_var] = τ_e
+    inner_vars[Pe_var] = V_dq[1] * I_d + V_dq[2] * I_q
     inner_vars[Xad_Ifd_var] = Xad_Ifd
     return
 end

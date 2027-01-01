@@ -172,7 +172,7 @@ If droop flag = 1, an additional state is added:
 
 ```math
 \begin{align}
-T_e \dot{x}_{g6} &= \tau_e - x_{g6} \tag{8f}
+T_e \dot{x}_{g6} &= P_e - x_{g6} \tag{8f}
 \end{align}
 ```
 
@@ -196,6 +196,7 @@ P_m &= x_{g5}(T_d) \cdot \omega \\
 
   - When droop flag = 0: feedback comes from actuator output (speed droop)
   - When droop flag = 1: feedback comes from electrical power (load droop)
+  - ``P_e`` is the electrical power at the terminals, per unit of the machine
 
 ## WPIDHY [`PowerSystems.WPIDHY`](@extref)
 
@@ -217,7 +218,7 @@ with
 
 ```math
 \begin{align*}
-x_{in} &= \tau_e - P_{ref} \\
+x_{in} &= P_e - P_{ref} \\
 \text{pid\_input} &= x_{g1} - (\omega - \omega_\text{ref}) \\
 K_p' &= (-T_a K_i) + K_p \\
 K_d' &= (T_a^2 K_i) - (T_a K_p) + K_d \\
@@ -234,6 +235,7 @@ P_m &= \text{clamp}(x_{g7}, P_{min}, P_{max}) - D(\omega - \omega_\text{ref}) \\
 Note that this model includes:
 
   - Includes nonlinear gate-to-power mapping function
+  - ``P_e`` is the electrical power at the terminals, per unit of the machine
   - Water inertia modeled with lead-lag compensation
 
 ## PIDGOV [`PowerSystems.PIDGOV`](@extref)
@@ -257,7 +259,7 @@ with
 ```math
 \begin{align*}
 x_{in} &= \begin{cases}
-P_{ref} - \tau_e & \text{if feedback\_flag} = 0 \\
+P_{ref} - P_e & \text{if feedback\_flag} = 0 \\
 P_{ref} - x_{g6} & \text{if feedback\_flag} = 1
 \end{cases} \\
 \text{pid\_input} &= x_{g1} - (\omega - \omega_\text{ref}) \\
@@ -272,7 +274,7 @@ P_m &= x_{g7} - D_{turb}(\omega - \omega_\text{ref}) \\
 
 Note that this model includes:
 
-  - Configurable feedback: electrical power or gate position
+  - Configurable feedback: electrical power at the terminals, per unit of the machine, or gate position
   - Modified integrator with rate limiting for gate servo
   - Water column dynamics with surge tank effects
   - Nonlinear gate-to-power characteristic curve

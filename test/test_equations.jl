@@ -1843,6 +1843,40 @@ end
     @test first_ode ≈ second_ode atol = 1e-12
 end
 
+# The equation of the block that measures the power, for a power `P`
+measure_power(::DEGOV1, unit, states, P) = P - states[6]
+measure_power(tg::PSY.PIDGOV, unit, states, P) =
+    PSY.get_Rperm(tg) * (PSID.get_P_ref(unit) - P) - states[1]
+measure_power(tg::PSY.WPIDHY, unit, states, P) =
+    PSY.get_reg(tg) * (P - PSID.get_P_ref(unit)) - states[1]
+
+@testset "$(basename(file)) measures the power at the terminals, $(nameof(typeof(machine)))" for file in
+                                                                                                 (
+        "DEGOV1/ThreeBus_DEGOV1_nodelay_flag1.dyr",
+        "PIDGOV/ThreeBus_PIDGOV_PowerFlag.dyr",
+        "WPIDHY/ThreeBus_WPIDHY.dyr",
+    ),
+    machine in (machine_genrou(), machine_marconato())
+    # The armature loss and the speed make the torque different from the power
+    PSY.set_R!(machine, 0.02)
+    sys = build_equation_case(machine)
+    prime_mover = PSY.get_turbine_governor_dynamics(psse_unit(file))
+    replace_parts!(sys, "generator-102-1"; prime_mover)
+    inputs = PSID.SimulationInputs(MassMatrixModel, sys, ReferenceBus())
+    unit = PSID.get_dynamic_wrapper(inputs, "generator-102-1")
+    states = collect(range(0.5, 1.0; length = length(PSID.get_ix_range(unit))))
+    ode, V, I = zero(states), (1.0, 0.1), ([0.0], [0.0])
+    inner_vars = zeros(PSID.GEN_INNER_VARS_SIZE)
+    PSID.device!(states, ode, V..., I..., [1.0], inner_vars, unit, nothing, 0.0)
+    P =
+        (V[1] * I[1][1] + V[2] * I[2][1]) * PSID.get_system_base_power(unit) /
+        PSY.get_base_power(unit)
+    tg = PSY.get_turbine_governor_dynamics(unit)
+    ix = PSID.get_local_state_ix(unit, typeof(tg))
+    row = tg isa DEGOV1 ? 6 : 1
+    @test ode[ix[row]] ≈ measure_power(tg, unit, states[ix], P) atol = 1e-10
+end
+
 @testset "Mechanical torque of $name after a change of $signal" for (name, governor) in (
         ("TGFixed", tg_none()),
         ("TGTypeII", tg_type2()),

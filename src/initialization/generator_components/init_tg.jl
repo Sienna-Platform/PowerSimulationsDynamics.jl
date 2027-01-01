@@ -259,13 +259,13 @@ function initialize_tg!(
     R = PSY.get_R(tg)
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
-    τe0 = inner_vars[τe_var]
+    P0, _ = get_model_power(op, static)
     if droop_flag == 0
         PSY.set_P_ref!(tg, τm0 * R)
         set_P_ref(dynamic_device, τm0 * R)
     else
-        PSY.set_P_ref!(tg, τe0 * R)
-        set_P_ref(dynamic_device, τe0 * R)
+        PSY.set_P_ref!(tg, P0 * R)
+        set_P_ref(dynamic_device, P0 * R)
     end
     #Update states    
     tg_ix = get_local_state_ix(dynamic_device, typeof(tg))
@@ -276,7 +276,7 @@ function initialize_tg!(
     tg_states[4] = 0.0
     tg_states[5] = τm0
     if droop_flag == 1
-        tg_states[6] = τe0
+        tg_states[6] = P0
     end
     return
 end
@@ -516,7 +516,6 @@ function initialize_tg!(
 
     #Get mechanical torque to SyncMach
     τm0 = inner_vars[τm_var]
-    τe0 = inner_vars[τe_var]
     P0, _ = get_model_power(op, static)
 
     #Get parameters
@@ -567,9 +566,6 @@ function initialize_tg!(
     end
     gate0 = three_level_power_to_gate_map(τm0, gate_openings, power_gate_openings)
     P_ref_guess = P0
-    xg1_guess = τe0 - P_ref_guess
-
-    #x0 = [P_ref_guess, xg1_guess, 0.0, 0.0, 0.0, 0.0, gate0, 3.0 * τm0]
     x0 = [P_ref_guess, 0.0, gate0, gate0, 0.0, gate0, gate0, 3.0 * τm0]
     sol = NLsolve.nlsolve(f!, x0; ftol = STRICT_NLSOLVE_F_TOLERANCE)
     if !NLsolve.converged(sol)
