@@ -38,7 +38,7 @@ end
 # Parameter that gives each state its own equation when it is above zero
 _lag_parameters(::Any) = (;)
 _lag_parameters(::PSY.IEEEST) = (x_p1 = "A3", x_p3 = "A1")
-_lag_parameters(::PSY.DEGOV) = (x_ecb1 = "T1", x_a1 = "T5")
+_lag_parameters(::PSY.DEGOV) = (x_ecb1 = "T1", x_act1 = "T5")
 _lag_parameters(::PSY.DEGOV1) = (x_g1 = "T1", x_g3 = "T5")
 _lag_parameters(::PSY.LCLFilter) = (vr_filter = "cf", vi_filter = "cf")
 
