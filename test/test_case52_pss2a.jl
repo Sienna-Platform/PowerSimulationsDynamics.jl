@@ -145,7 +145,7 @@ pss2a_pss() = PSY.PSS2A(;
 
         # Obtain small signal results for initial conditions
         small_sig = small_signal_analysis(sim)
-        @test small_sig.stable
+        @test is_stable(small_sig)
 
         # Solve problem
         @test execute!(sim, IDA(); dtmax = 0.005, saveat = 0.005) ==
