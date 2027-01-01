@@ -41,6 +41,7 @@ function initialize_static_injection!(inputs::SimulationInputs)
                 initialize_static_device!(s, get_operating_point(inputs))
             end
         catch e
+            _rethrow_interrupt(e)
             bt = catch_backtrace()
             @error "Static Injection Failed to Initialize" exception = e, bt
             return BUILD_FAILED
@@ -101,6 +102,7 @@ function initialize_dynamic_injection!(
             @debug _initialization_debug(dynamic_device, static, op, x0_device)
         end
     catch e
+        _rethrow_interrupt(e)
         bt = catch_backtrace()
         @error "Dynamic Injection Failed to Initialize" exception = e, bt
         return BUILD_FAILED
@@ -123,6 +125,7 @@ function initialize_dynamic_branches!(
             initial_guess[ix_range] = x0_branch
         end
     catch e
+        _rethrow_interrupt(e)
         bt = catch_backtrace()
         @error "Dynamic Branches Failed to Initialize" exception = e, bt
         return BUILD_FAILED

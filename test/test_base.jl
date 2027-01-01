@@ -868,3 +868,57 @@ end
         60.0,
     )
 end
+
+# The user presses Ctrl-C while the simulation builds or at `time` of the run.
+struct PressCtrlC <: PSID.Perturbation
+    time::Float64
+    while_building::Bool
+end
+PSID.get_affect(::PSID.SimulationInputs, ::PSY.System, p::PressCtrlC) =
+    p.while_building ? throw(InterruptException()) : _ -> throw(InterruptException())
+
+# The user presses Ctrl-C at the first message that contains `text`.
+struct CtrlCLogger <: Logging.AbstractLogger
+    text::String
+end
+Logging.min_enabled_level(::CtrlCLogger) = Logging.BelowMinLevel
+Logging.shouldlog(::CtrlCLogger, args...) = true
+Logging.catch_exceptions(::CtrlCLogger) = false
+Logging.handle_message(logger::CtrlCLogger, level, message, args...; kwargs...) =
+    contains(string(message), logger.text) && throw(InterruptException())
+
+@testset "Ctrl-C stops a loop of simulations" begin
+    sys = build_system(
+        PSIDTestSystems, "psid_test_omib"; force_build = true, frequency = 60.0,
+    )
+    build(perturbations...; kwargs...) = Simulation(
+        ResidualModel, sys, mktempdir(), (0.0, 1.0),
+        PSID.Perturbation[perturbations...];
+        console_level = Logging.AboveMaxLevel, kwargs...,
+    )
+    for solver in (IDA(), Rodas5P())
+        model = solver isa IDA ? ResidualModel : MassMatrixModel
+        sims = [
+            Simulation(
+                model, sys, mktempdir(), (0.0, 1.0), PressCtrlC(0.5, false);
+                console_level = Logging.AboveMaxLevel,
+            ) for _ in 1:2
+        ]
+        @test_throws InterruptException for sim in sims
+            execute!(sim, solver; enable_progress_bar = false)
+        end
+        @test [sim.status for sim in sims] == [PSID.SIMULATION_FAILED, PSID.BUILT]
+    end
+    @test_throws InterruptException build(PressCtrlC(0.5, true))
+
+    inputs = PSID.get_simulation_inputs(build(; all_lines_dynamic = true))
+    guess = PSID.get_flat_start(inputs)
+    Logging.with_logger(CtrlCLogger("Initializing Dynamic Branches")) do
+        @test_throws InterruptException PSID.initialize_dynamic_branches!(guess, inputs)
+    end
+    Logging.with_logger(CtrlCLogger("Initializing generator")) do
+        @test_throws InterruptException PSID.initialize_dynamic_injection!(
+            guess, inputs, sys,
+        )
+    end
+end

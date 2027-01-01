@@ -618,6 +618,11 @@ function _get_diffeq_problem(
     return
 end
 
+# One Ctrl-C must stop all the simulations of a loop, and not only the one that runs now. So it goes
+# on to the caller, and only the other exceptions count as a failed simulation.
+_rethrow_interrupt(::InterruptException) = rethrow()
+_rethrow_interrupt(_) = nothing
+
 function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
     check_kwargs(kwargs, SIMULATION_ACCEPTED_KWARGS, "Simulation")
     # A run that fails must not leave the results of the run before it.
@@ -667,9 +672,10 @@ function _build!(sim::Simulation{T}; kwargs...) where {T <: SimulationModel}
                 @error "The simulation couldn't be initialized correctly. Simulations status = $(sim.status)"
             end
         catch e
+            sim.status = BUILD_FAILED
+            _rethrow_interrupt(e)
             bt = catch_backtrace()
             @error "$T failed to build" exception = e, bt
-            sim.status = BUILD_FAILED
         end
     end
     return
@@ -677,20 +683,21 @@ end
 
 function build!(sim; kwargs...)
     logger = configure_logging(sim, "w"; kwargs...)
-    Logging.with_logger(logger) do
-        _build!(sim; kwargs...)
-        #if sim.status == BUILT
-        string_buffer = IOBuffer()
-        TimerOutputs.print_timer(
-            string_buffer,
-            BUILD_TIMER;
-            sortby = :firstexec,
-            compact = true,
-        )
-        @info "\n$(String(take!(string_buffer)))\n"
-        #end
+    try
+        Logging.with_logger(logger) do
+            _build!(sim; kwargs...)
+            string_buffer = IOBuffer()
+            TimerOutputs.print_timer(
+                string_buffer,
+                BUILD_TIMER;
+                sortby = :firstexec,
+                compact = true,
+            )
+            @info "\n$(String(take!(string_buffer)))\n"
+        end
+    finally
+        close(logger)
     end
-    close(logger)
     return sim.status
 end
 
@@ -786,15 +793,17 @@ Solves the time-domain dynamic simulation model.
 function execute!(sim::Simulation, solver; kwargs...)
     check_kwargs(kwargs, EXECUTE_ACCEPTED_KWARGS, "execute!")
     logger = configure_logging(sim, "a"; kwargs...)
-    Logging.with_logger(logger) do
-        try
-            _execute!(sim, solver; kwargs...)
-        catch e
+    try
+        Logging.with_logger(() -> _execute!(sim, solver; kwargs...), logger)
+    catch e
+        sim.status = SIMULATION_FAILED
+        _rethrow_interrupt(e)
+        Logging.with_logger(logger) do
             @error "Execution failed" exception = (e, catch_backtrace())
-            sim.status = SIMULATION_FAILED
         end
+    finally
+        close(logger)
     end
-    close(logger)
     return sim.status
 end
 
