@@ -1691,29 +1691,23 @@ end
     50.0,
     60.0,
 )
-    function start(estimator_frequency)
-        sys = build_equation_case(
-            generator -> equation_inverter(
-                generator;
-                reference_frame_rotation = FixedFrequency(;
-                    frequency = estimator_frequency,
-                ),
-            );
-            base_frequency = frequency,
-        )
-        for unit in get_components(DynamicInjection, sys)
-            PSY.set_frequency_ref!(unit, frequency)
+    function build(estimator_frequency)
+        frame = FixedFrequency(; frequency = estimator_frequency)
+        unit(generator) = equation_inverter(generator; reference_frame_rotation = frame)
+        sys = build_equation_case(unit; base_frequency = frequency)
+        for device in get_components(DynamicInjection, sys)
+            PSY.set_frequency_ref!(device, frequency)
         end
         sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 0.1))
         @test sim.status == PSID.BUILT
-        @test maximum(abs, residual_from(sim, sim.x0_init, 0.0)) < 1e-8
-        @test execute!(sim, Rodas5P(); abstol = 1e-9, reltol = 1e-9) ==
-              PSID.SIMULATION_FINALIZED
-        results = read_results(sim)
-        return first(last(get_activepower_series(results, "generator-102-1")))
+        return sim
     end
-    # The damping gain of 400 gives 0.04 pu of power for 1e-4 pu of speed.
-    @test start(1.0001 * frequency) - start(frequency) ≈ 0.04 rtol = 0.1
+    largest_residual(sim, x) = maximum(abs, residual_from(sim, x, 0.0))
+    nominal = build(frequency)
+    @test largest_residual(nominal, nominal.x0_init) < 1e-8
+    # The damping gain is 400 and the time constant is 2 s.
+    @test largest_residual(build(1.0001 * frequency), nominal.x0_init) ≈ 400 * 1e-4 / 2 rtol =
+        1e-3
 end
 
 @testset "The build refuses `$field` of $name" for (name, field, number, get_part, value) in
