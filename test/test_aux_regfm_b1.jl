@@ -570,7 +570,7 @@ end
         @test states[:Idinv] ≈ x[2] atol = 1e-8
         @test states[:δ_IT] ≈ x[9] atol = 1e-8
         @test states[:δ_PLL] ≈ x[12] + θ atol = 1e-8
-        @test small_signal_analysis(sim).stable
+        @test is_stable(small_signal_analysis(sim))
         series = b1_series(run_gfm(sys; model, solver, tspan = (0.0, 1.0)))
         @test maximum(abs, series.P .- P) < 1e-8
     end

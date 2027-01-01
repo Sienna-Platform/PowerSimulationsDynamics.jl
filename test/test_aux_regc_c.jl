@@ -23,7 +23,7 @@ include(joinpath(TEST_FILES_DIR, "utils", "network_cases.jl"))
         for (name, value) in zip(names, s)
             @test start[name] ≈ value atol = 1e-8
         end
-        @test small_signal_analysis(sim).stable
+        @test is_stable(small_signal_analysis(sim))
     end
 end
 
@@ -54,7 +54,8 @@ end
 @testset "REGC_C eigenvalues are the roots of the transfer functions of its loops" begin
     # At a stiff bus, no loop acts on another one.
     p = regc_parameters(; Xg = 1e-3, rf = 0.0)
-    eigenvalues = small_signal_analysis(regc_simulation(regc_case(p; V = 1.0))).eigenvalues
+    eigenvalues =
+        get_eigenvalues(small_signal_analysis(regc_simulation(regc_case(p; V = 1.0))))
     pll(s) = s^2 + p.K_ppll * s + p.K_ipll
     current_loop(s) = evalpoly(s, reverse(last(regc_loop(p))))
     lags = -1 ./ (p.T_fltr, 1e-3, p.T_rv, p.T_iq)

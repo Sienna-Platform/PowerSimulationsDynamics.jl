@@ -158,10 +158,13 @@ end
             ControlOutput(bus, :Vm),
         ],
     )
-    V0 = last(model.operating_point.y)
+    V0 = last(get_operating_point(model).y)
     p = LOAD_DATA
     for s in im .* [0.0, 0.1, 1.0, 10.0, 100.0]
-        ΔP, ΔQ, ΔV = model.C * ((s * LinearAlgebra.I - model.A) \ model.B) + model.D
+        ΔP, ΔQ, ΔV =
+            get_output_matrix(model) *
+            ((s * LinearAlgebra.I - get_state_matrix(model)) \ get_input_matrix(model)) +
+            get_feedthrough_matrix(model)
         # The outputs are the power into the network.
         @test -ΔP / ΔV ≈ 0.4 / V0 * (p.a + p.alpha * s * p.T_p) / (1 + s * p.T_p) atol =
             1e-6

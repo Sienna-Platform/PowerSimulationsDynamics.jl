@@ -155,7 +155,7 @@ end
         (0.0, [-k]),
     )
         sim = gfm_simulation(infinite_bus_case(; VFlag = false, mq = 0.0, TPf))
-        eigenvalues = small_signal_analysis(sim).eigenvalues
+        eigenvalues = get_eigenvalues(small_signal_analysis(sim))
         for value in expected
             @test minimum(abs, eigenvalues .- value) < 1e-5
         end
@@ -382,7 +382,7 @@ const GFM_BATTERY = (min = -0.9, max = 0.9)
         @test states[:Pinv] ≈ P atol = 1e-8
         @test states[:δ_droop] - θ ≈ angle(E) atol = 1e-8
         @test all(iszero(states[s]) for s in (:x_Pmax, :x_Pmin, :x_Qmax, :x_Qmin))
-        @test small_signal_analysis(sim).stable
+        @test is_stable(small_signal_analysis(sim))
         series = gfm_series(run_gfm(sys; model, solver, tspan = (0.0, 1.0)))
         @test maximum(abs, series.P .- P) < 1e-8
     end

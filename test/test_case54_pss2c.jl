@@ -422,12 +422,14 @@ end
     analyses = (
         (sim; kwargs...) -> get_eigenvalues(small_signal_analysis(sim; kwargs...)),
         (sim; kwargs...) ->
-            linearize(
-                sim;
-                inputs = [ControlInput(name, :V_ref)],
-                outputs = [ControlOutput(name, :ω)],
-                kwargs...,
-            ).A,
+            get_state_matrix(
+                linearize(
+                    sim;
+                    inputs = [ControlInput(name, :V_ref)],
+                    outputs = [ControlOutput(name, :ω)],
+                    kwargs...,
+                ),
+            ),
     )
     is_on(sim) = PSID._is_output_on(
         PSY.get_power_system_stabilizer_dynamics(

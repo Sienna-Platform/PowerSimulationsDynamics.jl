@@ -36,7 +36,7 @@ const REEC_STATES = [:Vt_filt, :P_ord, :V_cmp, :ξ_icv, :I_icv, :ξ_Q, :P_filt, 
                 haskey(start, name) && @test start[name] ≈ value atol = 1e-8
             end
             # The start is a steady state, so a run without a change stays there.
-            @test small_signal_analysis(sim).stable
+            @test is_stable(small_signal_analysis(sim))
             @test execute!(sim, solver; REGC_TOLERANCES...) ==
                   PSID.SIMULATION_FINALIZED
             solution = PSID.get_solution(read_results(sim)).u
@@ -157,7 +157,7 @@ with_plant(options) = reec_parameters(; plant = plant_parameters(), options...)
         for name in found
             @test start[name] ≈ expected[name] atol = 1e-8
         end
-        @test small_signal_analysis(sim).stable
+        @test is_stable(small_signal_analysis(sim))
         @test execute!(sim, solver; REGC_TOLERANCES...) == PSID.SIMULATION_FINALIZED
         solution = PSID.get_solution(read_results(sim)).u
         @test maximum(abs, last(solution) .- first(solution)) < 1e-7

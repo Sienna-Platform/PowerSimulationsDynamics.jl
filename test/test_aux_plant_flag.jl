@@ -60,7 +60,7 @@ const BYPASS_CASES = (
         p.V_Flag && @test start[:ξ_Q] * p.K_qi ≈ s[14] atol = 1e-8
         wrapper = PSID.get_dynamic_wrapper(sim.inputs, REGC)
         @test PSID.get_Q_ref(wrapper) ≈ u.Q atol = 1e-8
-        @test small_signal_analysis(sim).stable
+        @test is_stable(small_signal_analysis(sim))
         @test execute!(sim, solver; REGC_TOLERANCES...) == PSID.SIMULATION_FINALIZED
         solution = PSID.get_solution(read_results(sim)).u
         @test maximum(abs, last(solution) .- first(solution)) < 1e-7

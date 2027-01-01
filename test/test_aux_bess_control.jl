@@ -280,7 +280,7 @@ end
         I2 = (start.P^2 + start.Q^2) / start.V^2
         @test start.P ≈ 0.4 + BESS_FILTER.rg * I2 atol = 1e-8
         # An integrator holds its value on an infinite bus, so it adds an eigenvalue of zero.
-        eigenvalues = small_signal_analysis(sim).eigenvalues
+        eigenvalues = get_eigenvalues(small_signal_analysis(sim))
         integrators = (FL_P >= 2 && iszero(K_d)) + (FL_Q == 2)
         @test count(λ -> abs(λ) < 1e-6, eigenvalues) == integrators
         @test all(λ -> real(λ) < 1e-6, eigenvalues)
@@ -532,7 +532,7 @@ bess_inputs(sys) = PSID.SimulationInputs(MassMatrixModel, sys, ConstantFrequency
     end
     # Constant power does not use the frequency.
     sim = bess_simulation(bess_case(bess_parameters(; pll = FixedFrequency())))
-    @test small_signal_analysis(sim).stable
+    @test is_stable(small_signal_analysis(sim))
 
     inner = CurrentModeControl(; kpc = 1.27, kic = 14.3, kffv = 0.0)
     @test_throws "does not take the commands of the inner control CurrentModeControl" bess_inputs(
@@ -649,7 +649,7 @@ function swing_damping(p, frequency_reference)
         (0.0, 1.0);
         frequency_reference,
     )
-    eigenvalues = small_signal_analysis(sim).eigenvalues
+    eigenvalues = get_eigenvalues(small_signal_analysis(sim))
     @test all(λ -> real(λ) < 1e-6, eigenvalues)
     λ = argmin(λ -> abs(imag(λ) - 8.0), eigenvalues)
     return -real(λ) / abs(λ)

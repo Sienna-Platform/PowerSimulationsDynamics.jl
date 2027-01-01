@@ -151,7 +151,7 @@ end
         all_lines_dynamic = true,
     )
     # Without an infinite source, the angle of the frame gives an eigenvalue of zero.
-    eigenvalues = filter(λ -> abs(λ) > 1e-2, small_signal_analysis(sim).eigenvalues)
+    eigenvalues = filter(λ -> abs(λ) > 1e-2, get_eigenvalues(small_signal_analysis(sim)))
     @test maximum(real, eigenvalues) < 0.0
 end
 
