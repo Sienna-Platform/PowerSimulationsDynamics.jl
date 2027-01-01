@@ -307,6 +307,7 @@ function add_case_load!(
     bus_number;
     name = "bus-load",
     active_power = 0.1,
+    reactive_power = 0.0,
     current_active_power = 0.0,
 )
     load = StandardLoad(;
@@ -315,6 +316,7 @@ function add_case_load!(
         bus = PSY.get_bus(sys, bus_number),
         base_power = 100.0,
         impedance_active_power = active_power,
+        impedance_reactive_power = reactive_power,
         current_active_power = current_active_power,
         input_basis = u"CU",
     )

@@ -572,16 +572,21 @@ end
     change = LoadChange(0.02, load, :P_ref_impedance, 0.0)
     test_failed_run(sys, change, ("bus 3", "BUS 3", "no capacitance"))
 
-    # A DynamicExponentialLoad too, if its transient exponents are 1.
-    for (alpha, gives_voltage) in ((1.0, false), (1.5, true))
+    # A DynamicExponentialLoad too, if the transient exponent of each power is 1.
+    cases = (
+        (1.0, 1.0, (; active_power = 0.3), false),
+        (1.5, 1.5, (; active_power = 0.3), true),
+        (1.5, 1.0, (; active_power = 0.0, reactive_power = 0.3), false),
+    )
+    for (alpha, beta, power, gives_voltage) in cases
         sys = build_machine_case()
-        load = add_case_load!(sys, 3; name = "slow", active_power = 0.3)
+        load = add_case_load!(sys, 3; name = "slow", power...)
         slow = PSY.DynamicExponentialLoad(;
             name = "slow",
             a = 2.0,
             b = 1.0,
             alpha,
-            beta = alpha,
+            beta,
             T_p = 0.1,
             T_q = 0.1,
             base_power = PSY.get_base_power(load),

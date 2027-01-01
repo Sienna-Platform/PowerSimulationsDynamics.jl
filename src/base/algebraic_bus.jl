@@ -84,7 +84,7 @@ _hides_voltage(load::DynamicWrapper{PSY.ActiveConstantPowerLoad}, mass_matrix) =
 # As in a static exponential load, the magnitude cancels with an exponent of 1.
 function _hides_voltage(wrapper::DynamicWrapper{PSY.DynamicExponentialLoad}, mass_matrix)
     load = get_device(wrapper)
-    return PSY.get_alpha(load) == 1.0 &&
+    return (PSY.get_alpha(load) == 1.0 || _is_zero_term(get_P_ref(wrapper))) &&
            (PSY.get_beta(load) == 1.0 || _is_zero_term(get_Q_ref(wrapper)))
 end
 _hides_voltage(inverter::DynamicWrapper{<:PSY.DynamicInverter}, mass_matrix) =
