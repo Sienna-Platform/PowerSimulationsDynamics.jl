@@ -297,6 +297,7 @@ function _make_column(sim::Simulation, p::DeviceSensitivityParameter)
         try
             _with_parameter(sim, p, v)
         catch e
+            _rethrow_interrupt(e)
             throw(
                 IS.ConflictingInputsError(
                     "The parameter ($(_describe(p))) has no derivative at its value $value. With $v, the device does not start: $(sprint(showerror, e))",
