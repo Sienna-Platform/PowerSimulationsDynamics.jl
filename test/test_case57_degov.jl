@@ -216,7 +216,7 @@ end
     sim = Simulation(MassMatrixModel, sys, mktempdir(), (0.0, 1.0))
     @test sim.status == PSID.BUILT
     x0 = copy(sim.x0_init)
-    ix = PSID.make_global_state_map(sim.inputs)[get_name(gen)][:x_a3]
+    ix = PSID.make_global_state_map(sim.inputs)[get_name(gen)][:x_act3]
 
     # At rest the signal behind the delay is the present state, so the solve can move it.
     inputs = sim.inputs

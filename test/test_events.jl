@@ -780,7 +780,7 @@ lagless_exciter() = PSY.ESAC1A(;
         (
             "DEGOV",
             () -> jump_governor(; Td = 0.0),
-            (:x_ecb1, :x_ecb2, :x_a1, :x_a2),
+            (:x_ecb1, :x_ecb2, :x_act1, :x_act2),
         ),
         (
             "ESAC1A",
