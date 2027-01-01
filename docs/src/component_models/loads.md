@@ -292,7 +292,7 @@ Around the start, the response is:
   - With ``a \ge 0`` and a voltage below ``V_0``, ``x_p`` grows by at most ``1 / T_p`` each second, so a short fault changes it little.
     With ``a < 0`` it grows very fast at a low voltage, and the voltage can stay near zero after a deep fault.
   - The recovery takes a time ``T_p / f_\alpha(v)``, so it is slower at a low voltage.
-    At a voltage of zero the two states stop.
+    At a voltage of zero a state stops if its static exponent is above zero. With an exponent of zero, it grows by ``1 / T`` each second.
   - With ``T_p = 0`` or ``T_q = 0``, the load takes its static power at once, at each voltage.
     A deep fault can then have no solution, and the run stops with an error.
     The run also fails if the bus loses its connection, because a voltage of zero gives no value for ``x_p`` or ``x_q``.

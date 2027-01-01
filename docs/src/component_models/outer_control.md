@@ -159,7 +159,7 @@ with
 The droop power ``p_\text{droop}`` is ``D_{dn} f_\text{err}`` for a negative ``f_\text{err}`` and ``D_{up} f_\text{err}`` for a positive one.
 ``f_\text{err}`` is ``\omega_\text{ref} - \omega_\text{sys}`` after the dead band, with the speed ``\omega_\text{sys}`` of the network frame.
 Both gains must be zero or positive.
-With a negative ``D_{dn}`` the unit lowers its power at a low frequency, and with a negative ``D_{up}`` it raises its power at a high one, so the build gives a warning.
+With a negative ``D_{dn}`` the unit raises its power at a high frequency, and with a negative ``D_{up}`` it lowers its power at a low one, so the build gives a warning.
 
 In the case of `F_Flag = 0` the equations (without limits) are simply
 

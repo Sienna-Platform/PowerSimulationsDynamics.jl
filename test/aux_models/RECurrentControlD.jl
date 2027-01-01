@@ -359,7 +359,10 @@ PSID._has_sides(control::RECurrentControlD) =
 
 function _find_voltage_sides(control::RECurrentControlD, V)
     dip, block = PSY.get_Vdip_lim(control), get_V_blk_lim(control)
-    return (is_dip = V < dip.min || V > dip.max, is_out = V <= block.min || V >= block.max)
+    return (
+        is_dip = _is_enabled(dip) && (V < dip.min || V > dip.max),
+        is_out = _is_enabled(block) && (V <= block.min || V >= block.max),
+    )
 end
 
 function PSID._get_margins(control::RECurrentControlD, (; V), _)

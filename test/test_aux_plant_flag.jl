@@ -152,9 +152,9 @@ end
     droop = (; Freq_Flag = true, D_dn = -20.0, D_up = -10.0)
     dn, up = plant_warnings(; active = droop)
     @test contains(dn, "Device $REGC: D_dn = -20.0")
-    @test contains(dn, "lowers its power at a low frequency and does not respond to a high")
+    @test contains(dn, "raises its power at a high frequency")
     @test contains(up, "D_up = -10.0")
-    @test contains(up, "raises its power at a high frequency and does not respond to a low")
+    @test contains(up, "lowers its power at a low frequency")
     @test isempty(plant_warnings(; active = (; droop..., Freq_Flag = false)))
     @test isempty(plant_warnings(; active = (; droop..., D_dn = 20.0, D_up = 0.0)))
     @test contains(

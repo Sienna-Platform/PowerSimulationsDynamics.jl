@@ -719,6 +719,18 @@ end
     @test Ip[end] ≈ 0.4 / V[end] atol = 1e-3
 end
 
+@testset "REEC_D: limits of -1 and 2 disable a part at each voltage" begin
+    disabled, enabled = (min = -1.0, max = 2.0), (min = 0.9, max = 1.1)
+    for (Vdip_lim, V_blk_lim) in ((enabled, disabled), (disabled, enabled)), V in (2.0, 2.5)
+        control = reec_controls(reec_parameters(; Vdip_lim, V_blk_lim)).inner_control
+        commands = (Iq_bl = 0.3, Ip_cmd = 0.6, Ip_max = 0.7, I_icv = 0.2, P_ord = 0.5)
+        measured = (; V, get_commands = () -> commands)
+        logic = PSID._find_sides(control, measured, VoltageLogic(), 1.0)
+        @test logic.is_dip == (Vdip_lim == enabled)
+        @test logic.is_blocked == (V_blk_lim == enabled)
+    end
+end
+
 @testset "REEC_D: a new dip ends a hold, and blocking wins over all" begin
     p = reec_parameters(; T_hld = 0.1, T_hld2 = 0.2, V_blk_lim = (min = 0.5, max = 1.3))
     control = reec_controls(reec_parameters(; p..., Vdip_lim = (min = 0.9, max = 1.1)))
