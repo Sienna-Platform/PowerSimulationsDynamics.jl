@@ -175,7 +175,7 @@ end
     # A dead island adds only its own modes to those of the live one.
     modes, own_modes = map((whole, alone)) do sim
         operating_point = get_final_operating_point(sim)
-        return small_signal_analysis(sim; operating_point).eigenvalues
+        return get_eigenvalues(small_signal_analysis(sim; operating_point))
     end
     @test all(isfinite, modes)
     @test all(λ -> minimum(abs, modes .- λ) < 1e-3 * max(1.0, abs(λ)), own_modes)
