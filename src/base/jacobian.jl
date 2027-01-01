@@ -17,7 +17,8 @@ end
 # This version of the function is type unstable should only be used for non-critial ops
 function (J::JacobianFunctionWrapper{NoDelays})(x::AbstractVector{Float64})
     J.x .= x
-    return J.Jf(J.Jv, x, nothing, REST_TIME)
+    J.Jf(J.Jv, x, nothing, REST_TIME)
+    return J.Jv
 end
 
 function (J::JacobianFunctionWrapper{NoDelays})(

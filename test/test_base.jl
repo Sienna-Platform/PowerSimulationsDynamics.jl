@@ -759,6 +759,10 @@ end
         jac(test_JM, test_x, 0, 0)
         @test test_JM == jac.Jv
 
+        # Without a matrix, the result is the matrix of the wrapper
+        @test jac(test_x) === jac.Jv
+        @test jac.Jv == test_JM
+
         # DAE Jacobian
         test_x = deepcopy(jac.x)
         test_dx = similar(jac.x)
