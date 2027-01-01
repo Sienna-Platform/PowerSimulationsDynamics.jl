@@ -26,9 +26,9 @@ outputs = [ControlOutput("BUS 2", :Vm), ControlOutput("generator-102-1", :ω)]
 model = linearize(sim; inputs, outputs)
 ```
 
-The rows of `model.B` follow `model.states`, and its columns follow `model.inputs`.
-The rows of `model.C` follow `model.outputs`.
-`model.operating_point` has the values `x` of the states and `y` of the outputs, to which the changes ``\Delta x`` and ``\Delta y`` add.
+The rows of `get_input_matrix(model)` follow `get_states(model)`, and its columns follow `get_inputs(model)`.
+The rows of `get_output_matrix(model)` follow `get_outputs(model)`.
+`get_operating_point(model)` has the values `x` of the states and `y` of the outputs, to which the changes ``\Delta x`` and ``\Delta y`` add.
 
 For several devices, make the lists from tuples of a name and a signal.
 This model of another system has the voltage reference and the speed of every generator:
@@ -65,7 +65,7 @@ See [After a Run](@ref).
 
 ```julia
 using LinearAlgebra
-eigvals(model.A)
+eigvals(get_state_matrix(model))
 ```
 
 ```raw

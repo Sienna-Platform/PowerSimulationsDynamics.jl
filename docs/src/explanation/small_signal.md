@@ -142,5 +142,5 @@ The limiter check compares the slopes on both sides of the operating point, so i
 
 A block with a time constant of zero is algebraic, and the model eliminates it.
 A block with a numerator and no lag, for example `IEEEST` with `A1 = A2 = 0` and `A5` above zero, ties some of its states to its input, and the model eliminates these too.
-So `model.states` can have fewer states than the devices.
+So `get_states(model)` can have fewer states than the devices.
 If the system has no model of this form, [`linearize`](@ref) throws an error that names the variables that its equations do not determine.
