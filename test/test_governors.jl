@@ -711,7 +711,10 @@ end
         names = keys(PSID.get_global_index(only(PSID.get_dynamic_injectors(sim.inputs))))
         @test (:x_g10 in names) ==
               (get(changes, :A_set, 0.01) > 0.0 < get(changes, :Ka, 0.0))
-        return sort(small_signal_analysis(sim).eigenvalues; by = v -> (real(v), imag(v)))
+        return sort(
+            get_eigenvalues(small_signal_analysis(sim));
+            by = v -> (real(v), imag(v)),
+        )
     end
     free = analyze()
     @test analyze(; Ka = 10.0, A_set = 0.0) == free
