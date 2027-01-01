@@ -1000,7 +1000,7 @@ end
 ) in GFM_SOLVERS
     outers = (outer_control_nopll(), detailed_inertia())
     sims = map(outer -> gfm_simulation(detailed_case(outer); model), outers)
-    eigenvalues = map(sim -> small_signal_analysis(sim).eigenvalues, sims)
+    eigenvalues = map(sim -> get_eigenvalues(small_signal_analysis(sim)), sims)
     for value in eigenvalues[1]
         @test minimum(abs, eigenvalues[2] .- value) < 1e-6 * max(1.0, abs(value))
     end
@@ -1030,7 +1030,7 @@ end
     sys = detailed_case(detailed_swing(; wFlag); estimator)
     sim = gfm_simulation(sys)
     @test gfm_start_residual(sim) < 1e-8
-    @test small_signal_analysis(sim).stable
+    @test is_stable(small_signal_analysis(sim))
     P0 = PSID.get_setpoints(sim)[GFM]["P_ref"]
     # At rest the droop gives (ω_ref - 1) / mp.
     change = ControlReferenceChange(0.1, gfm_unit(sys), :ω_ref, 1.0 + 0.1 * mp)

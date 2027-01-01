@@ -735,7 +735,7 @@ end
 ) in GFM_SOLVERS
     outers = (outer_control_droop(), detailed_droop())
     sims = map(outer -> gfm_simulation(detailed_case(outer); model), outers)
-    eigenvalues = map(sim -> small_signal_analysis(sim).eigenvalues, sims)
+    eigenvalues = map(sim -> get_eigenvalues(small_signal_analysis(sim)), sims)
     # The four limit controllers add modes at -1000.
     @test length(eigenvalues[2]) == length(eigenvalues[1]) + 4
     for value in eigenvalues[1]
@@ -768,7 +768,7 @@ end
         sys = detailed_case(detailed_droop(; QVFlag, limits...))
         sim = gfm_simulation(sys)
         @test gfm_start_residual(sim) < 1e-8
-        @test small_signal_analysis(sim).stable
+        @test is_stable(small_signal_analysis(sim))
         value = PSID.get_setpoints(sim)[GFM][string(signal)]
         change = ControlReferenceChange(0.1, gfm_unit(sys), signal, value + step)
         res = run_gfm(sys, change; tspan = (0.0, 20.0))

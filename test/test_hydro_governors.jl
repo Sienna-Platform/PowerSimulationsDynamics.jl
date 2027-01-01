@@ -44,7 +44,7 @@ end
     sim = threebus_simulation(sys)
     @test sim.status == PSID.BUILT
     @test start_residual(sim) < 1e-9
-    @test small_signal_analysis(sim).stable
+    @test is_stable(small_signal_analysis(sim))
     # The start of the simulation above gives the reference to the governor
     device = get_component(DynamicGenerator, sys, HYDRO_UNIT)
     P_ref = PSY.get_P_ref(PSY.get_turbine_governor_dynamics(device))

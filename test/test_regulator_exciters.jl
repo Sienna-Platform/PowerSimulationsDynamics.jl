@@ -18,7 +18,7 @@ integral_gain(avr::REXS) = PSY.get_K_vi(avr)
     sim = threebus_simulation(threebus_case("HYGOV"; exciter = _ -> avr); model)
     @test sim.status == PSID.BUILT
     @test start_residual(sim) < 1e-9
-    @test small_signal_analysis(sim).stable
+    @test is_stable(small_signal_analysis(sim))
     @test execute!(sim, solver; abstol = 1e-8, reltol = 1e-7, saveat = 0.05) ==
           PSID.SIMULATION_FINALIZED
     results = read_results(sim)

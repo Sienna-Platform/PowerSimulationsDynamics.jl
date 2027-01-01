@@ -112,7 +112,7 @@ end
         sim = regc_simulation(sys; model)
         start = read_initial_conditions(sim)[REGC]
         @test start[:pr_flt] ≈ u.P atol = 1e-8
-        @test small_signal_analysis(sim).stable
+        @test is_stable(small_signal_analysis(sim))
     end
     for kind in kinds
         test_regc_reference(name, sys, p, kind, s, u)
@@ -179,7 +179,7 @@ end
         value = getfield(wrapper, signal)[] + 0.02
         x0 = PSID.get_initial_conditions(sim)
         @test maximum(abs, PSID.get_solution(run_regc(sys)).u[end] .- x0) < 1e-7
-        @test small_signal_analysis(sim).stable
+        @test is_stable(small_signal_analysis(sim))
         unit = get_component(PSY.DynamicInverter, sys, REGC)
         return regc_series(
             run_regc(sys, [ControlReferenceChange(0.1, unit, signal, value)]),
