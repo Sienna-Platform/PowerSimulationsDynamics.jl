@@ -12,6 +12,7 @@ plant_parameters(; active = (;), reactive = (;)) = (
         K_pg = 0.5,
         K_ig = 2.0,
         T_p = 0.05,
+        T_freq = 0.02,
         fdbd_pnts = (-0.0005, 0.0005),
         fe_lim = (min = -0.5, max = 0.5),
         P_lim = (min = -1.0, max = 1.0),
@@ -170,7 +171,7 @@ function reec_plant(c, V, I, p, u)
     dθ_f = 0.0
     P_ref, Q_ref = u.P, p.Q_Flag && !p.V_Flag ? u.V : u.Q
     if a.Plant_Flag && a.Freq_Flag
-        dθ_f = angle(V * cis(-θ_f)) / 0.02
+        dθ_f = angle(V * cis(-θ_f)) / a.T_freq
         Δω = plant_dead_band(-dθ_f / REGC_W0, a.fdbd_pnts)
         error = u.P + (Δω < 0.0 ? a.D_dn : a.D_up) * Δω - P_f
         y, dx = plant_pi(regc_bound(error, a.fe_lim...), x_P, a.K_pg, a.K_ig, a.P_lim)

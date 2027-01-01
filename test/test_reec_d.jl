@@ -127,6 +127,8 @@ const REEC_PLANTS = (
     ),
     "plant control of P, power factor" =>
         (; plant = plant_parameters(; active = (; Freq_Flag = true)), PF_Flag = true),
+    "plant control of P, slow frequency measurement" =>
+        (; plant = plant_parameters(; active = (; Freq_Flag = true, T_freq = 0.1))),
 )
 with_plant(options) = reec_parameters(; plant = plant_parameters(), options...)
 
@@ -172,7 +174,7 @@ end
     P,
 ) in zip(
     REEC_PLANTS,
-    (0.7, -0.6, 0.7, -0.6, 0.7),
+    (0.7, -0.6, 0.7, -0.6, 0.7, -0.6),
 )
     p = with_plant(options)
     # With two integrators that come to their limits, as in the cases above

@@ -31,7 +31,7 @@ _get_measurement_time(::PSY.PowerSystemStabilizerDynamics) = FREQUENCY_MEASUREME
 _get_measurement_time(::PSY.ActivePowerControl) = FREQUENCY_MEASUREMENT_TIME
 _get_measurement_time(pss::Union{PSY.IEEEST, PSY.PSS2A, PSY.PSS2B, PSY.PSS2C}) =
     PSY.get_T_freq(pss)
-_get_measurement_time(control::PSY.ActiveRenewableControllerAB) = PSY.get_T_freq(control)
+_get_measurement_time(control::PlantActiveControl) = PSY.get_T_freq(control)
 # Only a DERA without a droop can have a `Trf` of zero, and the frequency has no effect on it.
 _get_measurement_time(dera::PSY.AggregateDistributedGenerationA) =
     PSY.get_Trf(dera) > 0.0 ? PSY.get_Trf(dera) : FREQUENCY_MEASUREMENT_TIME
