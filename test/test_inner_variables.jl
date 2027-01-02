@@ -102,7 +102,8 @@ end
     rates = zero(ode)
     PSID.mdl_tg_ode!(x[range], rates, inner_vars, 1.0, unit, nothing, 0.0)
     tg = PSY.get_turbine_governor_dynamics(unit)
-    ix = PSID.get_local_state_ix(unit, typeof(tg))
+    # A disabled state has the index zero.
+    ix = filter(!iszero, PSID.get_local_state_ix(unit, typeof(tg)))
     @test rates[ix] ≈ ode[ix] atol = 1e-10
 end
 
