@@ -216,8 +216,8 @@ as the start of the solution. If a fault clears now, this is the voltage before 
 `voltages_before_fault` get values for the connected buses too, for a fault that clears later.
 
 A capacitance starts without charge. But a load with constant power or current has no current at zero
-voltage, and it can get its power through a bus with a capacitance. So with such a load, each
-capacitance of the connected buses starts with this voltage too.
+voltage, and it can get its power through a bus with a capacitance. So each capacitance that the
+connected buses join to such a load starts with this voltage too.
 """
 function _start_connected_voltages!(
     integrator,
@@ -228,7 +228,10 @@ function _start_connected_voltages!(
     connected = get_network_islands(inputs).connected_buses
     isempty(connected) && return
     DAE_vector = get_DAE_vector(inputs)
-    has_charge = any(_needs_voltage, _get_island_loads(inputs, connected))
+    arcs = _get_connections(inputs, get_network_islands(inputs).largest)
+    areas = _join_buses(get_bus_count(inputs), filter(arc -> arc ⊆ connected, arcs))
+    loads = filter(_needs_voltage, _get_island_loads(inputs, connected))
+    charged = Set(areas[get_bus_ix(load)] for load in loads)
     _spread_voltages!(voltages_before_fault, inputs, connected)
     voltages = if has_cleared
         voltages_before_fault
@@ -236,7 +239,7 @@ function _start_connected_voltages!(
         _spread_voltages!(x[get_bus_range(inputs)], inputs, connected)
     end
     for bus in connected, ix in _get_voltage_ix(inputs, bus)
-        DAE_vector[ix] && !has_charge || (x[ix] = voltages[ix])
+        DAE_vector[ix] && !(areas[bus] in charged) || (x[ix] = voltages[ix])
     end
     return
 end
@@ -387,7 +390,7 @@ function _warn_connected_islands(integrator, before::Vector{Int}, is_first_pass:
         (allequal(pair) || any(k -> roles[k] == NEEDS_SOURCE, pair)) && continue
         # The first bus is always in the first island.
         ends = before[i] == first(pair) ? (i, j) : (j, i)
-        if difference(ends) > difference(get(connections, pair, (i, i)))
+        if !haskey(connections, pair) || difference(ends) > difference(connections[pair])
             connections[pair] = ends
         end
     end

@@ -523,7 +523,7 @@ An event on a device or a bus of a dead island has no effect there, and it gives
 Its change counts when the island connects again, but that of a [`PerturbState`](@ref) does not.
 
 A capacitance starts without charge after the connection.
-If one of the connected buses has a constant power or constant current load, all their capacitances start at the voltage of the nearest live bus, because these loads have no solution at zero voltage.
+But in an area with a constant power or constant current load, all the capacitances start at the voltage of the nearest live bus, because these loads have no solution at zero voltage.
 
 [`small_signal_analysis`](@ref) with an `operating_point` after the split gives the modes of the live islands.
 Each differential state of a dead island adds a stable mode of its own.

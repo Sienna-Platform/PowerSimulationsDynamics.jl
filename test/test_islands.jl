@@ -267,6 +267,32 @@ end
     end
 end
 
+@testset "A capacitance starts without charge beside another dead area, $model, $options" for (
+    model,
+    solver,
+    options,
+) in ISLAND_SETUPS
+    sys = build_radial_buses(; charging = 0.05)
+    add_island_load!(sys, "impedance", 13, 0.2)
+    # This load needs a voltage at its start, but it gets no power through the buses 12 and 13.
+    add_island_load!(sys, "power", 7, 0.1; kind = :constant)
+    events = [
+        dead_bus_events(sys)
+        open_ties(sys, SPLIT_TIME, (9, 12))
+        close_ties(sys, 1.0, (6, 7), (9, 12))
+    ]
+    dynamic_branches = ["radial-13"]
+    res = read_results(
+        run_islands(sys, events; model, solver, dynamic_branches, options...),
+    )
+    for bus in (12, 13)
+        ts, V = get_voltage_magnitude_series(res, bus; unique_timestamps = false)
+        @test count(==(1.0), ts) == 2
+        @test V[findlast(==(1.0), ts)] < 1e-6
+        @test last(V) > 0.9
+    end
+end
+
 @testset "A load too large for the connection stops the run with the name of its island" begin
     sys = build_radial_buses((12, 13, 14); charging = 0.05)
     load = add_island_load!(sys, "load", 14, 0.2; kind = :constant)
@@ -754,6 +780,24 @@ end
     log = event_log(run_islands(sys, dead; model, solver))
     @test occursin("the island of the bus 7 has no connected source", log)
     @test !occursin("joins two islands", log)
+end
+
+@testset "A connection between equal voltages gives a warning" begin
+    sys = build_two_areas()
+    sim = event_simulation(MassMatrixModel, sys, PSID.Perturbation[])
+    u = copy(sim.x0_init)
+    n = PSID.get_bus_count(sim.inputs)
+    u[1:n] .= 1.0
+    u[(n + 1):(2n)] .= 0.0
+    lookup = PSID.get_lookup(sim.inputs)
+    before = ones(Int, n)
+    foreach(bus -> before[lookup[bus]] = 2, SECOND_AREA)
+    integrator = (; p = sim.inputs, u, t = 1.0, tprev = 1.0)
+    @test_logs (:warn, r"joins two islands.* by 0\.0 degrees") PSID._warn_connected_islands(
+        integrator,
+        before,
+        false,
+    )
 end
 
 @testset "An island of loads without a unit at the start" begin
