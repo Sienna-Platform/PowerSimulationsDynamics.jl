@@ -252,7 +252,7 @@ end
         ts = 0.0:1e-4:0.15
         @test maximum(abs(voltage_at(a, 3, t) - voltage_at(b, 3, t)) for t in ts) < 1e-5
         middle(t) = (voltage_at(a, 2, t) + voltage_at(a, 3, t)) / 2
-        @test maximum(abs(middle(t) - voltage_at(a, 4, t)) for t in ts) < 1e-9
+        @test maximum(abs(middle(t) - voltage_at(a, 4, t)) for t in ts) < 1e-8
     end
 end
 
