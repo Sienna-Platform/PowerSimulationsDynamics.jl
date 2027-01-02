@@ -29,6 +29,7 @@ makedocs(;
             "OMIB" => "tutorials/generated_tutorial_omib.md",
             "Dynamic Lines Simulation" => "tutorials/generated_tutorial_dynamic_lines.md",
             "Inverter Modeling" => "tutorials/generated_tutorial_inverter_modeling.md",
+            "Current Limiters" => "tutorials/generated_tutorial_current_limiters.md",
             "240 WECC solver comparison" => "tutorials/generated_tutorial_240bus.md",
             "Small-Signal Stability with Load Growth" => "tutorials/generated_tutorial_load_growth.md",
             "Stabilizer Tuning" => "tutorials/generated_tutorial_pss_tuning.md",

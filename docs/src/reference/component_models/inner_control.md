@@ -55,10 +55,36 @@ i_{d,\text{cv}} + ji_{q,\text{cv}} = (i_{r,\text{cv}} + ji_{i,\text{cv}})e^{-j\d
 \end{align*}
 ```
 
+### Output Current Limiters
+
+The `current_limitation` of a `DynamicInverter` acts on the current reference (1i)-(1j), before the current controller.
+In these equations ``i^\text{ref} = i_{d,\text{cv}}^{\text{ref}} + ji_{q,\text{cv}}^{\text{ref}}`` is the reference of the voltage controller, and ``i^\text{lim}`` is the one that the current controller follows.
+
+| Limiter                                                     | Limited reference ``i^\text{lim}``                                                                             | Term that (1a)-(1b) subtract                                    |
+|:----------------------------------------------------------- |:-------------------------------------------------------------------------------------------------------------- |:--------------------------------------------------------------- |
+| [`PowerSystems.InstantaneousOutputCurrentLimiter`](@extref) | ``\text{clamp}(i_d^\text{ref}, \pm I_{d,\text{max}}) + j\,\text{clamp}(i_q^\text{ref}, \pm I_{q,\text{max}})`` | None                                                            |
+| [`PowerSystems.MagnitudeOutputCurrentLimiter`](@extref)     | ``\rho\, i^\text{ref}``, with ``\rho = \min(1, I_\text{max} / \lvert i^\text{ref} \rvert)``                    | None                                                            |
+| [`PowerSystems.SaturationOutputCurrentLimiter`](@extref)    | ``\rho\, i^\text{ref}``                                                                                        | ``k_w (i^\text{ref} - i^\text{lim})``                           |
+| [`PowerSystems.HybridOutputCurrentLimiter`](@extref)        | ``\rho\, i^\text{ref}``                                                                                        | ``(r_v + j\omega_\text{olc} l_v)(i^\text{ref} - i^\text{lim})`` |
+| [`PowerSystems.PriorityOutputCurrentLimiter`](@extref)      | ``I_\text{max} e^{j\phi_I}`` at the limit                                                                      | At the limit, the integrators stop: see equation (1o)           |
+
+The real part of the last column goes to ``\dot{\xi}_d`` and the imaginary part to ``\dot{\xi}_q``.
+
+  - The limiters without a term have no anti-windup: the integrators ``\xi_d`` and ``\xi_q`` grow during a fault, and the inverter can stay at its limit after it.
+  - ``r_v`` and ``l_v`` here are fields of the limiter, and not those of `VoltageModeControl`.
+    At the limit they act as a virtual impedance for the part of the current that the limiter cuts.
+    `SaturationOutputCurrentLimiter` is the case with a resistance ``k_w`` only.
+  - The limit holds for the reference.
+    The current of the converter follows it through the current controller, so it can pass the limit for a short time.
+  - The build fails if the current at the power flow solution is above the limit.
+  - Only `VoltageModeControl` uses a limiter.
+    With a `CurrentModeControl` or a `RECurrentControlB`, the build gives a warning and the simulation ignores it.
+
+[Current Limiters of a Grid-Forming Inverter](@ref) compares them in a fault.
+
 ### Priority Output Current Limiter [`PowerSystems.PriorityOutputCurrentLimiter`](@extref)
 
-A current limiter of the inverter acts on the current reference (1i)-(1j), before the current controller.
-This one keeps the magnitude ``I_\text{max}`` and takes a fixed angle ``\phi_I``, measured from the ``d`` axis ([arXiv 2607.09058](https://arxiv.org/pdf/2607.09058), equation 5).
+This limiter keeps the magnitude ``I_\text{max}`` and takes a fixed angle ``\phi_I``, measured from the ``d`` axis ([arXiv 2607.09058](https://arxiv.org/pdf/2607.09058), equation 5).
 At the limit it also stops the integrators ``\xi_d`` and ``\xi_q``:
 
 ```math
@@ -89,8 +115,6 @@ At the limit it also stops the integrators ``\xi_d`` and ``\xi_q``:
   - In some faults, a small change of the data gives a very different result.
   - The build fails if the current at the power flow solution is not below ``0.999 I_\text{max}``.
   - The build fails if the filter has no state for the capacitor voltage: with a ``c_f`` of zero, or with `is_filter_differential` set to zero in the `ext` of the `LCLFilter`.
-  - Only `VoltageModeControl` uses a limiter.
-    With a `CurrentModeControl` or a `RECurrentControlB`, the build gives a warning and the simulation ignores it.
 
 ## Current Mode Controller [`PowerSystems.CurrentModeControl`](@extref)
 
