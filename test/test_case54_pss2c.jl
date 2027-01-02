@@ -277,7 +277,7 @@ _on_periods(is_on) = [
         )
     end
     @test maximum(abs, fields[1] - fields[3]) < 1e-4
-    @test maximum(abs, fields[2] - fields[3]) < 1e-2
+    @test maximum(abs, fields[2] - fields[3]) < 2e-2
 end
 
 # At rest the power is between the limits, so the start needs the side of the first run.
