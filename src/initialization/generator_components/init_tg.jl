@@ -586,7 +586,7 @@ function initialize_tg!(
     V_min, V_max = PSY.get_valve_position_limits(tg)
     base_ratio = _turbine_base_ratio(tg, PSY.get_base_power(dynamic_device))
     Pm0 = base_ratio * inner_vars[τm_var]
-    Pe0 = base_ratio * inner_vars[τe_var]
+    Pe0 = base_ratio * inner_vars[Pe_var]
     fuel = Pm0 / PSY.get_K_turb(tg)
     valve = fuel + PSY.get_Wf_nl(tg)
     check_start_limits(
@@ -703,7 +703,7 @@ function initialize_tg!(
     )
     gate = _get_gate(curve, opening)
     check_start_limits(dynamic_device, "gate", gate, PSY.get_G_lim(tg))
-    P_ref, control_states = _start_hydro_control(tg, gate, ratio * inner_vars[τe_var])
+    P_ref, control_states = _start_hydro_control(tg, gate, ratio * inner_vars[Pe_var])
     PSY.set_P_ref!(tg, P_ref)
     set_P_ref(dynamic_device, P_ref)
     device_states[get_local_state_ix(dynamic_device, TG)] .=

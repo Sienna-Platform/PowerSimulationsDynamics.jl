@@ -447,6 +447,7 @@ P_m &= A_t h (x_{flow} - q_{nl}) - D_{turb} \Delta\omega \, x_{gate} \\
 
   - The points (0, 0) and (1, 1) are added if they are not in the curve. An empty curve is a straight line.
   - The governor is in per unit of `T_rate`, in MW. With `T_rate = 0`, it uses the base power of the machine, so ``c = 1``.
+  - ``P_{\text{elec}}`` in the controls below is the electrical power at the terminals, per unit of the machine.
   - `Tw`, `At`, `h0` and the gain of the servo must be positive.
   - The dead band `db` applies to ``\Delta\omega`` in the controls below. The dead band of the gate is not in the models.
 
@@ -456,7 +457,7 @@ With `PID_Flag = true`, a PID control acts on the error of the speed and the dro
 
 ```math
 \begin{align}
-T_t \dot{x}_{pe} &= c \, \tau_e - x_{pe} \tag{15a} \\
+T_t \dot{x}_{pe} &= c \, P_{\text{elec}} - x_{pe} \tag{15a} \\
 T_d \dot{x}_{in} &= P_{ref} - \Delta\omega - R_{gate} y - R_{elec} x_{pe} - x_{in} \tag{15b} \\
 \dot{x}_{int} &= K_i x_{in} \tag{15c} \\
 T_f \dot{x}_{der} &= x_{in} - x_{der} \tag{15d} \\
@@ -494,7 +495,7 @@ A control with four lead-lags in series and an integrator:
 
 ```math
 \begin{align}
-T_t \dot{x}_{pe} &= c \, \tau_e - x_{pe} \tag{18a} \\
+T_t \dot{x}_{pe} &= c \, P_{\text{elec}} - x_{pe} \tag{18a} \\
 T_d \dot{x}_{in} &= \Delta\omega - x_{in} \tag{18b} \\
 \dot{x}_{int} &= K_i (P_{ref} - y_4 - R \, s) \tag{18c} \\
 T_{2k} \dot{x}_{ll,k} &= \left(1 - \frac{T_{2k-1}}{T_{2k}}\right) y_{k-1} - x_{ll,k} \tag{18d} \\

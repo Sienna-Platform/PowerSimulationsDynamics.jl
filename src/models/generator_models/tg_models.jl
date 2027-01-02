@@ -1132,7 +1132,7 @@ function mdl_tg_ode!(
     Δω = _filtered_speed(tg, ω - 1.0)
     V_min, V_max = PSY.get_valve_position_limits(tg)
     base_ratio = _turbine_base_ratio(tg, PSY.get_base_power(device))
-    dPe = base_ratio * inner_vars[τe_var] - Pe
+    dPe = base_ratio * inner_vars[Pe_var] - Pe
 
     # Smallest of the three fuel signals
     fsr, speed_error, load_error, dx_g1 = _select_fuel(
@@ -1345,7 +1345,7 @@ function mdl_tg_ode!(
         gate,
         get_P_ref(device),
         deadband_function(Δω, -PSY.get_db(tg), PSY.get_db(tg)),
-        ratio * inner_vars[τe_var],
+        ratio * inner_vars[Pe_var],
     )
     speed, dx_servo =
         low_pass_nonwindup_mass_matrix(

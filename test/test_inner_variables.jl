@@ -5,6 +5,7 @@ the model depends only on the states and not on the evaluation before it.
 
 include(joinpath(TEST_FILES_DIR, "utils/input_cases.jl"))
 include(joinpath(TEST_FILES_DIR, "utils/governor_diagrams.jl"))
+include(joinpath(TEST_FILES_DIR, "utils/generator_cases.jl"))
 
 const TORQUE_MACHINES = Dict(
     "OneDOneQMachine" => machine_oneDoneQ,
@@ -36,6 +37,9 @@ const TORQUE_CONTROLS = Dict(
         ),
     "GGOV1" => () -> (tg = tg_ggov1(),),
     "GGOV1 with its acceleration limiter" => () -> (tg = tg_ggov1(; Ka = 10.0),),
+    "GGOV3" => () -> (tg = tg_ggov3(),),
+    "HYG3" => () -> (tg = tg_hyg3(; R_elec = 0.05, Tt = 0.5),),
+    "HYGOVR" => () -> (tg = tg_hygovr(; Tt = 0.5),),
     "IEEEST" => () -> (pss = pss_input(; input_code = 3, A1 = 0.05, A3 = 0.05),),
     "PSS2A" => () -> (pss = PSY.PSS2A(; DUAL_INPUT_PSS...),),
     "PSS2B" => () -> (pss = PSY.PSS2B(; DUAL_INPUT_PSS..., PSS2B_DATA...),),
