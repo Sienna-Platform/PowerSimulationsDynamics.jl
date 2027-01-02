@@ -75,6 +75,30 @@ end
     @test inner_vars[controls] ≈ values rtol = 1e-12
 end
 
+@testset "$control measures the power at the terminals" for (control, data) in
+                                                            TORQUE_CONTROLS
+    controls = data()
+    haskey(controls, :tg) || continue
+    # The armature loss and the speed make the torque different from the power
+    machine = machine_genrou()
+    PSY.set_R!(machine, 0.02)
+    sim = input_simulation(build_controls_case(; machine, controls...))
+    unit = only(PSID.get_dynamic_injectors(sim.inputs))
+    range, bus = PSID.get_ix_range(unit), PSID.get_bus_ix(unit)
+    x = sim.x0_init .+ 1e-3
+    (; ode, current) = PSID._evaluate_device(unit, sim.inputs, x)
+    V = x[[bus, bus + PSID.get_bus_count(sim.inputs)]]
+    # With the power of the network alone, the governor has the same rates
+    inner_vars = fill(NaN, PSID.GEN_INNER_VARS_SIZE)
+    inner_vars[PSID.Pe_var] =
+        V' * current * PSID.get_system_base_power(unit) / PSY.get_base_power(unit)
+    rates = zero(ode)
+    PSID.mdl_tg_ode!(x[range], rates, inner_vars, 1.0, unit, nothing, 0.0)
+    tg = PSY.get_turbine_governor_dynamics(unit)
+    ix = PSID.get_local_state_ix(unit, typeof(tg))
+    @test rates[ix] ≈ ode[ix] atol = 1e-10
+end
+
 @testset "Test the electric torque of the classic machine" begin
     # The classic machine has no field winding, so it has no AVR and no stabilizer
     for governor in ("DEGOV1", "PIDGOV", "WPIDHY")
