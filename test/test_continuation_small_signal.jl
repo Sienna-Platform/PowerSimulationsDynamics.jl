@@ -422,6 +422,9 @@ end
     @test margin ≈ 213.3 atol = 1e-2
     @test real(mode.eigenvalue) > 0
     @test count <= 30
+    # A mode that is already at the limit at the last good point
+    margin, _, _ = search_margin(x -> make_output(5e-7 + 1e-7 * x + 5.0im))
+    @test 0.0 <= margin <= 5.0
     # No eigenvalues between the two points
     gap(x) =
         if 200.0 < x < 240.0

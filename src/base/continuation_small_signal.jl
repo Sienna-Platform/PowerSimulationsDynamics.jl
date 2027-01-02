@@ -396,8 +396,9 @@ function _find_margin(analyze, transfers, outputs, min_damping)
     bisect = false
     while high - low > MARGIN_TOLERANCE
         width = high - low
-        # False position, or the middle if the last one did not halve the distance of the ends
-        transfer = if bisect || !isfinite(f_low)
+        # False position, or the middle if the last one did not halve the distance of the ends. Both
+        # ends can be below zero, because a good point can be below it by the tolerance.
+        transfer = if bisect || !isfinite(f_low) || f_low <= 0
             (low + high) / 2
         else
             (low * f_high - high * f_low) / (f_high - f_low)
