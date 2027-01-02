@@ -21,4 +21,5 @@ These are the units of a [`ControlInput`](@ref), a [`ControlOutput`](@ref) and t
 For `IEEETurbineGov1` it is a valve position: the power divided by `K1 + K3 + K5 + K7`.
 `GeneralGovModel` compares it with the speed too: it is the droop signal of `Rselect` times the droop `R`, on the rating of the turbine.
 Its [Acceleration Limiter](@ref) is not in the linear model, but a simulation with a small step of `:P_ref` has it.
-The angle `:θ` is in the network frame, which turns at the frequency of the system.
+The angle `:θ` is in the network frame, which turns at the speed that `frequency_reference` gives.
+See [Speed of the Network Frame](@ref).

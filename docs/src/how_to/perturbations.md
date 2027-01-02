@@ -6,12 +6,14 @@ See [Perturbations](@ref) for the complete list, and [Events during a Simulation
 
 ## Trip a Branch
 
-This system has two buses and a line with two circuits:
+This network has two buses and a line with two circuits.
+A simulation also needs the units and loads of your case:
 
 ```julia
 using PowerSimulationsDynamics
 using PowerSystems
 using PowerSystems: @u_str
+using Sundials
 
 buses = [
     ACBus(;

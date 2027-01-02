@@ -49,7 +49,7 @@ and make sure the values in the system components match the initial conditions p
 The initial conditions can also be the states of another simulation in the middle of a transient, if they fit the network of the new simulation:
 
   - At the time of an event, `solution(t)` gives the states before the event. Take the states after it with `solution(t; continuity = :right)`.
-  - The new system must already contain the change of the network, such as an open line or a unit that tripped. A unit that tripped must not stay in the system.
+  - The new system must already contain the change of the network, such as an open line or a unit that tripped. A unit that tripped must not stay in the system, and its states must not stay in the vector.
   - The loads that depend on the voltage take the voltage of the power flow as their reference. After a change of the network, such as a generator trip, the power flow of the new system can give another voltage at a bus with a load. The states then do not fit.
 
 The build gives a warning if the states do not satisfy the algebraic equations. It gives the size and the place of the largest residual. The solver can then fail, or give other results.

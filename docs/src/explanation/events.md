@@ -7,7 +7,7 @@ For the calls, see [Apply Perturbations](@ref) and [Start a Perturbation from a 
 
 The simulation stops at the time of the perturbation, applies it, and starts the solver again:
 
-  - The differential states, such as rotor angles, keep their values.
+  - The differential states, such as rotor angles, keep their values. Only a device that trips and an island without a source lose theirs: see [Islands](@ref).
   - The algebraic states, such as the voltages of a network without dynamic branches, are solved again for the new system.
   - The solution keeps two points at that time: the state before the perturbation and the state after it.
     `IDA` with `saveat` and `save_everystep = true` together has the state before it two times, if that time is also in `saveat`.

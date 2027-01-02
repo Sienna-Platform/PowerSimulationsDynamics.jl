@@ -21,6 +21,8 @@ For the modes before the run, build a new simulation.
 For the modes after it, let the run end at rest and use its last states from [`get_final_operating_point`](@ref):
 
 ```julia
+using Sundials
+
 sim = Simulation(
     ResidualModel,
     sys,
