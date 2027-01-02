@@ -22,7 +22,7 @@ function tg_block(tg)
     ]
     inner_vars = zeros(PSID.GEN_INNER_VARS_SIZE)
     inner_vars[PSID.τm_var] = TG_POWER
-    inner_vars[PSID.τe_var] = TG_POWER
+    inner_vars[PSID.Pe_var] = TG_POWER
     states = zeros(length(PSID.get_ix_range(wrapper)))
     static = only(get_components(ThermalStandard, sys))
     op = PSID.get_operating_point(inputs)
@@ -46,7 +46,7 @@ function tg_rates(block, u, inputs, t)
     index = findfirst(==(:ω), PSY.get_states(block.wrapper.device))
     device_states[index] = inputs.ω(t)
     inner_vars = zeros(eltype(u), PSID.GEN_INNER_VARS_SIZE)
-    inner_vars[PSID.τe_var] = inputs.P_e(t)
+    inner_vars[PSID.Pe_var] = inputs.P_e(t)
     PSID.mdl_tg_ode!(device_states, output, inner_vars, 1.0, block.wrapper, nothing, t)
     return output[block.ix], inner_vars[PSID.τm_var] * inputs.ω(t)
 end

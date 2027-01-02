@@ -460,7 +460,7 @@ function initialize_tg!(
     # At rest the speed is 1.0, so a torque is a power. The governor uses the turbine rating
     base_ratio = _turbine_base_ratio(tg, PSY.get_base_power(dynamic_device))
     Pm0 = base_ratio * inner_vars[τm_var]
-    Pe0 = base_ratio * inner_vars[τe_var]
+    Pe0 = base_ratio * inner_vars[Pe_var]
     valve = Pm0 / K_turb + PSY.get_Wf_nl(tg)
     check_start_limits(
         dynamic_device,

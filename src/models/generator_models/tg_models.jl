@@ -929,7 +929,7 @@ function mdl_tg_ode!(
     # The governor is in per unit of the turbine rating
     base_ratio = _turbine_base_ratio(tg, PSY.get_base_power(device))
     _, dPe = low_pass_mass_matrix(
-        base_ratio * inner_vars[τe_var],
+        base_ratio * inner_vars[Pe_var],
         Pe,
         1.0,
         PSY.get_Tpelec(tg),

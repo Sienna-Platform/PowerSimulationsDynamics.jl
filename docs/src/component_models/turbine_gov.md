@@ -322,7 +322,7 @@ Equations checked against public block diagrams.
 
 ```math
 \begin{align}
-T_{pelec} \dot{P}_e &= c \, \tau_e - P_e \tag{12a} \\
+T_{pelec} \dot{P}_e &= c \, P_{\text{elec}} - P_e \tag{12a} \\
 T_{d,gov} \dot{x}_{g1} &= -\left(\frac{K_{d,gov}}{T_{d,gov}} e + x_{g1}\right) \tag{12b} \\
 \dot{x}_{g2} &= \frac{K_{i,gov}}{K_{p,gov}} (f_{sr} - x_{g2}) \tag{12c} \\
 \dot{x}_{g3} &= \text{clamp}\left(\frac{f_{sr} - x_{g3}}{T_{act}}, R_{close}, R_{open}\right) \tag{12d} \\
@@ -361,7 +361,7 @@ The governor is in per unit of the turbine rating `T_rate`, in MW. With `T_rate 
 
   - The integrators (12c) and (12g) follow the selected signal ``f_{sr}``, which prevents windup. With a proportional gain of zero, the integrator takes the error times the integral gain, inside the valve limits.
   - ``P_{ref}`` is the droop signal ``s`` times ``R``. The initialization sets it.
-  - The droop reads the electric torque ``\tau_e`` in place of the electric power. At nominal speed it is the terminal power plus the armature loss.
+  - ``P_{\text{elec}}`` is the electrical power at the terminals, per unit of the machine.
   - The acceleration limiter does not act at rest. See [Acceleration Limiter](@ref).
   - The model has no supervisory control, so `Ki_mw` must be zero and ``x_{g7}`` stays at zero. This gives an eigenvalue of zero.
   - `Rselect = -2`, the droop from the governor output, is not available.
