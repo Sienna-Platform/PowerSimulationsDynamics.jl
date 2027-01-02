@@ -82,7 +82,7 @@ function get_pss_input_signal(
     TG <: PSY.TurbineGovernorDynamics,
     P <: PSY.PowerSystemStabilizerDynamics,
 }
-    return inner_vars[τe_var]
+    return inner_vars[Pe_var]
 end
 
 function get_pss_input_signal(
@@ -372,10 +372,6 @@ function mdl_pss_ode!(
     pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
-    #Obtain external states inputs for component
-    external_ix = get_input_port_ix(dynamic_device, typeof(pss))
-    ω = device_states[external_ix[1]]
-
     #Get Input Signal 1
     u_1 = get_pss_input_signal(
         Val(PSY.get_input_code_1(pss)),
@@ -385,10 +381,6 @@ function mdl_pss_ode!(
         dynamic_device,
     )
 
-    if PSY.get_input_code_1(pss) == 3
-        u_1 = u_1 * ω
-    end
-
     #Get Input Signal 2
     u_2 = get_pss_input_signal(
         Val(PSY.get_input_code_2(pss)),
@@ -397,10 +389,6 @@ function mdl_pss_ode!(
         ω_sys,
         dynamic_device,
     )
-
-    if PSY.get_input_code_2(pss) == 3
-        u_2 = u_2 * ω
-    end
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, PSY.PSS2A)
@@ -544,10 +532,6 @@ function mdl_pss_ode!(
     pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
-    #Obtain external states inputs for component
-    external_ix = get_input_port_ix(dynamic_device, typeof(pss))
-    ω = device_states[external_ix[1]]
-
     #Get Input Signal 1
     u_1 = get_pss_input_signal(
         Val(PSY.get_input_code_1(pss)),
@@ -557,10 +541,6 @@ function mdl_pss_ode!(
         dynamic_device,
     )
 
-    if PSY.get_input_code_1(pss) == 3
-        u_1 = u_1 * ω
-    end
-
     #Get Input Signal 2
     u_2 = get_pss_input_signal(
         Val(PSY.get_input_code_2(pss)),
@@ -569,10 +549,6 @@ function mdl_pss_ode!(
         ω_sys,
         dynamic_device,
     )
-
-    if PSY.get_input_code_2(pss) == 3
-        u_2 = u_2 * ω
-    end
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, PSY.PSS2B)
@@ -727,10 +703,6 @@ function mdl_pss_ode!(
     pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
-    #Obtain external states inputs for component
-    external_ix = get_input_port_ix(dynamic_device, typeof(pss))
-    ω = device_states[external_ix[1]]
-
     #Get Input Signal 1
     u_1 = get_pss_input_signal(
         Val(PSY.get_input_code_1(pss)),
@@ -740,10 +712,6 @@ function mdl_pss_ode!(
         dynamic_device,
     )
 
-    if PSY.get_input_code_1(pss) == 3
-        u_1 = u_1 * ω
-    end
-
     #Get Input Signal 2
     u_2 = get_pss_input_signal(
         Val(PSY.get_input_code_2(pss)),
@@ -752,10 +720,6 @@ function mdl_pss_ode!(
         ω_sys,
         dynamic_device,
     )
-
-    if PSY.get_input_code_2(pss) == 3
-        u_2 = u_2 * ω
-    end
 
     #Obtain indices for component w/r to device
     local_ix = get_local_state_ix(dynamic_device, PSY.PSS2C)
@@ -885,7 +849,7 @@ function mdl_pss_ode!(
         hysteresis_binary_logic = PSY.get_hysteresis_binary_logic(pss)
     elseif PSSON >= 0
         # Without a band between the limits, the output has no memory.
-        hysteresis_binary_logic = inner_vars[τe_var] * ω >= PSSON ? 1.0 : 0.0
+        hysteresis_binary_logic = inner_vars[Pe_var] >= PSSON ? 1.0 : 0.0
     else
         hysteresis_binary_logic = 1.0
     end

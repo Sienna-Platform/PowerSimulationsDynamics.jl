@@ -80,7 +80,7 @@ function dual_input_rates(wrapper, x, u)
     inner_vars = zeros(T, PSID.GEN_INNER_VARS_SIZE)
     device_states[ix] = x
     device_states[only(PSID.get_input_port_ix(wrapper, typeof(pss)))] = 1.0 + u[1]
-    inner_vars[PSID.τe_var] = u[2] / (1.0 + u[1])
+    inner_vars[PSID.Pe_var] = u[2]
     PSID.mdl_pss_ode!(device_states, output, inner_vars, one(T), wrapper, nothing, 0.0)
     return [output[ix]; inner_vars[PSID.V_pss_var]]
 end
@@ -199,4 +199,29 @@ end
         build_controls_case(; pss = pss),
         ConstantFrequency(),
     )
+end
+
+@testset "$name measures the power at the terminals" for (name, build) in (
+    "IEEEST" => () -> pss_input(; input_code = 3),
+    DUAL_INPUT_MODELS...,
+)
+    # The armature loss and the speed make the torque different from the power
+    machine = machine_genrou()
+    PSY.set_R!(machine, 0.02)
+    sim = input_simulation(build_controls_case(; machine, pss = build()))
+    unit = only(PSID.get_dynamic_injectors(sim.inputs))
+    pss = PSY.get_power_system_stabilizer_dynamics(unit)
+    range, bus = PSID.get_ix_range(unit), PSID.get_bus_ix(unit)
+    x = copy(sim.x0_init)
+    x[range[only(PSID.get_input_port_ix(unit, typeof(pss)))]] = 1.05
+    (; inner_vars, current) = evaluate_device(sim, unit, x)
+    V = x[[bus, bus + PSID.get_bus_count(sim.inputs)]]
+    P = V' * current * PSID.get_system_base_power(unit) / PSY.get_base_power(unit)
+    @test PSID.get_pss_input_signal(Val(3), x[range], inner_vars, 1.0, unit) ≈ P atol =
+        1e-10
+    name == "IEEEST" && continue
+    # The washout of the second input is at rest when its state is minus the power
+    row = PSID.get_local_state_ix(unit, typeof(pss))[4]
+    x[range[row]] = -P
+    @test evaluate_device(sim, unit, x).ode[row] ≈ 0.0 atol = 1e-10
 end

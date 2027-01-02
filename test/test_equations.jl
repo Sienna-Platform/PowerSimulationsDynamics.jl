@@ -2780,7 +2780,7 @@ function run_with_turns(turns, times)
     return measured_power(sim, times), Vf
 end
 
-# The PSS2C measures the electric power of the machine, with the losses of its stator
+# Power at the terminals of the unit, which the PSS2C measures
 function measured_power(sim, times)
     wrapper = PSID.get_dynamic_wrapper(sim, "generator-102-1")
     solution = read_results(sim).solution
@@ -2792,9 +2792,12 @@ end
     # The reference turns at given times. It is right if its power is at the limit at these times.
     fine = run_switch_case(limit, 1e-9; PSSOFF = limit)
     P = measured_power(fine, times)
+    P_network =
+        last(get_activepower_series(read_results(fine), "generator-102-1"; dt = times))
+    @test maximum(abs, P - P_network) < 1e-6
     crossings = findall(!iszero, diff(P .>= limit))
     turns = [times[k] + 1e-4 * (limit - P[k]) / (P[k + 1] - P[k]) for k in crossings]
-    @test length(turns) == 3
+    @test length(turns) == 4
     P_reference, Vf_reference = run_with_turns(turns, times)
     far = [all(t -> abs(t - time) > 2e-4, turns) for time in times]
     @test (P_reference .>= limit)[far] == [isodd(count(<(t), turns)) for t in times[far]]
@@ -2808,11 +2811,11 @@ end
 
 @testset "Small signal analysis with the output of a PSS2C, PSSOFF = $PSSOFF" for PSSOFF in
                                                                                   (
-    0.849,
-    0.85,
+    0.839,
+    0.84,
 )
     # The output is off at the start and on at the end of the run
-    sim = run_switch_case(0.85, 1e-6; PSSOFF)
+    sim = run_switch_case(0.84, 1e-6; PSSOFF)
     switch = PSY.get_power_system_stabilizer_dynamics(
         PSID.get_dynamic_wrapper(sim, "generator-102-1"),
     )

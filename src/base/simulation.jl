@@ -440,17 +440,8 @@ function _get_electric_power(wrapper::DynamicWrapper, inputs::SimulationInputs, 
     inner_vars = zeros(GEN_INNER_VARS_SIZE)
     inner_vars[VR_gen_var] = x[bus_ix]
     inner_vars[VI_gen_var] = x[bus_ix + get_bus_count(inputs)]
-    mdl_machine_ode!(
-        states,
-        similar(states),
-        inner_vars,
-        [0.0],
-        [0.0],
-        wrapper,
-        nothing,
-        0.0,
-    )
-    return inner_vars[τe_var] * x[get_global_index(wrapper)[:ω]]
+    _update_inner_vars!(states, states, 1.0, inner_vars, wrapper)
+    return inner_vars[Pe_var]
 end
 
 # Turn the output after an accepted step, so a trial step of the solver cannot turn it.

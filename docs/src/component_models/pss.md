@@ -47,8 +47,8 @@ V_s &= \text{clamp}(y_{out}, \text{Ls}_\text{min}, \text{Ls}_\text{max})
 \end{align*}
 ```
 
-on which ``u`` is the input signal to the PSS, that depends on the flag. Currently, rotor speed, electric torque, mechanical torque and voltage magnitude are supported inputs.
-The electric torque (code 3) is in per unit of the base power of the generator.
+on which ``u`` is the input signal to the PSS, that depends on the flag. Currently, rotor speed, electrical power, mechanical torque and voltage magnitude are supported inputs.
+The electrical power (code 3) is the power at the terminals, in per unit of the base power of the generator.
 
 ## STAB1 PSS [`PowerSystems.STAB1`](@extref)
 
@@ -75,6 +75,8 @@ V_s =  \text{clamp}(y_{out}, -H_{lim}, H_{lim})
 The data gives the ratios ``T_1/T_3`` and ``T_2/T_4``. With ``T_3 = 0`` or ``T_4 = 0`` the lead is zero too, so the block is bypassed. The washout needs ``T > 0``.
 
 ## Stabilizers with two inputs [`PowerSystems.PSS2A`](@extref), [`PowerSystems.PSS2B`](@extref) and [`PowerSystems.PSS2C`](@extref)
+
+The input code 3 and the output switch of `PSS2C` use the electrical power at the terminals, in per unit of the base power of the generator.
 
 A time constant of zero bypasses a block:
 

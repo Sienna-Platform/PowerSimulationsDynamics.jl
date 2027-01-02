@@ -195,10 +195,6 @@ function initialize_pss!(
     pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
-    #Obtain external states inputs for component
-    external_ix = get_input_port_ix(dynamic_device, typeof(pss))
-    ω = device_states[external_ix[1]]
-
     #Get Input Signal 1
     u_1 = get_pss_input_signal(
         Val(PSY.get_input_code_1(pss)),
@@ -208,10 +204,6 @@ function initialize_pss!(
         dynamic_device,
     )
 
-    if PSY.get_input_code_1(pss) == 3
-        u_1 = u_1 * ω
-    end
-
     #Get Input Signal 2
     u_2 = get_pss_input_signal(
         Val(PSY.get_input_code_2(pss)),
@@ -220,10 +212,6 @@ function initialize_pss!(
         1.0,
         dynamic_device,
     )
-
-    if PSY.get_input_code_2(pss) == 3
-        u_2 = u_2 * ω
-    end
 
     #Obtain PSS States
     pss_ix = get_local_state_ix(dynamic_device, typeof(pss))
@@ -321,10 +309,6 @@ function initialize_pss!(
     pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
-    #Obtain external states inputs for component
-    external_ix = get_input_port_ix(dynamic_device, typeof(pss))
-    ω = device_states[external_ix[1]]
-
     #Get Input Signal 1
     u_1 = get_pss_input_signal(
         Val(PSY.get_input_code_1(pss)),
@@ -334,10 +318,6 @@ function initialize_pss!(
         dynamic_device,
     )
 
-    if PSY.get_input_code_1(pss) == 3
-        u_1 = u_1 * ω
-    end
-
     #Get Input Signal 2
     u_2 = get_pss_input_signal(
         Val(PSY.get_input_code_2(pss)),
@@ -346,10 +326,6 @@ function initialize_pss!(
         1.0,
         dynamic_device,
     )
-
-    if PSY.get_input_code_2(pss) == 3
-        u_2 = u_2 * ω
-    end
 
     #Obtain PSS States
     pss_ix = get_local_state_ix(dynamic_device, typeof(pss))
@@ -460,10 +436,6 @@ function initialize_pss!(
     pss = PSY.get_power_system_stabilizer_dynamics(dynamic_device)
     #Remote bus control not supported
 
-    #Obtain external states inputs for component
-    external_ix = get_input_port_ix(dynamic_device, typeof(pss))
-    ω = device_states[external_ix[1]]
-
     #Get Input Signal 1
     u_1 = get_pss_input_signal(
         Val(PSY.get_input_code_1(pss)),
@@ -473,10 +445,6 @@ function initialize_pss!(
         dynamic_device,
     )
 
-    if PSY.get_input_code_1(pss) == 3
-        u_1 = u_1 * ω
-    end
-
     #Get Input Signal 2
     u_2 = get_pss_input_signal(
         Val(PSY.get_input_code_2(pss)),
@@ -485,10 +453,6 @@ function initialize_pss!(
         1.0,
         dynamic_device,
     )
-
-    if PSY.get_input_code_2(pss) == 3
-        u_2 = u_2 * ω
-    end
 
     #Obtain PSS States
     pss_ix = get_local_state_ix(dynamic_device, typeof(pss))
@@ -574,7 +538,7 @@ function initialize_pss!(
     # The output starts on, unless the power is below PSSOFF
     PSY.set_hysteresis_binary_logic!(
         pss,
-        _get_output_switch(pss, inner_vars[τe_var] * ω, 1),
+        _get_output_switch(pss, inner_vars[Pe_var], 1),
     )
 
     #Update Inner Vars

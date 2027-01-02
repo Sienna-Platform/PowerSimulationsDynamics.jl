@@ -67,12 +67,12 @@ end
     model(similar(x), zero(x), x, nothing, 0.0)
     unit = only(PSID.get_dynamic_injectors(sim.inputs))
     inner_vars = model.cache.inner_vars[PSID.get_inner_vars_index(unit)]
-    # The machine writes its torque last
-    torque = inner_vars[PSID.τe_var]
-    inner_vars[PSID.τe_var] = NaN
+    controls = Int.([PSID.τe_var, PSID.Pe_var])
+    values = inner_vars[controls]
+    inner_vars[controls] .= NaN
     states = x[PSID.get_ix_range(unit)]
     PSID._update_inner_vars!(states, similar(states), 1.0, inner_vars, unit)
-    @test inner_vars[PSID.τe_var] ≈ torque rtol = 1e-12
+    @test inner_vars[controls] ≈ values rtol = 1e-12
 end
 
 @testset "Test the electric torque of the classic machine" begin
