@@ -214,7 +214,7 @@ end
     range, bus = PSID.get_ix_range(unit), PSID.get_bus_ix(unit)
     x = copy(sim.x0_init)
     x[range[only(PSID.get_input_port_ix(unit, typeof(pss)))]] = 1.05
-    (; inner_vars, current) = evaluate_device(sim, unit, x)
+    (; inner_vars, current) = PSID._evaluate_device(unit, sim.inputs, x)
     V = x[[bus, bus + PSID.get_bus_count(sim.inputs)]]
     P = V' * current * PSID.get_system_base_power(unit) / PSY.get_base_power(unit)
     @test PSID.get_pss_input_signal(Val(3), x[range], inner_vars, 1.0, unit) ≈ P atol =
@@ -223,5 +223,5 @@ end
     # The washout of the second input is at rest when its state is minus the power
     row = PSID.get_local_state_ix(unit, typeof(pss))[4]
     x[range[row]] = -P
-    @test evaluate_device(sim, unit, x).ode[row] ≈ 0.0 atol = 1e-10
+    @test PSID._evaluate_device(unit, sim.inputs, x).ode[row] ≈ 0.0 atol = 1e-10
 end
