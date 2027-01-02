@@ -354,6 +354,7 @@ end
         )
     sensitivity = get_values()
     @test sensitivity.times == 0.0:0.5:2.0
+    @test get_values(; saveat = big"0.5").times == sensitivity.times
     @test sensitivity.outputs == [ControlOutput(ω)]
     # The speed starts at one with any inertia
     @test iszero(sensitivity.values[1, 1, 1])

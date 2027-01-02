@@ -136,6 +136,8 @@ _holds_state(component, sides) = false
 _holds_state(::PSY.DynamicInjection, (is_held, _, _)) = is_held
 _holds_state(control::PSY.RECurrentControlB, sides) =
     sides.is_dip && !PSY.get_Q_Flag(control)
+# This check also refuses each run with a hold of `T_hld` or `T_hld2`. Without it, their timers need
+# the sign of `T_hld`, and one cause each if they end together.
 _holds_state(::PSY.RECurrentControlD, logic) =
     any(!iszero, (logic.Iq_bl, logic.Ip_cmd, logic.Ip_max, logic.I_icv, logic.P_ord))
 

@@ -20,7 +20,7 @@ end
 function _get_sample_times(saveat::Real, (start, stop))
     saveat > 0.0 ||
         throw(IS.ConflictingInputsError("`saveat` must be larger than zero."))
-    return unique([start:saveat:stop; stop])
+    return unique([start:Float64(saveat):stop; stop])
 end
 
 function _get_sample_times(saveat::AbstractVector{<:Real}, (start, stop))
