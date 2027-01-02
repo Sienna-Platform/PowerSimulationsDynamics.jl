@@ -189,6 +189,7 @@ function _try_workload(run_workload)
     try
         run_workload()
     catch e
+        _rethrow_interrupt(e)
         @warn "PowerSimulationsDynamics could not store compiled code. The package works, but the first simulation of each session is slow. Please report this message in an issue." exception =
             e
     end

@@ -31,3 +31,7 @@ end
         () -> error("no example"),
     )
 end
+
+@testset "Ctrl-C stops the precompile workload" begin
+    @test_throws InterruptException PSID._try_workload(() -> throw(InterruptException()))
+end
