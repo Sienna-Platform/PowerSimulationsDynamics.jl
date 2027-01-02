@@ -377,3 +377,38 @@ end
         end
     end
 end
+
+@testset "REGC_C does not take the commands of $(nameof(typeof(inner)))" for (
+    inner,
+    outer,
+) in (
+    (CurrentModeControl(; kpc = 1.27, kic = 14.3, kffv = 0.0), outer_control_gfoll()),
+    (inner_control(), outer_control()),
+)
+    sys = regc_case(regc_parameters(); inner_control = inner, outer...)
+    @test_throws "does not take the commands" PSID.SimulationInputs(
+        MassMatrixModel,
+        sys,
+        ConstantFrequency(),
+    )
+end
+
+@testset "REGC_C and a LimitedPLL stop at their own voltages" begin
+    pll = LimitedPLL(;
+        kp_pll = 0.1,
+        ki_pll = 1.0,
+        dw_lim = (min = -0.1, max = 0.1),
+        V_frz = 0.1,
+    )
+    sys = regc_case(regc_parameters(; V_frz = 0.9); reference_frame_rotation = pll)
+    source = only(get_components(Source, sys))
+    dip = SourceBusVoltageChange(0.1, source, :V_ref, 0.8)
+    sim = regc_simulation(sys, [dip]; tspan = (0.0, 0.3))
+    @test execute!(sim, Rodas5P(); REGC_TOLERANCES...) == PSID.SIMULATION_FINALIZED
+    turns = Dict(
+        nameof(typeof(block)) => last.(PSID._get_side_changes(wrapper, block)) for
+        (wrapper, block) in PSID._get_switched_blocks(sim.inputs)
+    )
+    @test last(turns[:RenewableEnergyConverterTypeC]) == (true,)
+    @test all(==((false,)), turns[:LimitedPLL])
+end

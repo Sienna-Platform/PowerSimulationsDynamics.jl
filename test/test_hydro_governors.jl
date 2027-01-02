@@ -84,6 +84,11 @@ end
     @test PSID._get_gate_power(points, 0.05) == 0.0
     @test PSID._get_gate_power(points, 0.7) ≈ 0.775
     @test PSID._get_gate_power(IS.XY_COORDS[], 0.3) ≈ 0.3
+    # On a flat last segment, the gate is the first one with the power.
+    flat = PSID._complete_gate_curve(tg_hyg3(; gate_curve = [(x = 0.8, y = 1.0)]), "g")
+    for power in (1.0, nextfloat(1.0))
+        @test PSID._get_gate(flat, power) == 0.8
+    end
     @test PSID._get_gate_power([(x = 1.2, y = 0.9)], 0.6) ≈ 0.45
     @test @allocated(PSID._get_gate_power(points, 0.7)) == 0
 end

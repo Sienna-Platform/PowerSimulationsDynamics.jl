@@ -660,6 +660,8 @@ end
 function _get_gate(curve::Vector{IS.XY_COORDS}, power)
     ix = min(findlast(point -> point.y <= power, curve), length(curve) - 1)
     a, b = curve[ix], curve[ix + 1]
+    # A flat last segment has this power at each of its gates
+    a.y == b.y && power ≈ a.y && return a.x
     return a.x + (b.x - a.x) / (b.y - a.y) * (power - a.y)
 end
 

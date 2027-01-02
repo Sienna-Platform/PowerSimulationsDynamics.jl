@@ -194,6 +194,7 @@ _takes_commands(
     ::Union{
         PSY.RenewableEnergyConverterTypeA,
         PSY.RenewableEnergyVoltageConverterTypeA,
+        PSY.RenewableEnergyConverterTypeC,
     },
     ::Union{PSY.VoltageModeControl, PSY.CurrentModeControl},
 ) = false

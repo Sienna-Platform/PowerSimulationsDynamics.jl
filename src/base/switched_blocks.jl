@@ -139,9 +139,10 @@ _get_margins(block::FreezingBlock, V, _) = (V - PSY.get_V_frz(block),)
 # The voltage V_frz itself does not stop the block.
 _get_flags(::FreezingBlock, _) = (true,)
 
-# A device can have a plant control and a phase-locked loop that stop
+# A device can have all three, each with its own voltage
 _get_freeze_key(::PlantReactiveControl) = "plant_freeze"
-_get_freeze_key(::Union{PSY.RenewableEnergyConverterTypeC, PSY.LimitedPLL}) = "pll_freeze"
+_get_freeze_key(::PSY.RenewableEnergyConverterTypeC) = "converter_freeze"
+_get_freeze_key(::PSY.LimitedPLL) = "pll_freeze"
 
 # Only a run holds the side. Without it, the block does not stop.
 _get_sides(wrapper::DynamicWrapper, block::FreezingBlock) =
